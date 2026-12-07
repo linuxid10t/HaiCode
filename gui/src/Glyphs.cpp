@@ -193,9 +193,8 @@ StatusStripView::MinSize()
 BSize
 StatusStripView::MaxSize()
 {
-    float w, h;
-    TextSize(&w, &h);
-    return BSize(B_SIZE_UNLIMITED, h);
+    // Leave surplus width to the glue after Compact, not before it.
+    return MinSize();
 }
 
 }  // namespace haicode_gui

@@ -1,7 +1,11 @@
 #include "Glyphs.h"
 
 #include <Application.h>
+#include <Button.h>
 #include <Font.h>
+#include <GroupView.h>
+#include <LayoutBuilder.h>
+#include <Window.h>
 
 #include <cstdio>
 #include <cstring>
@@ -38,6 +42,32 @@ static bool
 covered(const BFont& font, const char* glyph)
 {
     return FontCoversGlyph(font, glyph);
+}
+
+static void
+check_compact_layout(const BFont& font, const StatusGlyphs& glyphs)
+{
+    auto* window = new BWindow(BRect(20, 30, 1680, 140), "Status layout",
+        B_TITLED_WINDOW, B_NOT_RESIZABLE);
+    auto* row = new BGroupView(B_HORIZONTAL, B_USE_SMALL_SPACING);
+    auto* strip = new StatusStripView("status_strip", font);
+    auto* compact = new BButton("compact", "Compact", nullptr);
+    BLayoutBuilder::Group<>(row).Add(strip).Add(compact).AddGlue().End();
+    BLayoutBuilder::Group<>(window, B_VERTICAL, 0).Add(row).AddGlue().End();
+
+    auto verify = [&](const std::string& glyph, const std::string& status) {
+        const std::string prefix = "[BUILD] ";
+        strip->SetText((prefix + glyph + " " + status).c_str());
+        strip->SetGlyphRange(prefix.size(), glyph.size());
+        window->Layout(true);
+        CHECK(strip->Frame().Width() <= strip->MinSize().width + 1);
+        CHECK(compact->Frame().left > strip->Frame().right);
+        return compact->Frame().left;
+    };
+    const float idle = verify(glyphs.idle, "idle");
+    CHECK(verify(glyphs.thinking, "thinking...   context: 14.2k / 256k") > idle);
+    CHECK(verify(glyphs.idle, "idle") == idle);
+    window->Quit();
 }
 
 int
@@ -102,6 +132,7 @@ main()
     }
 
     CHECK(covered(probe, "A"));
+    check_compact_layout(probe, g);
 
     if (failures == 0) std::printf("status_glyphs: all checks passed\n");
     return failures == 0 ? 0 : 1;
