@@ -124,7 +124,7 @@ private:
     void _HandleCostUpdated(BMessage* msg);
     void _HandleCostProgress(BMessage* msg);
     void _HandleStepFailed(BMessage* msg);
-    void _HandleInterrupted();
+    void _HandleInterrupted(BMessage* msg);
     void _HandlePermissionReq(BMessage* msg);
     // Engine confirmed deletion completed (or failed): finish the UI half —
     // clear drafts and queued approval state, refresh the list, select or
@@ -347,7 +347,7 @@ private:
     bool           models_load_failed_    = false;  // last model fetch errored; dropdown click re-fetches
     bool           compacting_            = false;
     int            compaction_progress_   = -1;  // 0-99 while compacting; -1 = unknown
-    std::string    streaming_state_ = "idle";  // idle|thinking|streaming|tool|compacting
+    std::string    streaming_state_ = "idle";  // idle|thinking|streaming|tool|compacting|stopping
     std::string    current_tool_name_;
     std::string    build_call_id_;
 

@@ -1285,7 +1285,6 @@ MainWindow::SetEngine(haicode::SessionEngine& engine)
         && engine_->is_running(active_session_id_);
     queued_prompts_ = active_session_id_.empty()
         ? 0 : static_cast<int>(engine_->queued_prompt_count(active_session_id_));
-    interrupt_btn_->SetEnabled(engine_running_);
     streaming_state_ = engine_running_ ? "thinking" : "idle";
     current_tool_name_.clear();
     chat_view_->EndStreaming();
@@ -1309,9 +1308,10 @@ MainWindow::MessageReceived(BMessage* msg)
             _SubmitPrompt();
             break;
         case MSG_INTERRUPT:
-            if (!active_session_id_.empty())
+            if (engine_ && !active_session_id_.empty() && interrupt_btn_->IsEnabled()) {
+                interrupt_btn_->SetEnabled(false);
                 engine_->interrupt(active_session_id_);
-            interrupt_btn_->SetEnabled(false);
+            }
             break;
         case MSG_COMPACT_NOW:
             _HandleCompactNow();
@@ -1465,7 +1465,7 @@ MainWindow::MessageReceived(BMessage* msg)
             _HandleStepFailed(msg);
             break;
         case MSG_INTERRUPTED:
-            _HandleInterrupted();
+            _HandleInterrupted(msg);
             break;
         case MSG_PERMISSION_REQ:
             _HandlePermissionReq(msg);
@@ -2019,7 +2019,6 @@ MainWindow::_SelectSession(int idx)
     engine_running_ = engine_ && engine_->is_running(active_session_id_);
     queued_prompts_ = engine_
         ? static_cast<int>(engine_->queued_prompt_count(active_session_id_)) : 0;
-    interrupt_btn_->SetEnabled(engine_running_);
     streaming_state_ = engine_running_ ? "thinking" : "idle";
     current_tool_name_.clear();
     build_call_id_.clear();
@@ -2322,7 +2321,6 @@ MainWindow::_HandleRetryCommand()
     engine_running_ = true;
     streaming_state_ = "thinking";
     current_tool_name_.clear();
-    interrupt_btn_->SetEnabled(true);
     _UpdateStatusStrip();
 }
 
@@ -2628,7 +2626,6 @@ MainWindow::_HandlePromptStarted(BMessage* msg)
     engine_running_ = true;
     streaming_state_ = "thinking";
     current_tool_name_.clear();
-    interrupt_btn_->SetEnabled(true);
     _UpdateStatusStrip();
 }
 
@@ -2690,7 +2687,6 @@ MainWindow::_HandleStepEnded(BMessage* msg)
     if (msg->FindInt32("context_tokens", &context_tokens) == B_OK)
         current_context_tokens_ = context_tokens;
 
-    interrupt_btn_->SetEnabled(true);
     engine_running_ = true;
     streaming_state_ = "thinking";
 
@@ -2746,7 +2742,6 @@ MainWindow::_HandleStepFailed(BMessage* msg)
     // Any billable partial usage already arrived as MSG_COST_UPDATED.
     provisional_cost_ = 0.0;
     engine_running_ = engine_ && engine_->is_running(active_session_id_);
-    interrupt_btn_->SetEnabled(engine_running_);
     streaming_state_ = engine_running_ ? "thinking" : "idle";
     current_tool_name_.clear();
     build_call_id_.clear();
@@ -2759,16 +2754,29 @@ MainWindow::_HandleStepFailed(BMessage* msg)
 }
 
 void
-MainWindow::_HandleInterrupted()
+MainWindow::_HandleInterrupted(BMessage* msg)
 {
-    chat_view_->EndStreaming();
-    provisional_cost_ = 0.0;
-    engine_running_ = engine_ && engine_->is_running(active_session_id_);
-    interrupt_btn_->SetEnabled(engine_running_);
-    streaming_state_ = engine_running_ ? "thinking" : "idle";
-    current_tool_name_.clear();
-    build_call_id_.clear();
-    chat_view_->AppendSystem("Interrupted.");
+    if (_FromOtherSession(msg)) return;
+    int32 discarded = 0;
+    msg->FindInt32("discarded", &discarded);
+
+    queued_prompts_ = engine_
+        ? static_cast<int>(engine_->queued_prompt_count(active_session_id_)) : 0;
+    // The acknowledgement may arrive after TurnEnded or a fresh turn has
+    // started. Don't restore a stale running state or end the new stream.
+    if (engine_running_ && engine_ && !engine_->can_interrupt(active_session_id_)) {
+        chat_view_->EndStreaming();
+        provisional_cost_ = 0.0;
+        streaming_state_ = "stopping";
+        current_tool_name_.clear();
+        build_call_id_.clear();
+    }
+    std::string line = "Interrupted.";
+    if (discarded > 0) {
+        line += " Discarded " + std::to_string(discarded) + " queued prompt"
+              + (discarded == 1 ? "" : "s") + ".";
+    }
+    chat_view_->AppendSystem(line);
     _UpdateStatusStrip();
 }
 
@@ -3276,7 +3284,6 @@ MainWindow::_HandlePlanDecision(BMessage* msg)
                 _RefreshModeButton();
                 _UpdateStatusStrip();
                 chat_view_->AppendSystem("Plan approved \xe2\x80\x94 switching to Build mode.");
-                interrupt_btn_->SetEnabled(true);
                 engine_running_ = true;
                 streaming_state_ = "thinking";
                 current_tool_name_.clear();
@@ -3841,6 +3848,9 @@ MainWindow::_UpdateStatusStrip()
 {
     if (!strip_view_) return;
 
+    interrupt_btn_->SetEnabled(engine_running_ && engine_
+        && engine_->can_interrupt(active_session_id_));
+
     // Mode badge
     std::string badge = "[BUILD]";
     if (engine_ && !active_session_id_.empty()) {
@@ -3863,6 +3873,9 @@ MainWindow::_UpdateStatusStrip()
     } else if (!engine_running_) {
         glyph = status_glyphs_.idle;
         label = "idle";
+    } else if (streaming_state_ == "stopping") {
+        glyph = status_glyphs_.thinking;
+        label = "stopping\xe2\x80\xa6";
     } else if (!build_call_id_.empty()) {
         glyph = status_glyphs_.building;
         label = "building\xe2\x80\xa6";

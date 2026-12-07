@@ -333,12 +333,14 @@ GuiEventRelay::attach()
         main_window_.SendMessage(&msg);
     });
 
-    // Interrupted → MSG_INTERRUPTED (engine confirms the runner thread stopped)
+    // Interrupted acknowledges cancellation; TurnEnded signals completion.
     bus_.subscribe(EventType::Interrupted, [this](const json& data) {
         std::string sid = data.value("session_id", "");
         if (!is_active_session(sid)) return;
 
         BMessage msg(MSG_INTERRUPTED);
+        msg.AddString("session_id", sid.c_str());
+        msg.AddInt32("discarded", data.value("discarded", 0));
         main_window_.SendMessage(&msg);
     });
 

@@ -1313,13 +1313,27 @@ void SessionEngine::interrupt(const std::string& session_id) {
     std::shared_ptr<Provider> active_provider;
     std::shared_ptr<Provider> fallback_provider;
     std::string stream_token;
+    size_t discarded = 0;
     {
         std::lock_guard<std::mutex> lock(mu_);
 
+        auto run_it = session_running_.find(session_id);
+        bool running = run_it != session_running_.end() && run_it->second;
+        auto qit = prompt_queue_.find(session_id);
+        bool queued = qit != prompt_queue_.end() && !qit->second.empty();
+        auto flag = interrupt_flags_.find(session_id);
+        if (!running && !queued) return;
+        // Do not send another cancellation for an unwinding turn or drop a
+        // prompt submitted after that turn was already cancelled.
+        if (running && flag != interrupt_flags_.end() && flag->second->load())
+            return;
         ++interrupts_in_progress_[session_id];
-        auto it = interrupt_flags_.find(session_id);
-        if (it != interrupt_flags_.end() && it->second)
-            it->second->store(true);
+        if (flag != interrupt_flags_.end()) flag->second->store(true);
+
+        if (queued) {
+            discarded = qit->second.size();
+            prompt_queue_.erase(qit);
+        }
 
         auto tok_it = session_stream_tokens_.find(session_id);
         if (tok_it != session_stream_tokens_.end())
@@ -1384,8 +1398,11 @@ void SessionEngine::interrupt(const std::string& session_id) {
     }
 
     // 4. Publish Interrupted event so UIs know the interrupt was processed.
+    // `discarded` counts prompts that were queued before the interrupt and
+    // are now gone, so the UI can say so instead of silently dropping them.
     nlohmann::json ev;
     ev["session_id"] = session_id;
+    ev["discarded"] = discarded;
     bus_.publish(events::EventType::Interrupted, ev);
 }
 
@@ -1393,6 +1410,14 @@ bool SessionEngine::is_running(const std::string& session_id) {
     std::lock_guard<std::mutex> lock(mu_);
     auto it = session_running_.find(session_id);
     return it != session_running_.end() && it->second;
+}
+
+bool SessionEngine::can_interrupt(const std::string& session_id) {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto run = session_running_.find(session_id);
+    if (run == session_running_.end() || !run->second) return false;
+    auto flag = interrupt_flags_.find(session_id);
+    return flag != interrupt_flags_.end() && !flag->second->load();
 }
 
 size_t SessionEngine::queued_prompt_count(const std::string& session_id) {

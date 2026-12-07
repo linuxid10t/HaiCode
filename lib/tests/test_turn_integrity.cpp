@@ -342,6 +342,107 @@ static void test_submit_after_interrupt() {
                  "fresh interruption state\n";
 }
 
+// A prompt queued BEFORE the interrupt was submitted against a turn the user
+// is cancelling: one Interrupt discards it. (Otherwise the runner popped it,
+// reset the flag, and kept going — one click per queued prompt, with the
+// UI re-enabling the button each time because is_running() never went false.)
+static void test_interrupt_discards_queued() {
+    QueueFixture fx;
+    std::atomic<int> interrupted_events{0};
+    std::atomic<int> last_discarded{-1};
+    fx.bus.subscribe(events::EventType::Interrupted, [&](const json& ev) {
+        ++interrupted_events;
+        last_discarded = ev.value("discarded", -1);
+    });
+
+    fx.engine->submit_prompt(fx.sid, "PARK here");
+    wait_running(*fx.engine, fx.sid);
+    fx.park->entered.wait();
+
+    fx.engine->submit_prompt(fx.sid, "queued before the interrupt");
+    for (int i = 0; i < 500 && fx.engine->queued_prompt_count(fx.sid) != 1; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    TEST_REQUIRE(fx.engine->queued_prompt_count(fx.sid) == 1, "prompt queued");
+
+    fx.engine->interrupt(fx.sid);
+    // Interrupted is published synchronously inside interrupt().
+    TEST_REQUIRE(interrupted_events == 1, "one Interrupted event");
+    TEST_REQUIRE(last_discarded == 1, "event reports one discarded prompt");
+    TEST_REQUIRE(fx.engine->queued_prompt_count(fx.sid) == 0,
+                 "queue cleared by the interrupt");
+
+    wait_idle(*fx.engine, fx.sid);
+    TEST_REQUIRE(!fx.engine->is_running(fx.sid), "session goes idle");
+
+    auto rows = fx.store.load_messages(fx.sid);
+    int users = 0, assistants = 0;
+    for (auto& r : rows) {
+        if (r.type == "user_prompted") ++users;
+        if (r.type == "assistant_text") ++assistants;
+    }
+    TEST_REQUIRE(users == 1, "the queued prompt was never persisted");
+    TEST_REQUIRE(assistants == 1, "no response for the discarded prompt");
+    TEST_REQUIRE(fx.provider->calls == 1, "provider streamed only once");
+    check_exchange(ContextBuilder().assemble_messages(rows));
+    std::cout << "[OK] interrupt discards prompts queued before it\n";
+}
+
+// Hold the runner at its completion event so a second Interrupt definitely
+// lands on the cancelled turn, even if a fresh prompt is already queued.
+static void test_repeat_interrupt_while_unwinding() {
+    Gate ending;
+    Gate finish;
+    std::atomic<int> ended_events{0};
+    std::atomic<int> interrupted_events{0};
+    QueueFixture fx;
+    fx.bus.subscribe(events::EventType::TurnEnded, [&](const json&) {
+        if (++ended_events != 1) return;
+        ending.open_gate();
+        finish.wait();
+    });
+    fx.bus.subscribe(events::EventType::Interrupted,
+                     [&](const json&) { ++interrupted_events; });
+
+    fx.engine->submit_prompt(fx.sid, "PARK here");
+    fx.park->entered.wait();
+    TEST_REQUIRE(fx.engine->can_interrupt(fx.sid), "active turn is interruptible");
+    fx.engine->interrupt(fx.sid);
+    ending.wait();
+    TEST_REQUIRE(fx.engine->is_running(fx.sid), "runner has not exited");
+    TEST_REQUIRE(!fx.engine->can_interrupt(fx.sid), "unwinding turn is not interruptible");
+    fx.engine->interrupt(fx.sid);
+    TEST_REQUIRE(interrupted_events == 1, "repeat interrupt publishes nothing");
+
+    fx.engine->submit_prompt(fx.sid, "after interrupt");
+    fx.engine->interrupt(fx.sid);
+    TEST_REQUIRE(interrupted_events == 1, "same turn is not cancelled twice");
+    TEST_REQUIRE(fx.engine->queued_prompt_count(fx.sid) == 1,
+                 "repeat interrupt preserves the fresh prompt");
+    finish.open_gate();
+    wait_idle(*fx.engine, fx.sid);
+    TEST_REQUIRE(fx.provider->calls == 2, "fresh prompt streamed exactly once");
+    std::cout << "[OK] repeat interrupt is a no-op while the runner unwinds\n";
+}
+
+// Interrupting an idle session with nothing queued is a no-op: no Interrupted
+// event (the GUI used to append a bare "Interrupted." for every stray click).
+static void test_interrupt_idle_is_noop() {
+    QueueFixture fx;
+    std::atomic<int> interrupted_events{0};
+    fx.bus.subscribe(events::EventType::Interrupted,
+                     [&](const json&) { ++interrupted_events; });
+
+    TEST_REQUIRE(!fx.engine->is_running(fx.sid), "session starts idle");
+    fx.engine->interrupt(fx.sid);
+    TEST_REQUIRE(interrupted_events == 0, "idle interrupt publishes nothing");
+    TEST_REQUIRE(fx.provider->calls == 0, "nothing was cancelled or run");
+    // The session stays usable afterwards.
+    fx.engine->submit_prompt(fx.sid, "still works");
+    wait_idle(*fx.engine, fx.sid);
+    TEST_REQUIRE(fx.provider->calls == 1, "a later prompt runs normally");
+    std::cout << "[OK] idle interrupt is a no-op\n";
+}
+
 // A submission racing the runner's exit (from the TurnEnded notification)
 // can never be stranded: it queues and the drain re-check picks it up.
 static void test_submit_at_runner_exit() {
@@ -765,6 +866,9 @@ int main() {
     test_stop("during batch");
     test_queue_during_tool();
     test_submit_after_interrupt();
+    test_interrupt_discards_queued();
+    test_repeat_interrupt_while_unwinding();
+    test_interrupt_idle_is_noop();
     test_submit_at_runner_exit();
     test_submit_from_final_step();
     test_title_decoupled_and_interrupt_skip();

@@ -164,9 +164,11 @@ public:
     void inject_message(const std::string& session_id, const std::string& text);
     void interrupt(const std::string& session_id);
 
-    // True while the session's agentic loop is executing. Lets the UI restore
-    // the running/interrupt state when switching back to a background session.
+    // True while foreground work (including manual compaction) is executing.
     bool is_running(const std::string& session_id);
+    // False while an interrupted turn unwinds, even if the runner is still
+    // active. A queued turn becomes interruptible when it starts.
+    bool can_interrupt(const std::string& session_id);
 
     // Prompts currently queued behind the session's foreground work (they run
     // as their own turns when it ends). Used by the UI to restore the queued
