@@ -1433,11 +1433,27 @@ static bool test_status_update_diffing() {
     pl.plan = "# Active plan\n\nshort reference";
     CHECK(next_status_update(pl, u7).is_null(),
           "same key, different wording: no update");
+
+    // Chat mode doesn't track the plan: the key is carried, not reported as
+    // retired — and a plan that appears while in Chat is not announced.
+    StepStatus chat = st;
+    chat.plans_tracked = false;
+    chat.plan = "# Active plan (/p/plan_1.md)\n\nBODY\n";
+    chat.plan_key = "plan_1.md#00";
+    CHECK(next_status_update(chat, u7).is_null(),
+          "Chat mode carries the plan key, no retirement note");
+    CHECK(next_status_update(chat, nullptr).is_null(),
+          "Chat mode with no plan history announces nothing");
+    CHECK(next_status_update(pl, u7).is_null(),
+          "back in Build with the same plan: still quiet");
     auto u8 = next_status_update(st, u7);
     CHECK(u8.value("text", "").find("No plan is active any more") != std::string::npos,
           "a retired plan is stated explicitly");
     CHECK(!u8.contains("plan"), "no key once no plan is active");
     CHECK(next_status_update(st, u8).is_null(), "no plan stays quiet");
+    // Retired on disk while in Chat: quiet there, stated once back in Build.
+    CHECK(next_status_update(chat, u8).is_null(),
+          "Chat stays quiet after the plan retired");
     std::cout << "[OK] status update diffing\n";
     return true;
 }

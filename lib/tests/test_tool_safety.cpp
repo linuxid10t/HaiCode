@@ -696,20 +696,67 @@ static bool engine_active_plan_rides_history() {
               "status header stripped from the plan text");
         prev = provider->last_messages;
 
-        // Turn 3: the model proposes a plan in Build mode (turn ends).
+        // Chat mode has no propose/discard tools, so it never shows a plan:
+        // the same foreign plan is not announced there, and the request is
+        // still an append-only extension (the key is carried, not retired).
+        engine.set_mode(sid, haicode::SessionMode::Chat);
+        engine.submit_prompt(sid, "just chatting");
+        CHECK(turn(3), "chat turn over a live plan completes");
+        CHECK(is_prefix(prev, provider->last_messages),
+              "chat turn extends the previous request verbatim");
+        {
+            // Only the NEW messages: earlier Build turns legitimately still
+            // replay their own plan block (append-only history).
+            std::string fresh;
+            for (size_t i = prev.size(); i < provider->last_messages.size(); ++i)
+                fresh += provider->last_messages[i].dump();
+            CHECK(fresh.find("OTHER PLAN BODY") == std::string::npos,
+                  "Chat mode never sends the active plan");
+            CHECK(fresh.find("# Active plan") == std::string::npos,
+                  "Chat mode carries no plan note at all");
+            CHECK(fresh.find("No plan is active any more") == std::string::npos,
+                  "entering Chat is not read as a retirement");
+        }
+        CHECK(provider->last_messages.size() == prev.size() + 2,
+              "chat turn adds only its prompt and reply");
+        prev = provider->last_messages;
+
+        // Back in Build with the plan unchanged: still nothing new (the
+        // carried key matches, so no plan block and no retirement line).
+        engine.set_mode(sid, haicode::SessionMode::Build);
+        engine.submit_prompt(sid, "back to work");
+        CHECK(turn(4), "return to Build completes");
+        CHECK(is_prefix(prev, provider->last_messages),
+              "return to Build extends the chat request verbatim");
+        {
+            std::string fresh;
+            for (size_t i = prev.size(); i < provider->last_messages.size(); ++i)
+                fresh += provider->last_messages[i].dump();
+            CHECK(fresh.find("# Active plan") == std::string::npos,
+                  "leaving Chat with the same plan adds no plan note");
+            CHECK(fresh.find("No plan is active any more") == std::string::npos,
+                  "leaving Chat is not a retirement");
+        }
+        CHECK(count_occurrences(provider->dump(), "OTHER PLAN BODY") == 1,
+              "leaving Chat does not resend the plan");
+        CHECK(provider->last_messages.size() == prev.size() + 2,
+              "return to Build adds only its prompt and reply");
+        prev = provider->last_messages;
+
+        // Turn 5: the model proposes a plan in Build mode (turn ends).
         provider->propose_next = true;
         engine.submit_prompt(sid, "plan it");
-        CHECK(turn(3), "proposing turn completes");
+        CHECK(turn(5), "proposing turn completes");
         CHECK(provider->last_system == sys1, "proposing request: system stable");
         CHECK(is_prefix(prev, provider->last_messages),
               "proposing request extends the previous one");
         prev = provider->last_messages;
 
-        // Turn 4: the proposed plan is now active. The system prompt and all
+        // Turn 6: the proposed plan is now active. The system prompt and all
         // earlier bytes are unchanged; the update only names the plan (its
         // text is already in context via the propose_plan call).
         engine.submit_prompt(sid, "go ahead");
-        CHECK(turn(4), "post-proposal turn completes");
+        CHECK(turn(6), "post-proposal turn completes");
         CHECK(provider->last_system == sys1,
               "proposed plan must not rewrite the system prompt");
         CHECK(provider->last_system.find("MY PLAN BODY") == std::string::npos,
@@ -725,7 +772,7 @@ static bool engine_active_plan_rides_history() {
 
         // Unchanged: no new plan note.
         engine.submit_prompt(sid, "continue");
-        CHECK(turn(5), "unchanged turn completes");
+        CHECK(turn(7), "unchanged turn completes");
         CHECK(provider->tail_text() == "continue",
               "unchanged plan state adds no status update");
         CHECK(is_prefix(prev, provider->last_messages), "append-only");
@@ -734,7 +781,7 @@ static bool engine_active_plan_rides_history() {
         // Plans retire: explicit "no plan" line, still append-only.
         retire_all_plans(plans_dir);
         engine.submit_prompt(sid, "done?");
-        CHECK(turn(6), "post-retire turn completes");
+        CHECK(turn(8), "post-retire turn completes");
         CHECK(provider->last_system == sys1,
               "retiring a plan must not rewrite the system prompt");
         CHECK(is_prefix(prev, provider->last_messages),

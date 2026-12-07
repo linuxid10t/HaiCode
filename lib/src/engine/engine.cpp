@@ -255,6 +255,11 @@ nlohmann::json next_status_update(const StepStatus& now,
     // leaving Plan doesn't read as a change (and entering it isn't "empty").
     const std::string todos = now.todos_tracked ? trim_ws(now.todos) : prev_todos;
 
+    // Chat mode doesn't show the plan (no propose/discard tools there):
+    // carry the last key forward so switching into Chat doesn't read as a
+    // retirement and leaving it doesn't read as a new plan.
+    const std::string plan_key = now.plans_tracked ? now.plan_key : prev_plan;
+
     std::vector<std::string> parts;
     if (budget != prev_budget) {
         if (!budget.empty())
@@ -280,8 +285,8 @@ nlohmann::json next_status_update(const StepStatus& now,
             parts.push_back("# Offline mode\n\nOffline mode is now off: "
                             "web_search and web_extract are available again.");
     }
-    if (now.plan_key != prev_plan) {
-        if (!now.plan_key.empty())
+    if (plan_key != prev_plan) {
+        if (!plan_key.empty())
             parts.push_back(trim_ws(now.plan));
         else
             parts.push_back("# Active plan\n\nNo plan is active any more (it "
@@ -296,7 +301,7 @@ nlohmann::json next_status_update(const StepStatus& now,
     for (const auto& p : parts) text += "\n\n" + p;
     nlohmann::json update = {{"text", text}, {"budget", budget},
                              {"todos", todos}, {"offline", now.offline}};
-    if (!now.plan_key.empty()) update["plan"] = now.plan_key;
+    if (!plan_key.empty()) update["plan"] = plan_key;
     return update;
 }
 
@@ -2187,7 +2192,14 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         // the next turn. When this conversation proposed the plan, its full
         // text is already in context (the propose_plan call), so the update
         // only names it; a plan from another session is sent in full.
-        {
+        // Chat mode has no propose/discard tools, so it never shows a plan
+        // (the directory isn't even scanned); next_status_update carries the
+        // last key forward so a mode switch is not read as a retirement.
+        step_status.plans_tracked = (mode != SessionMode::Chat);
+        if (!step_status.plans_tracked) {
+            step_status.plan.clear();
+            step_status.plan_key.clear();
+        } else {
             ActivePlan plan = load_latest_plan(session.directory);
             step_status.plan_key = plan_state_key(plan);
             if (step_status.plan_key.empty())

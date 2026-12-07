@@ -68,7 +68,10 @@ public:
 // list (todos_tracked=false in Plan mode, which doesn't show it), the
 // offline flag, and the active plan (.haicode/plans/): `plan` is the text to
 // send, `plan_key` its identity (file name + content hash; empty = no active
-// plan) — only the key is compared and persisted.
+// plan) — only the key is compared and persisted. plans_tracked=false in Chat
+// mode (no propose/discard tools, so a plan could never be acted on there).
+// Untracked parts carry the last persisted state forward rather than reading
+// as a change. Keep new fields last: tests aggregate-initialize positionally.
 struct StepStatus {
     std::string budget;
     std::string todos;
@@ -76,6 +79,7 @@ struct StepStatus {
     bool offline = false;
     std::string plan;
     std::string plan_key;
+    bool plans_tracked = true;
 };
 
 // Everything besides the stored messages that determines an agentic step's
