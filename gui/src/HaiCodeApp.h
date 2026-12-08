@@ -142,7 +142,7 @@ private:
     std::thread housekeeping_worker_;
     bool _RunHousekeeping();
     void _RunCleanup(const std::vector<std::string>& session_ids);
-    void _RunPlanCleanup(const std::string& criteria, const std::string& target_dir);
+    void _RunPlanCleanup(const std::vector<std::string>& paths);
 
     // Replace the engine after handing the window its new pointer. When supplied,
     // keep the old provider registry alive until the retiring engine is destroyed.

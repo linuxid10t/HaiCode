@@ -47,6 +47,10 @@ target_include_directories(test_snapshot_menu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
 target_link_libraries(test_snapshot_menu PRIVATE ${BE_LIB} ${ROOT_LIB})
 add_test(NAME snapshot_menu COMMAND test_snapshot_menu)
 
+add_executable(test_plan_cleanup tests/test_plan_cleanup.cpp src/PlanCleanup.cpp)
+target_include_directories(test_plan_cleanup PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME plan_cleanup COMMAND test_plan_cleanup)
+
 add_executable(test_session_list_item tests/test_session_list_item.cpp src/SessionListItem.cpp)
 target_include_directories(test_session_list_item PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(test_session_list_item PRIVATE ${BE_LIB} ${ROOT_LIB})

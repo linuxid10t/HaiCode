@@ -4,6 +4,7 @@
 #include "ChatView.h"
 #include "PermissionWindow.h"
 #include "PlanReviewWindow.h"
+#include "PlanCleanup.h"
 #include "AskUserWindow.h"
 #include "SessionListItem.h"
 #include "GuiEventRelay.h"
@@ -73,9 +74,10 @@
 #include <cstdlib>
 #include <algorithm>
 #include <functional>
+#include <exception>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
-#include <dirent.h>
 
 using json = nlohmann::json;
 
@@ -3032,6 +3034,16 @@ MainWindow::_HandleCleanupRequest(BMessage* msg)
     be_app->PostMessage(&go);
 }
 
+static void
+append_cleanup_items(BString& text, const std::vector<std::string>& items)
+{
+    constexpr size_t limit = 6;
+    for (size_t i = 0; i < items.size() && i < limit; ++i)
+        text << "\n• " << items[i].c_str();
+    if (items.size() > limit)
+        text << "\n… and " << (items.size() - limit) << " more";
+}
+
 void
 MainWindow::_HandlePlanCleanupRequest(BMessage* msg)
 {
@@ -3039,61 +3051,58 @@ MainWindow::_HandlePlanCleanupRequest(BMessage* msg)
     if (msg->FindString("criteria", &criteria_c) != B_OK || !criteria_c) return;
     std::string criteria = criteria_c;
 
-    std::string target_dir;
+    std::vector<std::string> projects;
+    const bool all = criteria == "all";
     if (criteria == "project") {
-        target_dir = project_dir_;
-        if (target_dir.empty()) {
-            BAlert* alert = new BAlert("Cleanup", "No project directory is set.", "OK");
-            alert->Go();
+        if (project_dir_.empty()) {
+            (new BAlert("Cleanup", "No project directory is set.", "OK"))->Go();
+            return;
+        }
+        projects.push_back(project_dir_);
+    } else if (all) {
+        try {
+            for (const auto& session : store_.list_matching({})) {
+                if (!session.directory.empty()) projects.push_back(session.directory);
+            }
+        } catch (const std::exception& e) {
+            BString text("Could not list projects with stored sessions:\n\n");
+            text << e.what();
+            (new BAlert("Cleanup", text.String(), "OK"))->Go();
             return;
         }
     } else {
         return;
     }
 
-    // Scan <target_dir>/.haicode/plans/ for plan_*.md files
-    std::string plans_dir = target_dir + "/.haicode/plans";
-    DIR* d = opendir(plans_dir.c_str());
-    if (!d) {
-        BAlert* alert = new BAlert("Cleanup", "No plans directory found.", "OK");
-        alert->Go();
-        return;
-    }
-
-    std::vector<std::string> plan_files;
-    struct dirent* ent;
-    while ((ent = readdir(d)) != nullptr) {
-        std::string n = ent->d_name;
-        if (n.size() < 4 || n.substr(n.size() - 3) != ".md") continue;
-        if (n.find("plan_") != 0) continue;
-        plan_files.push_back(n);
-    }
-    closedir(d);
-
-    if (plan_files.empty()) {
-        BAlert* alert = new BAlert("Cleanup", "No plans to clean up.", "OK");
-        alert->Go();
-        return;
-    }
-
-    std::sort(plan_files.begin(), plan_files.end());
-
+    const auto preview = plan_cleanup::Scan(projects);
     BString text;
-    text << "Delete " << plan_files.size() << " plan(s) from ";
-    if (criteria == "project") {
-        text << "this project (" << target_dir.c_str() << ")?";
+    if (preview.paths.empty()) {
+        text << (preview.errors.empty() ? "No plans to clean up."
+            : "No plans found in the directories that could be scanned.");
     } else {
-        text << "all projects?";
-    }
-    text << "\n\n";
-    int shown = 0;
-    for (const std::string& name : plan_files) {
-        if (shown == 6) {
-            text << "… and " << (plan_files.size() - shown) << " more\n";
-            break;
+        text << "Delete " << preview.paths.size() << " plan(s) from ";
+        if (all)
+            text << "projects with stored sessions?";
+        else
+            text << "this project (" << projects.front().c_str() << ")?";
+
+        text << "\n";
+        if (all) {
+            append_cleanup_items(text, preview.paths);
+        } else {
+            std::vector<std::string> names;
+            for (const auto& path : preview.paths)
+                names.push_back(std::filesystem::path(path).filename().string());
+            append_cleanup_items(text, names);
         }
-        text << "• " << name.c_str() << "\n";
-        ++shown;
+    }
+    if (!preview.errors.empty()) {
+        text << "\n\nSome plans may not be listed because scanning failed:";
+        append_cleanup_items(text, preview.errors);
+    }
+    if (preview.paths.empty()) {
+        (new BAlert("Cleanup", text.String(), "OK"))->Go();
+        return;
     }
     text << "\n\nThe plan files are removed permanently.";
 
@@ -3105,31 +3114,33 @@ MainWindow::_HandlePlanCleanupRequest(BMessage* msg)
     if (alert->Go() != 1) return;
 
     BMessage go(MSG_PLAN_CLEANUP_CONFIRMED);
-    go.AddString("criteria", criteria.c_str());
-    if (!target_dir.empty())
-        go.AddString("target_dir", target_dir.c_str());
-    be_app->PostMessage(&go);
+    for (const auto& path : preview.paths) {
+        if (go.AddString("plan_path", path.c_str()) != B_OK) {
+            (new BAlert("Cleanup", "Could not send the confirmed plan list.", "OK"))->Go();
+            return;
+        }
+    }
+    if (be_app->PostMessage(&go) != B_OK)
+        (new BAlert("Cleanup", "Could not start plan cleanup.", "OK"))->Go();
 }
 
 void
 MainWindow::_HandlePlanCleanupResult(BMessage* msg)
 {
-    int32 deleted = 0, failed = 0;
+    int32 deleted = 0;
     msg->FindInt32("deleted", &deleted);
-    msg->FindInt32("failed", &failed);
+    std::vector<std::string> errors;
+    const char* error = nullptr;
+    for (int32 i = 0; msg->FindString("error", i, &error) == B_OK; ++i)
+        if (error) errors.emplace_back(error);
 
-    if (failed > 0) {
-        BString text;
-        text << "Deleted " << deleted << " plan(s), but " << failed
-             << " could not be deleted.";
-        BAlert* alert = new BAlert("Cleanup", text.String(), "OK");
-        alert->Go();
-    } else if (deleted > 0) {
-        BString text;
-        text << "Deleted " << deleted << " plan(s).";
-        BAlert* alert = new BAlert("Cleanup", text.String(), "OK");
-        alert->Go();
+    BString text;
+    text << "Deleted " << deleted << " plan(s).";
+    if (!errors.empty()) {
+        text << "\n\nCould not delete " << errors.size() << " plan(s):";
+        append_cleanup_items(text, errors);
     }
+    (new BAlert("Cleanup", text.String(), "OK"))->Go();
 }
 
 void

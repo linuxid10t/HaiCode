@@ -146,5 +146,5 @@ static const uint32 MSG_HOUSEKEEPING_DONE = 'HKdn';  // worker → app; "ok" boo
 
 // Bulk plan cleanup (File → Cleanup…)
 static const uint32 MSG_PLAN_CLEANUP_REQUEST  = 'PLcr';  // menu → window; "criteria" (project / all)
-static const uint32 MSG_PLAN_CLEANUP_CONFIRMED = 'PLcf'; // window → app; "criteria" string + optional "target_dir"
-static const uint32 MSG_PLAN_CLEANUP_DONE = 'PLcd';  // worker → app → window; "deleted"/"failed" int32, optional "error"
+static const uint32 MSG_PLAN_CLEANUP_CONFIRMED = 'PLcf'; // window → app; repeated confirmed "plan_path" strings
+static const uint32 MSG_PLAN_CLEANUP_DONE = 'PLcd';  // worker → app → window; "deleted" int32, repeated "error" strings

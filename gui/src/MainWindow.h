@@ -136,8 +136,7 @@ private:
     // Bulk cleanup finished: tear down each deleted session's window state and
     // re-select when the active session was among them.
     void _HandleSessionsDeleted(BMessage* msg);
-    // File → Cleanup… plan items clicked: scan <project>/.haicode/plans/ for
-    // plan_*.md files, confirm the count, then post MSG_PLAN_CLEANUP_CONFIRMED.
+    // File → Cleanup… plan items clicked: preview and confirm the exact plan paths.
     void _HandlePlanCleanupRequest(BMessage* msg);
     // Plan cleanup worker finished: show result alert.
     void _HandlePlanCleanupResult(BMessage* msg);
