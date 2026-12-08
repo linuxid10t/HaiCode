@@ -75,6 +75,7 @@
 #include <functional>
 #include <fstream>
 #include <sstream>
+#include <dirent.h>
 
 using json = nlohmann::json;
 
@@ -847,6 +848,19 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
         // The parent menu's SetTargetForItems does not reach into submenus, so
         // the age submenu needs its own target.
         older_menu->SetTargetForItems(this);
+        cleanup_menu->AddSeparatorItem();
+        {
+            BMessage* m = new BMessage(MSG_PLAN_CLEANUP_REQUEST);
+            m->AddString("criteria", "project");
+            cleanup_menu->AddItem(new BMenuItem(
+                "Delete Plans in This Project" B_UTF8_ELLIPSIS, m));
+        }
+        {
+            BMessage* m = new BMessage(MSG_PLAN_CLEANUP_REQUEST);
+            m->AddString("criteria", "all");
+            cleanup_menu->AddItem(new BMenuItem(
+                "Delete All Plans" B_UTF8_ELLIPSIS, m));
+        }
         cleanup_menu->SetTargetForItems(this);
     }
     file_menu->AddItem(cleanup_menu);
@@ -1424,6 +1438,12 @@ MainWindow::MessageReceived(BMessage* msg)
             break;
         case MSG_CLEANUP_REQUEST:
             _HandleCleanupRequest(msg);
+            break;
+        case MSG_PLAN_CLEANUP_REQUEST:
+            _HandlePlanCleanupRequest(msg);
+            break;
+        case MSG_PLAN_CLEANUP_DONE:
+            _HandlePlanCleanupResult(msg);
             break;
         case MSG_SESSIONS_DELETED:
             _HandleSessionsDeleted(msg);
@@ -3010,6 +3030,106 @@ MainWindow::_HandleCleanupRequest(BMessage* msg)
     for (const std::string& sid : ids)
         go.AddString("session_id", sid.c_str());
     be_app->PostMessage(&go);
+}
+
+void
+MainWindow::_HandlePlanCleanupRequest(BMessage* msg)
+{
+    const char* criteria_c = nullptr;
+    if (msg->FindString("criteria", &criteria_c) != B_OK || !criteria_c) return;
+    std::string criteria = criteria_c;
+
+    std::string target_dir;
+    if (criteria == "project") {
+        target_dir = project_dir_;
+        if (target_dir.empty()) {
+            BAlert* alert = new BAlert("Cleanup", "No project directory is set.", "OK");
+            alert->Go();
+            return;
+        }
+    } else {
+        return;
+    }
+
+    // Scan <target_dir>/.haicode/plans/ for plan_*.md files
+    std::string plans_dir = target_dir + "/.haicode/plans";
+    DIR* d = opendir(plans_dir.c_str());
+    if (!d) {
+        BAlert* alert = new BAlert("Cleanup", "No plans directory found.", "OK");
+        alert->Go();
+        return;
+    }
+
+    std::vector<std::string> plan_files;
+    struct dirent* ent;
+    while ((ent = readdir(d)) != nullptr) {
+        std::string n = ent->d_name;
+        if (n.size() < 4 || n.substr(n.size() - 3) != ".md") continue;
+        if (n.find("plan_") != 0) continue;
+        plan_files.push_back(n);
+    }
+    closedir(d);
+
+    if (plan_files.empty()) {
+        BAlert* alert = new BAlert("Cleanup", "No plans to clean up.", "OK");
+        alert->Go();
+        return;
+    }
+
+    std::sort(plan_files.begin(), plan_files.end());
+
+    BString text;
+    text << "Delete " << plan_files.size() << " plan(s) from ";
+    if (criteria == "project") {
+        text << "this project (" << target_dir.c_str() << ")?";
+    } else {
+        text << "all projects?";
+    }
+    text << "\n\n";
+    int shown = 0;
+    for (const std::string& name : plan_files) {
+        if (shown == 6) {
+            text << "… and " << (plan_files.size() - shown) << " more\n";
+            break;
+        }
+        text << "• " << name.c_str() << "\n";
+        ++shown;
+    }
+    text << "\n\nThe plan files are removed permanently.";
+
+    BAlert* alert = new BAlert("Cleanup", text.String(),
+                               "Cancel", "Delete", nullptr,
+                               B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+    alert->SetDefaultButton(alert->ButtonAt(0));
+    alert->SetShortcut(0, B_ESCAPE);
+    if (alert->Go() != 1) return;
+
+    BMessage go(MSG_PLAN_CLEANUP_CONFIRMED);
+    go.AddString("criteria", criteria.c_str());
+    if (!target_dir.empty())
+        go.AddString("target_dir", target_dir.c_str());
+    be_app->PostMessage(&go);
+}
+
+void
+MainWindow::_HandlePlanCleanupResult(BMessage* msg)
+{
+    int32 deleted = 0, failed = 0;
+    msg->FindInt32("deleted", &deleted);
+    msg->FindInt32("failed", &failed);
+
+    if (failed > 0) {
+        BString text;
+        text << "Deleted " << deleted << " plan(s), but " << failed
+             << " could not be deleted.";
+        BAlert* alert = new BAlert("Cleanup", text.String(), "OK");
+        alert->Go();
+    } else if (deleted > 0) {
+        BString text;
+        text << "Deleted " << deleted << " plan(s).";
+        BAlert* alert = new BAlert("Cleanup", text.String(), "OK");
+        alert->Go();
+    }
 }
 
 void

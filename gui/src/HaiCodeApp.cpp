@@ -40,6 +40,7 @@
 #include <cstdio>
 #include <sys/stat.h>
 #include <system_error>
+#include <dirent.h>
 
 #include <unistd.h>
 
@@ -660,6 +661,23 @@ HaiCodeApp::MessageReceived(BMessage* msg)
                 main_window_->PostMessage(msg);
             break;
         }
+        case MSG_PLAN_CLEANUP_CONFIRMED: {
+            const char* criteria_c = nullptr;
+            if (msg->FindString("criteria", &criteria_c) != B_OK || !criteria_c) break;
+            std::string criteria = criteria_c;
+            const char* dir_c = msg->FindString("target_dir");
+            std::string target_dir = dir_c ? dir_c : "";
+
+            std::lock_guard<std::mutex> lock(lifecycle_mu_);
+            lifecycle_workers_.emplace_back([this, criteria, target_dir]() {
+                _RunPlanCleanup(criteria, target_dir);
+            });
+            break;
+        }
+        case MSG_PLAN_CLEANUP_DONE:
+            if (main_window_)
+                main_window_->PostMessage(msg);
+            break;
         case MSG_SHOW_PERMISSIONS:
             _ShowPermissionsCenter();
             break;
@@ -1074,6 +1092,55 @@ HaiCodeApp::_RunCleanup(const std::vector<std::string>& session_ids)
     if (!first_error.empty())
         done.AddString("error", first_error.c_str());
     PostMessage(&done);
+}
+
+void
+HaiCodeApp::_RunPlanCleanup(const std::string& criteria, const std::string& target_dir)
+{
+    std::vector<std::string> dirs_to_clean;
+    if (criteria == "project") {
+        if (!target_dir.empty())
+            dirs_to_clean.push_back(target_dir);
+    } else if (criteria == "all") {
+        // Collect unique project directories from all sessions
+        std::set<std::string> unique_dirs;
+        if (store_) {
+            auto sessions = store_->list_matching({});
+            for (const auto& si : sessions) {
+                if (!si.directory.empty())
+                    unique_dirs.insert(si.directory);
+            }
+        }
+        dirs_to_clean.assign(unique_dirs.begin(), unique_dirs.end());
+    }
+
+    int deleted = 0, failed = 0;
+    for (const std::string& dir : dirs_to_clean) {
+        std::string plans_dir = dir + "/.haicode/plans";
+        DIR* d = opendir(plans_dir.c_str());
+        if (!d) continue;
+
+        struct dirent* ent;
+        while ((ent = readdir(d)) != nullptr) {
+            std::string n = ent->d_name;
+            if (n.size() < 4 || n.substr(n.size() - 3) != ".md") continue;
+            if (n.find("plan_") != 0) continue;
+            std::string full_path = plans_dir + "/" + n;
+            if (remove(full_path.c_str()) == 0) {
+                ++deleted;
+            } else {
+                ++failed;
+            }
+        }
+        closedir(d);
+    }
+
+    BMessage result(MSG_PLAN_CLEANUP_DONE);
+    result.AddInt32("deleted", deleted);
+    result.AddInt32("failed", failed);
+    if (failed > 0)
+        result.AddString("error", "Some plan files could not be deleted.");
+    PostMessage(&result);
 }
 
 void

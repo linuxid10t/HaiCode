@@ -143,3 +143,8 @@ static const uint32 MSG_CLEANUP_REQUEST  = 'CLrq';  // menu → window; "criteri
 static const uint32 MSG_CLEANUP_CONFIRMED = 'CLcf';  // window → app; repeated stable "session_id" strings
 static const uint32 MSG_SESSIONS_DELETED = 'CLok';  // worker → app → window; counts, deleted ids, optional error
 static const uint32 MSG_HOUSEKEEPING_DONE = 'HKdn';  // worker → app; "ok" bool, retry on busy/failure
+
+// Bulk plan cleanup (File → Cleanup…)
+static const uint32 MSG_PLAN_CLEANUP_REQUEST  = 'PLcr';  // menu → window; "criteria" (project / all)
+static const uint32 MSG_PLAN_CLEANUP_CONFIRMED = 'PLcf'; // window → app; "criteria" string + optional "target_dir"
+static const uint32 MSG_PLAN_CLEANUP_DONE = 'PLcd';  // worker → app → window; "deleted"/"failed" int32, optional "error"
