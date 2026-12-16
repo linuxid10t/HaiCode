@@ -9,6 +9,10 @@ Verification audited against the working tree at `bc183cb` (2026-10-05). Every
 status claim below was checked in code and tests, not read off commit messages.
 Re-baselined 2026-11-28 against `4889930` (post-`date_time`/status-glyph work):
 gate state re-verified at 45/45 and Task 28's icon item marked done.
+Re-baselined 2026-12-16 against `42772d4`: the three commits since `4889930`
+change no task status; Task 14 records the interrupt-discards-queued-prompts
+behavior from `1c32c75`, and the line references in Task 29's Outstanding list
+point at the current tree (other `Verified` line references remain as of `bc183cb`).
 
 ## Status at a glance
 
@@ -509,6 +513,14 @@ Verified:
   interrupt (`engine.h:321-460`).
 - Test: `test_turn_integrity` (parked tool, post-interrupt, final-step and
   runner-exit races, concurrent sessions, title maintenance independence).
+- Follow-up (`1c32c75`): `interrupt()` now discards prompts queued **before** it
+  (erased under `mu_`, count published as `discarded` on the `Interrupted` event
+  and shown as "Interrupted. Discarded N queued prompt(s)."), since they were
+  submitted against the turn being cancelled. A prompt submitted **after** the
+  interrupt still queues and runs, and a repeat interrupt while the cancelled turn
+  unwinds is a no-op (the GUI keeps the button disabled via `can_interrupt()`).
+  Tests: `test_interrupt_discards_queued`, `test_submit_after_interrupt` in
+  `test_turn_integrity`.
 
 ### Task 15. Smaller engine correctness fixes — **Done** (`2b176e0`)
 
@@ -971,14 +983,15 @@ Outstanding:
 5. **Categorized error messages** — provider errors are classified in
    `lib/src/util/provider_error.cpp` and config/housekeeping failures raise
    `BAlert`s, but the GUI shows generic `Error: <text>` transcript lines
-   (`MainWindow.cpp:2337`) with no config/provider/database/tool categories.
+   (`MainWindow.cpp:2752`) with no config/provider/database/tool categories.
 6. **Localization / window persistence / Edit + Help menus** — zero `B_TRANSLATE`
    usage and no catalogs; window frame never persisted or restored; menu bar has
-   File and Settings only (`MainWindow.cpp:550-590`).
+   File and Settings only (`MainWindow.cpp:827-864`).
 7. **Performance check not run** — no 500+ message session stress or benchmark.
-   `ChatView` appends each delta through `_AppendRendered` →
-   `BTextView::Insert(TextLength(), …)` (`ChatView.cpp:412-460,591-599`), the
-   documented risk area; `test_chat_view` proves identical rendering across
+   `ChatView` streams each delta through `AppendTextDelta` → `_StreamMarkdown`,
+   which re-renders from the frozen offset and inserts the changed tail via
+   `_InsertRendered` → `BTextView::Insert` before deleting the old one
+   (`ChatView.cpp:466-497,645-778`), the documented risk area; `test_chat_view` proves identical rendering across
    streamed/batched/re-laid-out transcripts, not asymptotics.
 
 ---

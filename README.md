@@ -4,10 +4,10 @@ A native coding-agent app for **Haiku R1** — a native GUI (BeAPI) frontend bac
 by a C++20 agentic loop. Talks to Anthropic and OpenAI-compatible providers, runs
 tools with per-action permissions, and persists every session to SQLite.
 
-> Status: preview. The 1.0 feature work is complete and 41 test binaries pass;
-> packaging, install, and the remaining GUI items are still open
-> ([release tasks](RELEASE_1.0_TASKS.md)). Built and tested on Haiku R1~beta6 /
-> development tip.
+> Status: preview. The 1.0 feature work is complete and all 45 test binaries
+> (41 `lib` + 4 `gui`) pass; packaging, install, and the remaining GUI items are
+> still open ([release tasks](RELEASE_1.0_TASKS.md)). Built and tested on Haiku
+> R1~beta6 / development tip.
 
 ## Features
 
