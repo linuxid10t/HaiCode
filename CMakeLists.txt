@@ -98,3 +98,27 @@ endif()
 
 add_subdirectory(lib)
 add_subdirectory(gui)
+
+install(PROGRAMS "$<TARGET_FILE:haicode-gui>" DESTINATION apps/HaiCode RENAME HaiCode)
+install(FILES README.md LICENSE DESTINATION apps/HaiCode)
+install(DIRECTORY docs DESTINATION apps/HaiCode FILES_MATCHING PATTERN "*.md")
+
+if(_haiku_arch_probe STREQUAL "x86_64")
+    configure_file(packaging/haiku/PackageInfo.in PackageInfo @ONLY)
+    set(stage "${CMAKE_BINARY_DIR}/hpkg-stage")
+    add_custom_target(hpkg
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${stage}"
+        COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}" --prefix "${stage}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${stage}/data/deskbar/menu/Applications"
+        COMMAND ${CMAKE_COMMAND} -E create_symlink ../../../../apps/HaiCode/HaiCode
+                "${stage}/data/deskbar/menu/Applications/HaiCode"
+        COMMAND package create -q -C "${stage}" -i "${CMAKE_BINARY_DIR}/PackageInfo"
+                "${CMAKE_BINARY_DIR}/haicode-${PROJECT_VERSION}-1-x86_64.hpkg"
+        DEPENDS haicode-gui VERBATIM)
+endif()
+
+set(HAICODE_SOURCE_ARCHIVE "" CACHE FILEPATH "Release tag tarball for HaikuPorts")
+if(HAICODE_SOURCE_ARCHIVE)
+    file(SHA256 "${HAICODE_SOURCE_ARCHIVE}" HAICODE_SOURCE_SHA256)
+    configure_file(packaging/haiku/haicode.recipe.in haicode-${PROJECT_VERSION}.recipe @ONLY)
+endif()

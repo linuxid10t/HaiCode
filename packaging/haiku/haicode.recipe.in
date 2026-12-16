@@ -1,0 +1,51 @@
+SUMMARY="Native coding assistant for Haiku"
+DESCRIPTION="A desktop coding assistant with local session history and configurable model providers."
+HOMEPAGE="https://github.com/linuxid10t/HaiCode"
+COPYRIGHT="2026 linuxid10t"
+LICENSE="MIT"
+REVISION="1"
+SOURCE_URI="$HOMEPAGE/archive/refs/tags/v$portVersion.tar.gz"
+CHECKSUM_SHA256="@HAICODE_SOURCE_SHA256@"
+SOURCE_DIR="HaiCode-$portVersion"
+ARCHITECTURES="x86_64"
+
+PROVIDES="
+    haicode = $portVersion
+    app:haicode = $portVersion
+    "
+REQUIRES="
+    haiku
+    lib:libcrypto >= 3
+    lib:libcurl >= 4
+    lib:libsqlite3
+    cmd:bash
+    cmd:diff
+    cmd:find
+    cmd:grep
+    "
+BUILD_REQUIRES="
+    haiku_devel
+    nlohmann_json
+    devel:libcrypto >= 3
+    devel:libcurl >= 4
+    devel:libsqlite3
+    "
+BUILD_PREREQUIRES="
+    cmd:cmake
+    cmd:g++
+    cmd:make
+    cmd:rc
+    cmd:xres
+    "
+
+BUILD()
+{
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix"
+    cmake --build build --target haicode-gui -- $jobArgs
+}
+
+INSTALL()
+{
+    cmake --install build
+    addAppDeskbarSymlink "$appsDir/HaiCode/HaiCode"
+}

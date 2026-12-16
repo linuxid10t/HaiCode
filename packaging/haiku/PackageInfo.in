@@ -1,0 +1,23 @@
+name haicode
+version @PROJECT_VERSION@-1
+architecture @_haiku_arch_probe@
+summary "Native coding assistant for Haiku"
+description "A desktop coding assistant with local session history and configurable model providers."
+vendor "HaiCode contributors"
+packager "HaiCode contributors"
+copyrights { "2026 linuxid10t" }
+licenses { "MIT" }
+provides {
+    haicode = @PROJECT_VERSION@
+    app:haicode = @PROJECT_VERSION@
+}
+requires {
+    haiku
+    lib:libcrypto >= 3
+    lib:libcurl >= 4
+    lib:libsqlite3 >= 0
+    cmd:bash
+    cmd:diff
+    cmd:find
+    cmd:grep
+}
