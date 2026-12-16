@@ -16,9 +16,17 @@ point at the current tree (other `Verified` line references remain as of `bc183c
 
 ## Status at a glance
 
-Gate state: `make -C build -j$(nproc)` is clean under `-Wall -Wextra`, and
-`ctest --test-dir build` reports **45/45 passing** (41 `lib/tests` + 4
-`gui/tests`).
+Baseline at `32155ce`: 45/45 passed. With the identity, icon, packaging, menu
+and window-frame changes the suite is 47 tests; a bounded full run passed
+**45/47**: `test_http_client` and `test_web_tools` timed out. Both use the
+same loopback harness (`bind_ephemeral` + `serve_html_once`), whose blocking
+`accept()` and `send()` loop have no timeout, so a stalled loopback transfer
+blocks `srv.join()` until ctest kills the process. Stalls land on different
+cases (`post_sse` HTTP 500 / concurrent streams; `web_extract` download-cap,
+a >10 MB body the client aborts at its cap). Running the binary directly
+sometimes passes, so the trigger is intermittent and not ctest-specific; it
+is not a regression from the GUI-only changes above. Root cause unresolved;
+do not treat the baseline as a passing release gate.
 
 | Phase | Task | Status |
 |---|---|---|
@@ -78,8 +86,9 @@ Gate state: `make -C build -j$(nproc)` is clean under `-Wall -Wextra`, and
    (Task 29)
 10. ~~**Docs sweep** — the six stale statements listed under Phase 10.~~ Done.
 
-One deliberate deviation to confirm: Task 25's optional "consider automatic
-continuation" after a `max_tokens` stop shipped as a **notice** instead.
+Baseline at `32155ce`: Haiku x86_64 configure and build succeeded; CTest
+passed 45/45 in 58.84 seconds. Task 25 is closed with notice-only behavior:
+automatic continuation could incur another charge without user input.
 
 ## Ground rules
 
@@ -804,8 +813,8 @@ Verified:
   (`engine.cpp:2476-2486`, `util.cpp:422-445,672-676`).
 - Overflow matcher replaced with provider-specific codes and false-positive
   guards (`provider_error.cpp:21-29`).
-- **Not implemented:** automatic continuation after a `MaxTokens` stop (the spec
-  said "consider"; a notice shipped). Confirm or drop.
+- **Decision:** show the notice and wait for user input after `MaxTokens`.
+  Do not start another potentially billable request automatically.
 
 ### Task 26. Model metadata tables — **Done** (`ba208b7`, `0a37ef2`, `18c6b9a`)
 
@@ -905,14 +914,22 @@ Spec:
   from development dependencies.
 - Verify install and first launch on a clean Haiku system.
 
-Current state: `gui/haicode.rdef` holds `app_signature`, `app_flags`
-(`B_SINGLE_LAUNCH`), and the classic `'ICON'`/`'MICN'` app icon
-(`gui/haicode-icon.rdef`, added by `c610f1b` with resource-rebuild
-dependencies in `gui/CMakeLists.txt`). Missing: vector (HVIF) icon,
-`app_shortname`, `app_version`/copyright, a version constant
-(root `CMakeLists.txt` has `project(haicode CXX)` with no `VERSION` and no
-generated header), an About window, `--version`, any `install()` rule, a
-HaikuPorts recipe or `.hpkg` build, and a clean-system install/first-launch check.
+Current state: `CMakeLists.txt` supplies `PROJECT_VERSION` to the generated
+`HaiCodeVersion.h` and `version.rdef`. About, `--version`, and the embedded
+version use this value. Haiku's `rc` rejects `app_shortname`; `gui/haicode.rdef`
+uses the native `SYS:NAME` resource instead, retaining the signature and launch
+flags. The incremental build embedded the new HVIF: `BIconUtils` rendered it
+at 16, 32, 64 and 128 px, and both classic icons remained present. The
+`gui_version` test and `version -l` reported HaiCode 1.0.0. Prefix-relative
+`install()` rules (`CMakeLists.txt:102-104`) stage the app as
+`apps/HaiCode/HaiCode` with `README.md`, `LICENSE` and `docs/*.md`; the `hpkg`
+target builds a local package from `PackageInfo.in`, and
+`packaging/haiku/haicode.recipe.in` takes the release tarball and its SHA-256
+from `-DHAICODE_SOURCE_ARCHIVE` (see `packaging/haiku/README.md`). A built
+x86_64 package's staged executable printed 1.0.0, but that binary predates
+the Help menu and window-frame edits and has not been re-staged. Still open:
+a real archive checksum and HaikuPorter validation, and a clean-system install
+with first launch.
 
 ### Task 29. GUI completeness — **Partly done**
 
@@ -960,6 +977,25 @@ Done beyond the struck-through cleanup item:
 - Related robustness: snapshot-based dropdowns (`SnapshotMenu`) so background
   model fetches never mutate items while a menu is being tracked
   (`test_snapshot_menu`).
+- **Edit and Help menus, window frame** (`MainWindow.cpp:861-878`). Edit → Copy
+  and Select All (`MSG_COPY_FOCUS` / `MSG_SELECT_FOCUS`) act on the
+  `BTextView` last clicked, falling back to the focused one. This is needed
+  because `ClickableTextView::MakeFocus` refuses focus until the transcript has
+  a selection (keeping the prompt typing-ready), so `CurrentFocus()` alone made
+  the transcript unreachable — the user had to drag-select first. A common
+  `BMessageFilter` on `B_MOUSE_DOWN` (`TextClickFilter`) records only
+  `BTextView` targets, so opening the Edit menu never clears the choice; a
+  throwaway probe confirmed the filter receives the view as `*target`. Select
+  All in a view with no text (fresh prompt, empty search box, no text target)
+  means the transcript, so Cmd+A never reduces to a no-op. Help →
+  Documentation opens the README beside the binary and About HaiCode opens the
+  About dialog (`HaiCodeApp::AboutRequested`). A confirmed quit posts
+  `MSG_SAVE_FRAME`; the GUI-owned `window_frame` key is restored before
+  `Show()` and pulled on-screen with `MoveOnScreen`, and `SavedFrame`
+  (`gui/src/SavedFrame.h`, `test_saved_frame`) rejects malformed, tiny and
+  extreme values. Compiled and unit-tested only: click-then-Select All in the
+  transcript, prompt and search box, the About dialog, off-screen restore and
+  a cancelled quit still need manual GUI checks.
 
 Outstanding:
 
@@ -984,9 +1020,9 @@ Outstanding:
    `lib/src/util/provider_error.cpp` and config/housekeeping failures raise
    `BAlert`s, but the GUI shows generic `Error: <text>` transcript lines
    (`MainWindow.cpp:2752`) with no config/provider/database/tool categories.
-6. **Localization / window persistence / Edit + Help menus** — zero `B_TRANSLATE`
-   usage and no catalogs; window frame never persisted or restored; menu bar has
-   File and Settings only (`MainWindow.cpp:827-864`).
+6. **Localization** — zero `B_TRANSLATE` usage and no catalogs; menu labels
+   such as Edit, Help, Copy and Select All are hard-coded English. (Window
+   frame persistence and the Edit + Help menus are done; see above.)
 7. **Performance check not run** — no 500+ message session stress or benchmark.
    `ChatView` streams each delta through `AppendTextDelta` → `_StreamMarkdown`,
    which re-renders from the frozen offset and inserts the changed tail via

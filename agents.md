@@ -10,8 +10,9 @@ tools with per-action permissions, and persists every session to SQLite.
 ```bash
 cmake -B build -S .            # only needed once
 make -C build -j$(nproc)       # builds lib + gui + tests (one job per CPU)
-ctest --test-dir build         # runs all 45 test binaries (41 lib + 4 gui)
+ctest --test-dir build         # 47 tests: 41 library, 4 GUI binaries, gui_version, saved_frame
 
+./build/gui/haicode-gui --version
 ./build/gui/haicode-gui [project_dir]
 ```
 

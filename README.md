@@ -4,9 +4,8 @@ A native coding-agent app for **Haiku R1** — a native GUI (BeAPI) frontend bac
 by a C++20 agentic loop. Talks to Anthropic and OpenAI-compatible providers, runs
 tools with per-action permissions, and persists every session to SQLite.
 
-> Status: preview. The 1.0 feature work is complete and all 45 test binaries
-> (41 `lib` + 4 `gui`) pass; packaging, install, and the remaining GUI items are
-> still open ([release tasks](RELEASE_1.0_TASKS.md)). Built and tested on Haiku
+> Status: preview. See [release tasks](RELEASE_1.0_TASKS.md) for the current
+> test gate and outstanding GUI and clean-system checks. Built and tested on Haiku
 > R1~beta6 / development tip.
 
 ## Features
@@ -137,7 +136,16 @@ is needed.
 
 ## Run
 
+For installation and `.hpkg` builds see [Packaging](packaging/haiku/README.md).
+Edit → Copy / Select All targets the text view you last clicked (the focused
+one if none), so the transcript can be selected without first dragging a
+selection. Select All in an empty view, such as a fresh prompt, targets the
+transcript. Help opens the local
+README or About dialog. On normal quit the main window saves its frame in the
+global configuration; startup fits it to the current screen.
+
 ```bash
+./build/gui/haicode-gui --version           # prints the version without opening a window
 ./build/gui/haicode-gui [/path/to/project]   # GUI (BeAPI)
 ./build/lib/test_db                          # Database smoke test
 ```

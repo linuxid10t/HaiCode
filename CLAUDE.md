@@ -15,6 +15,9 @@ make -C build -j$(nproc)
 # Run the full test suite (registered with CTest)
 ctest --test-dir build --output-on-failure
 
+# CMake PROJECT_VERSION drives --version, About, and the application resource.
+./build/gui/haicode-gui --version
+
 # Build individual targets
 make -C build haicode-gui
 make -C build test_db
