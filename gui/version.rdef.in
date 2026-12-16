@@ -1,0 +1,9 @@
+resource app_version {
+    major = @PROJECT_VERSION_MAJOR@,
+    middle = @PROJECT_VERSION_MINOR@,
+    minor = @PROJECT_VERSION_PATCH@,
+    variety = B_APPV_FINAL,
+    internal = 0,
+    short_info = "HaiCode @PROJECT_VERSION@",
+    long_info = "HaiCode @PROJECT_VERSION@ - @HAICODE_COPYRIGHT@"
+};

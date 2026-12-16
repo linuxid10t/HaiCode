@@ -2,4 +2,7 @@ resource app_signature "application/x-vnd.haicode";
 
 resource app_flags B_SINGLE_LAUNCH;
 
+resource(1, "SYS:NAME") "x-vnd.haicode:System name:HaiCode";
+
+#include "version.rdef"
 #include "haicode-icon.rdef"

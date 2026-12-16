@@ -2,6 +2,13 @@ cmake_minimum_required(VERSION 3.20)
 
 file(GLOB_RECURSE GUI_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
 
+configure_file(${CMAKE_SOURCE_DIR}/README.md README.md COPYONLY)
+file(GLOB help_files CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/docs/*.md")
+foreach(help_file IN LISTS help_files)
+    get_filename_component(help_name "${help_file}" NAME)
+    configure_file("${help_file}" "docs/${help_name}" COPYONLY)
+endforeach()
+
 add_executable(haicode-gui ${GUI_SOURCES})
 
 target_include_directories(haicode-gui PRIVATE
@@ -14,12 +21,20 @@ find_library(TRACKER_LIB tracker HINTS ${HAIKU_DEVELOP_LIB_DIRS} ${HAIKU_LIB_DIR
 
 # Compile and attach the app metadata and icons.
 # rc/xres are Haiku system tools at /boot/system/bin.
+set(HAICODE_COPYRIGHT "Copyright (c) 2026 linuxid10t")
+configure_file(HaiCodeVersion.h.in HaiCodeVersion.h @ONLY)
+configure_file(version.rdef.in version.rdef @ONLY)
+target_include_directories(haicode-gui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME gui_version COMMAND haicode-gui --version)
+set_tests_properties(gui_version PROPERTIES PASS_REGULAR_EXPRESSION "HaiCode ${PROJECT_VERSION}")
+
 add_custom_command(
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/haicode.rsrc"
-    COMMAND rc -I "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMAND rc -I "${CMAKE_CURRENT_BINARY_DIR}" -I "${CMAKE_CURRENT_SOURCE_DIR}"
             "${CMAKE_CURRENT_SOURCE_DIR}/haicode.rdef"
             -o "${CMAKE_CURRENT_BINARY_DIR}/haicode.rsrc"
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/haicode.rdef"
+    DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/version.rdef"
+            "${CMAKE_CURRENT_SOURCE_DIR}/haicode.rdef"
             "${CMAKE_CURRENT_SOURCE_DIR}/haicode-icon.rdef"
     COMMENT "Compiling haicode.rdef"
     VERBATIM)

@@ -1,0 +1,4 @@
+#pragma once
+
+inline constexpr char kHaiCodeVersion[] = "@PROJECT_VERSION@";
+inline constexpr char kHaiCodeCopyright[] = "@HAICODE_COPYRIGHT@";
