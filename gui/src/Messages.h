@@ -1,6 +1,12 @@
 #pragma once
 #include <SupportDefs.h>
 
+// Window commands
+static const uint32 MSG_SAVE_FRAME = 'SvFr';
+static const uint32 MSG_SHOW_HELP = 'ShHp';
+static const uint32 MSG_COPY_FOCUS = 'CpFc';
+static const uint32 MSG_SELECT_FOCUS = 'SlFc';
+
 // Engine → UI
 static const uint32 MSG_TEXT_DELTA     = 'TXdl';
 static const uint32 MSG_REASONING_DELTA= 'RSdl';  // reasoning delta for the thinking bubble

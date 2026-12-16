@@ -57,6 +57,11 @@ target_link_libraries(haicode-gui PRIVATE
     $<$<BOOL:${TRACKER_LIB}>:${TRACKER_LIB}>
 )
 
+add_executable(test_saved_frame tests/test_saved_frame.cpp)
+target_include_directories(test_saved_frame PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(test_saved_frame PRIVATE ${BE_LIB} ${ROOT_LIB})
+add_test(NAME saved_frame COMMAND test_saved_frame)
+
 add_executable(test_snapshot_menu tests/test_snapshot_menu.cpp src/SnapshotMenu.cpp)
 target_include_directories(test_snapshot_menu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(test_snapshot_menu PRIVATE ${BE_LIB} ${ROOT_LIB})

@@ -51,6 +51,14 @@ public:
     void MessageReceived(BMessage* msg) override;
     bool QuitRequested() override;
 
+    // Invoked for every B_MOUSE_DOWN on a BTextView in this window. Edit →
+    // Copy / Select All act on that view rather than only on CurrentFocus():
+    // the transcript never takes keyboard focus before it has a selection
+    // (so the prompt stays typing-ready), which made it unreachable.
+    // Select All in a view with no text (a fresh prompt) targets the
+    // transcript instead: selecting nothing is never what "select all" is for.
+    void TrackTextClick(BTextView* view);
+
     // Called by HaiCodeApp after construction, so GuiEventRelay knows it
     BMessenger Messenger() const { return BMessenger(this); }
 
@@ -124,6 +132,7 @@ private:
     void _HandleCostUpdated(BMessage* msg);
     void _HandleCostProgress(BMessage* msg);
     void _HandleStepFailed(BMessage* msg);
+    BTextView* _EditTarget(bool select_all) const;
     void _HandleInterrupted(BMessage* msg);
     void _HandlePermissionReq(BMessage* msg);
     // Engine confirmed deletion completed (or failed): finish the UI half —
@@ -250,6 +259,7 @@ private:
     BPopUpMenu*    session_group_menu_  = nullptr;
     ChatView*      chat_view_       = nullptr;
     InputTextView* input_view_      = nullptr;
+    BTextView*     edit_target_     = nullptr;  // last clicked; see TrackTextClick
     BButton*       send_btn_        = nullptr;
     BButton*       attach_btn_      = nullptr;
     BButton*       interrupt_btn_   = nullptr;

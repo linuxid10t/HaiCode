@@ -5,6 +5,9 @@
 #include "SettingsWindow.h"
 #include "ModelDatabaseWindow.h"
 
+#include "HaiCodeVersion.h"
+#include "SavedFrame.h"
+#include <Roster.h>
 #include <Application.h>
 #include <Alert.h>
 #include <FindDirectory.h>
@@ -42,6 +45,14 @@
 #include <system_error>
 
 #include <unistd.h>
+
+void
+HaiCodeApp::AboutRequested()
+{
+    std::string text = std::string("HaiCode ") + kHaiCodeVersion + "\n\n"
+        + kHaiCodeCopyright + "\nMIT License";
+    (new BAlert("About HaiCode", text.c_str(), "OK"))->Go(nullptr);
+}
 
 
 
@@ -125,6 +136,7 @@ HaiCodeApp::HaiCodeApp(int argc, char* argv[])
                     if (entry.Exists() && entry.IsDirectory())
                         project_dir_ = saved;
                 }
+                if (j.contains("window_frame")) saved_frame_ = SavedFrame(j["window_frame"]);
                 if (j.contains("session_grouping") && j["session_grouping"] == "project")
                     session_grouping_ = "project";
                 if (j.contains("last_session_id") && j["last_session_id"].is_string())
@@ -294,6 +306,14 @@ HaiCodeApp::ReadyToRun()
     main_window_->SetEventRelay(relay_.get());
 
     // --- 13. Show the window ---
+    // Restore the persisted frame before the first paint. MoveOnScreen pulls a
+    // frame that no longer fits (a changed screen or arrangement) back into
+    // view; an absent or rejected frame keeps the constructor default.
+    if (saved_frame_.IsValid()) {
+        main_window_->ResizeTo(saved_frame_.Width(), saved_frame_.Height());
+        main_window_->MoveTo(saved_frame_.left, saved_frame_.top);
+        main_window_->MoveOnScreen();
+    }
     main_window_->Show();
 
     // --- 13b. Project trust: if the project's config carries gated keys
@@ -472,6 +492,28 @@ HaiCodeApp::MessageReceived(BMessage* msg)
                 apply.AddString("path", path);
                 main_window_->PostMessage(&apply);
             }
+            break;
+        }
+        case MSG_SHOW_HELP: {
+            app_info info;
+            BPath path;
+            entry_ref ref;
+            if (GetAppInfo(&info) == B_OK && path.SetTo(&info.ref) == B_OK
+                    && path.GetParent(&path) == B_OK && path.Append("README.md") == B_OK
+                    && get_ref_for_path(path.Path(), &ref) == B_OK) {
+                status_t result = be_roster->Launch(&ref);
+                if (result == B_OK || result == B_ALREADY_RUNNING) break;
+            }
+            (new BAlert("Documentation", "Could not open README.md beside HaiCode.", "OK"))->Go(nullptr);
+            break;
+        }
+        case MSG_SAVE_FRAME: {
+            BRect frame;
+            if (msg->FindRect("frame", &frame) == B_OK)
+                save_config_at(haicode::global_config_path(), "the window position",
+                    [frame](nlohmann::json& j) {
+                        j["window_frame"] = {frame.left, frame.top, frame.right, frame.bottom};
+                    });
             break;
         }
         case MSG_SESSION_GROUP: {

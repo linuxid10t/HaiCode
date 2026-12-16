@@ -28,6 +28,7 @@ class HaiCodeApp : public BApplication {
 public:
     HaiCodeApp(int argc, char* argv[]);
 
+    void AboutRequested() override;
     void ReadyToRun() override;
     void MessageReceived(BMessage* msg) override;
     void Pulse() override;
@@ -84,6 +85,7 @@ private:
     std::string project_dir_;
     // Sidebar session grouping: "day" (default) or "project". A GUI-owned
     // global config key (like last_directory), persisted on change.
+    BRect saved_frame_;
     std::string session_grouping_ = "day";
     std::string last_session_id_;
     // Set in the constructor when a command-line project directory argument

@@ -9,6 +9,8 @@
 #include "GuiEventRelay.h"
 
 #include <Application.h>
+#include <Clipboard.h>
+#include <Roster.h>
 #include <cmath>
 #include <Window.h>
 #include <View.h>
@@ -31,6 +33,7 @@
 #include <TabView.h>
 #include <TextControl.h>
 #include <Message.h>
+#include <MessageFilter.h>
 #include <Messenger.h>
 #include <String.h>
 #include <SupportDefs.h>
@@ -77,6 +80,29 @@
 #include <sstream>
 
 using json = nlohmann::json;
+
+namespace {
+
+// Common window filter: records the BTextView under each mouse-down so the
+// Edit commands can target it. Only BTextView clicks are recorded; a click on
+// the menu bar or a scrollbar must not clear the target.
+class TextClickFilter : public BMessageFilter {
+public:
+    explicit TextClickFilter(MainWindow* window)
+        : BMessageFilter(B_MOUSE_DOWN), window_(window) {}
+
+    filter_result Filter(BMessage*, BHandler** target) override
+    {
+        if (auto* view = dynamic_cast<BTextView*>(*target))
+            window_->TrackTextClick(view);
+        return B_DISPATCH_MESSAGE;
+    }
+
+private:
+    MainWindow* window_;
+};
+
+}  // namespace
 
 // 120ms activity-glyph tick, posted to SessionListView by BMessageRunner.
 constexpr uint32 kMsgSpinnerTick = 'spnt';
@@ -856,6 +882,12 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
     file_menu->AddItem(new BMenuItem("Quit", new BMessage(B_QUIT_REQUESTED), 'Q'));
     file_menu->SetTargetForItems(this);
     menu_bar_->AddItem(file_menu);
+    BMenu* edit_menu = new BMenu("Edit");
+    edit_menu->AddItem(new BMenuItem("Copy", new BMessage(MSG_COPY_FOCUS), 'C'));
+    edit_menu->AddItem(new BMenuItem("Select All", new BMessage(MSG_SELECT_FOCUS), 'A'));
+    edit_menu->SetTargetForItems(this);
+    menu_bar_->AddItem(edit_menu);
+    AddCommonFilter(new TextClickFilter(this));
     BMenu* settings_menu = new BMenu("Settings");
     settings_menu->AddItem(new BMenuItem("Preferences" B_UTF8_ELLIPSIS,
                                          new BMessage(MSG_SHOW_SETTINGS), ','));
@@ -864,6 +896,11 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
     settings_menu->AddItem(new BMenuItem("Model Database" B_UTF8_ELLIPSIS,
                                          new BMessage(MSG_SHOW_MODEL_DB)));
     menu_bar_->AddItem(settings_menu);
+    BMenu* help_menu = new BMenu("Help");
+    help_menu->AddItem(new BMenuItem("Documentation", new BMessage(MSG_SHOW_HELP)));
+    help_menu->AddItem(new BMenuItem("About HaiCode", new BMessage(B_ABOUT_REQUESTED)));
+    help_menu->SetTargetForItems(be_app);
+    menu_bar_->AddItem(help_menu);
 
     // ---- Toolbar: New Session, Dir picker, Model selector, Interrupt ----
     new_session_btn_ = new BButton("new_session", "New Session", new BMessage(MSG_NEW_SESSION));
@@ -1227,6 +1264,9 @@ MainWindow::QuitRequested()
                 return false;
         }
     }
+    BMessage save_frame(MSG_SAVE_FRAME);
+    save_frame.AddRect("frame", Frame());
+    be_app->PostMessage(&save_frame);
     delete dir_panel_;
     dir_panel_ = nullptr;
     delete attach_panel_;
@@ -1298,6 +1338,22 @@ MainWindow::SelectProvider(const std::string& provider_id)
         default_provider_ = provider_id;
         provider_menu_->UpdateLabel(provider_field_);
     }
+}
+
+void
+MainWindow::TrackTextClick(BTextView* view)
+{
+    edit_target_ = view;
+}
+
+BTextView*
+MainWindow::_EditTarget(bool select_all) const
+{
+    auto* view = edit_target_ ? edit_target_
+                              : dynamic_cast<BTextView*>(CurrentFocus());
+    if (select_all && (!view || view->TextLength() == 0) && chat_view_)
+        return chat_view_->TextView();
+    return view;
 }
 
 void
@@ -1584,6 +1640,13 @@ MainWindow::MessageReceived(BMessage* msg)
             _UpdateMaxContext();
             _RefreshSkills();
             _ApplyThinkingDisplay();
+            break;
+        case MSG_COPY_FOCUS:
+        case MSG_SELECT_FOCUS:
+            if (auto* view = _EditTarget(msg->what == MSG_SELECT_FOCUS)) {
+                if (msg->what == MSG_COPY_FOCUS) view->Copy(be_clipboard);
+                else view->SelectAll();
+            }
             break;
         case MSG_SHOW_SETTINGS:
             be_app->PostMessage(msg);
