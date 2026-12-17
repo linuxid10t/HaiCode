@@ -5,6 +5,7 @@
 #include "tool.h"
 #include "config.h"
 #include "model_db.h"
+#include "error_report.h"
 #include <string>
 #include <map>
 #include <set>
@@ -282,6 +283,14 @@ private:
     // Surface a DbError from a GUI-thread persist as a StepFailed event
     // ("database error: …") instead of letting it escape into the looper.
     void publish_db_error(const std::string& session_id, const std::string& what);
+
+    // The one way a StepFailed leaves the engine: `raw` rides the "error"
+    // field unchanged (retry policy and the stderr log read it) alongside
+    // the categorized, secret-free report the GUI renders instead of the
+    // raw text. `hint` names the origin the caller knows (Provider for a
+    // stream's on_error payload).
+    void publish_failure(const std::string& session_id, const std::string& raw,
+                         ErrorCategory hint = ErrorCategory::Unknown);
 
     // Entry point for the std::thread runners spawned by submit_prompt /
     // continue_session / retry_last_turn: persist the claimed prompt row (if

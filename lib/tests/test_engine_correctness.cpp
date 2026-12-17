@@ -91,6 +91,10 @@ public:
             cb.on_error("prompt is too long: 123456 tokens > 200000 maximum");
             return;
         }
+        if (fail_with) {
+            cb.on_error(*fail_with);
+            return;
+        }
         cb.on_text_delta("t", "done");
         cb.on_finish(max_tokens_stop ? FinishReason::MaxTokens
                                      : FinishReason::EndTurn, {}, {});
@@ -98,6 +102,8 @@ public:
     std::string name_;
     bool overflow = false, fail_description = false, park = false;
     bool max_tokens_stop = false;
+    // When set, every primary request fails with this on_error payload.
+    std::optional<std::string> fail_with;
     int summaries = 0, descriptions = 0;
     std::vector<LLMRequest> requests;
     std::mutex mu;
@@ -361,10 +367,39 @@ static void test_no_provider() {
     ProviderRegistry empty;
     SessionEngine engine(fx.store, empty, fx.tools, fx.permissions, fx.bus, fx.config);
     bool failed = false;
+    std::string category, reason;
     fx.bus.subscribe(events::EventType::StepFailed, [&](const json& data) {
         failed = data.value("error", "").find("none registered") != std::string::npos;
+        category = data.value("category", "");
+        reason = data.value("reason", "");
     });
     TEST_REQUIRE(engine.create_session("/tmp").empty() && failed, "clear no-provider error");
+    TEST_REQUIRE(category == "config" && reason == "config.no_provider",
+                 "no-provider StepFailed must carry config/config.no_provider");
+}
+
+// A provider failure reaches the UI as the classified report: the raw
+// on_error payload (which may echo a credential) stays on the "error"
+// field for the log, and category/reason/detail are safe to render.
+static void test_provider_failure_classified() {
+    Fixture fx;
+    fx.primary->fail_with = std::string("HTTP 401: {\"error\":{\"message\":\"Incorrect API key "
+        "provided: sk-ant-api03-SECRETKEY123. See https://platform.example.test/keys\","
+        "\"type\":\"invalid_request_error\",\"code\":\"invalid_api_key\"}}");
+    fx.start();
+    json ev;
+    fx.bus.subscribe(events::EventType::StepFailed, [&](const json& data) { ev = data; });
+    fx.engine->submit_prompt(fx.sid, "hello");
+    wait_idle(*fx.engine, fx.sid);
+    TEST_REQUIRE(ev.value("category", "") == "provider", "provider failure category");
+    TEST_REQUIRE(ev.value("reason", "") == "provider.auth", "provider failure reason");
+    TEST_REQUIRE(ev.value("detail", "") == "status=401, type=invalid_api_key",
+                 "provider failure detail was: " + ev.value("detail", ""));
+    TEST_REQUIRE(ev.value("error", "").find("SECRETKEY123") != std::string::npos,
+                 "raw error is preserved for the log/retry path");
+    TEST_REQUIRE(ev.value("detail", "").find("SECRETKEY") == std::string::npos
+                 && ev.value("reason", "").find("SECRETKEY") == std::string::npos,
+                 "classified report must not carry the echoed credential");
 }
 
 // MaxTokens stop surfaces as finish_reason "max_tokens" on StepEnded
@@ -392,6 +427,7 @@ int main() {
     test_limits();
     test_initial_mode();
     test_no_provider();
+    test_provider_failure_classified();
     test_max_tokens_finish_reason();
     std::puts("engine correctness tests passed");
 }

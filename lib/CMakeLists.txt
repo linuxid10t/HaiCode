@@ -175,6 +175,13 @@ target_link_libraries(test_session_groups haicode)
 add_executable(test_project_tools tests/test_project_tools.cpp)
 target_link_libraries(test_project_tools haicode)
 
+# Categorized, secret-free failure reports: provider HTTP/SSE failures,
+# engine-authored strings, and config-layer errors reduce to a category,
+# a reason code, and allowlisted detail only — credentials, URLs, and
+# command text seeded into every path must never surface.
+add_executable(test_error_report tests/test_error_report.cpp)
+target_link_libraries(test_error_report haicode)
+
 # Register every test executable with CTest (ctest --test-dir build).
 foreach(t test_date_time test_db test_diff test_git_find test_process test_file_tools
          test_config_permission test_step_budget test_compaction
@@ -187,6 +194,6 @@ foreach(t test_date_time test_db test_diff test_git_find test_process test_file_
          test_session_lifecycle test_session_cleanup test_web_tools test_provider_params
          test_pricing test_codex_params test_propose_plan test_model_db
          test_markdown test_project_used test_glob test_project_tools
-         test_session_groups)
+         test_session_groups test_error_report)
     add_test(NAME ${t} COMMAND ${t})
 endforeach()

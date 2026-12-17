@@ -1124,11 +1124,15 @@ static haicode::ToolCall bash_call(const std::string& cmd) {
 struct ErrorRecorder {
     std::mutex m;
     std::vector<std::string> errors;
+    std::vector<std::string> reasons;     // classified reason codes
+    std::vector<std::string> categories;  // classified category names
     void subscribe(haicode::SessionEventBus& bus) {
         bus.subscribe(haicode::events::EventType::StepFailed,
                       [this](const nlohmann::json& d) {
                           std::lock_guard<std::mutex> g(m);
                           errors.push_back(d.value("error", ""));
+                          reasons.push_back(d.value("reason", ""));
+                          categories.push_back(d.value("category", ""));
                       });
     }
     bool has_containing(const std::string& needle) {
@@ -1136,6 +1140,12 @@ struct ErrorRecorder {
         for (auto& e : errors)
             if (e.find(needle) != std::string::npos) return true;
         return false;
+    }
+    // (category, reason) of the most recent failure.
+    std::pair<std::string, std::string> last_classification() {
+        std::lock_guard<std::mutex> g(m);
+        if (reasons.empty()) return {"", ""};
+        return {categories.back(), reasons.back()};
     }
     size_t count() {
         std::lock_guard<std::mutex> g(m);
@@ -1285,6 +1295,13 @@ static bool test_no_renewal_without_new_completions_e2e() {
     CHECK(wait_for_errors(rig.errors, 1), "exhaustion StepFailed must fire");
     CHECK(rig.errors.has_containing("Turn step budget exhausted (3 steps"),
           "error must be the budget-exhausted message");
+    // Every StepFailed carries the classified report the GUI renders.
+    {
+        auto [cat, reason] = rig.errors.last_classification();
+        CHECK(cat == "budget" && reason == "budget.steps",
+              "exhaustion StepFailed must classify as budget/budget.steps, got "
+              + cat + "/" + reason);
+    }
     std::cout << "[OK] e2e re-completing old todos never renews the budget\n";
     return true;
 }
@@ -1351,6 +1368,12 @@ static bool test_hard_ceiling_terminates_e2e() {
     CHECK(wait_for_errors(rig.errors, 1), "ceiling StepFailed must fire");
     CHECK(rig.errors.has_containing("Hard step ceiling reached (8 steps"),
           "error must be the hard-ceiling message");
+    {
+        auto [cat, reason] = rig.errors.last_classification();
+        CHECK(cat == "budget" && reason == "budget.ceiling",
+              "ceiling StepFailed must classify as budget/budget.ceiling, got "
+              + cat + "/" + reason);
+    }
     std::cout << "[OK] e2e hard ceiling terminates endless renewal farming\n";
     return true;
 }

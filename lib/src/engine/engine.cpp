@@ -995,8 +995,7 @@ std::string SessionEngine::create_session(const std::string& project_dir,
     }
 
     if (eff_provider.empty()) {
-        nlohmann::json ev = {{"session_id", ""}, {"error", "No provider available: none registered"}};
-        bus_.publish(events::EventType::StepFailed, ev);
+        publish_failure("", "No provider available: none registered");
         return "";
     }
 
@@ -1685,9 +1684,22 @@ void SessionEngine::publish_db_error(const std::string& session_id,
                                      const std::string& what) {
     fprintf(stderr, "[engine] database error: %s\n", what.c_str());
     fflush(stderr);
+    publish_failure(session_id, "database error: " + what);
+}
+
+void SessionEngine::publish_failure(const std::string& session_id,
+                                    const std::string& raw,
+                                    ErrorCategory hint) {
+    // The raw text can carry response bodies or echoed credentials; only
+    // the classified report is safe to show, the raw string stays in the
+    // log and in the retry classifier.
+    const ErrorReport rep = classify_failure(raw, hint);
     nlohmann::json ev;
     ev["session_id"] = session_id;
-    ev["error"] = "database error: " + what;
+    ev["error"] = raw;
+    ev["category"] = error_category_name(rep.category);
+    ev["reason"] = rep.reason;
+    ev["detail"] = rep.detail;
     bus_.publish(events::EventType::StepFailed, ev);
 }
 
@@ -1722,18 +1734,12 @@ void SessionEngine::run_turn_barried(const std::string& session_id,
         fprintf(stderr, "[engine] internal error in agentic loop: %s\n",
                 e.what());
         fflush(stderr);
-        nlohmann::json ev;
-        ev["session_id"] = session_id;
-        ev["error"] = std::string("internal error: ") + e.what();
-        bus_.publish(events::EventType::StepFailed, ev);
+        publish_failure(session_id, std::string("internal error: ") + e.what());
     } catch (...) {
         fprintf(stderr, "[engine] internal error in agentic loop "
                         "(unknown exception)\n");
         fflush(stderr);
-        nlohmann::json ev;
-        ev["session_id"] = session_id;
-        ev["error"] = "internal error: unknown exception";
-        bus_.publish(events::EventType::StepFailed, ev);
+        publish_failure(session_id, "internal error: unknown exception");
     }
 }
 
@@ -1925,10 +1931,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
 
     auto provider = providers_.get(provider_id);
     if (!provider) {
-        nlohmann::json ev;
-        ev["session_id"] = session_id;
-        ev["error"] = "No provider available for: " + provider_id;
-        bus_.publish(events::EventType::StepFailed, ev);
+        publish_failure(session_id, "No provider available for: " + provider_id);
         return;
     }
     // The registry key the provider object above was fetched under. The
@@ -2589,10 +2592,11 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                                                model_overrides()->pricing),
                              partial, /*sets_context=*/false);
             }
-            nlohmann::json ev;
-            ev["session_id"] = session_id;
-            ev["error"] = step_error;
-            bus_.publish(events::EventType::StepFailed, ev);
+            // The transcript shows only the classified report; the raw
+            // provider text (which may echo request data) stays in the log.
+            fprintf(stderr, "[engine] step failed: %s\n", step_error.c_str());
+            fflush(stderr);
+            publish_failure(session_id, step_error, ErrorCategory::Provider);
             break;
         }
 
@@ -3049,10 +3053,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         if (any_proposed) break;
 
         if (any_denied) {
-            nlohmann::json ev;
-            ev["session_id"] = session_id;
-            ev["error"] = "Stopped: permission denied by user.";
-            bus_.publish(events::EventType::StepFailed, ev);
+            publish_failure(session_id, "Stopped: permission denied by user.");
             break;
         }
 
@@ -3070,20 +3071,14 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
     // coming — surface a clear message so the user isn't left staring at
     // silence.
     if (ceiling_left <= 0) {
-        nlohmann::json ev;
-        ev["session_id"] = session_id;
-        ev["error"] = "Hard step ceiling reached ("
-                     + std::to_string(kStepCeilingMultiplier * max_steps)
-                     + " steps this turn). Send another message to continue.";
-        bus_.publish(events::EventType::StepFailed, ev);
+        publish_failure(session_id, "Hard step ceiling reached ("
+                         + std::to_string(kStepCeilingMultiplier * max_steps)
+                         + " steps this turn). Send another message to continue.");
     } else if (steps_left <= 0) {
-        nlohmann::json ev;
-        ev["session_id"] = session_id;
-        ev["error"] = "Turn step budget exhausted ("
-                     + std::to_string(max_steps)
-                     + " steps without completing a todo)."
-                       " Send another message to continue.";
-        bus_.publish(events::EventType::StepFailed, ev);
+        publish_failure(session_id, "Turn step budget exhausted ("
+                         + std::to_string(max_steps)
+                         + " steps without completing a todo)."
+                           " Send another message to continue.");
     }
 
     // Periodic LLM title refinement. Fires on turn 1 (generates a fresh title)
