@@ -192,6 +192,65 @@ history, and the complete compaction chain survive. Database compaction runs onl
 when at least 1 MiB of free pages can be reclaimed; WAL checkpoints before and
 after `VACUUM` return that space to the filesystem without deleting conversations.
 
+## Exporting a session
+
+File → Export Session… writes the active session to a file you choose. The name's
+extension selects the format: `.json` for a versioned JSON document, anything
+else for Markdown. Exports are for reading and sharing.
+
+An export is the **full persisted conversation**, including everything that a
+later compaction summarized — not the compacted context the model sees — in
+order, with a marker and the summary where each compaction happened. It carries
+the user's prompts, the assistant's replies and reasoning, tool calls with their
+input, and tool results. Attachments appear as placeholders (file name, type, a
+description when one exists, or an *unavailable* marker); their bytes are never
+written out. The GUI export includes reasoning and tool output; the library's
+`haicode::ExportOptions` can omit either and caps long tool text with a
+truncation marker.
+
+An export never contains API keys, provider request or response payloads,
+thinking signatures, token bookkeeping, or image data. The conversation text
+itself may still be sensitive — the document says so in its first line. Review
+it before sharing. There is no import: an export is a document, not a backup
+format.
+
+## Backing up and restoring sessions.db
+
+Export and backup answer different needs. An export is a readable document of
+one session; a backup is a copy of the database that HaiCode can open again with
+every session, cost total, and compaction chain intact.
+
+The database lives at `~/config/settings/haicode/sessions.db` and runs in WAL
+mode, so recent commits may sit in `sessions.db-wal` beside it, with
+`sessions.db-shm` holding the shared index.
+
+**Backup** — either method is WAL-safe:
+
+1. **Copy the files, after quitting.** Quit HaiCode completely (File → Quit;
+   confirm if sessions are running). Copy `sessions.db` together with
+   `sessions.db-wal` and `sessions.db-shm` if present to the backup location.
+   Copying while the app runs can capture a half-written state.
+2. **Online, with SQLite's backup API.** With the app still running and the
+   `sqlite3` command-line tool installed:
+   `sqlite3 ~/config/settings/haicode/sessions.db ".backup '/path/to/backup.db'"`.
+   The backup API reads a consistent snapshot through the WAL.
+
+**Restore:**
+
+1. Quit HaiCode completely. A running app keeps its handle open and would keep
+   writing to the old file.
+2. Move the current `sessions.db`, `sessions.db-wal`, and `sessions.db-shm`
+   aside **together**. Never remove only the sidecars, and never leave an old
+   `-wal` next to a restored `.db`: a stale write-ahead log can corrupt the
+   restored file or roll it back to the wrong state.
+3. Copy the backup into place as `sessions.db` with no `-wal`/`-shm` beside it.
+   A backup taken with method 1 keeps its sidecars; copy all of them together.
+4. Start HaiCode and verify: the sidebar lists the sessions, opening one replays
+   its history, and the status strip shows the expected cost.
+
+Rehearse on disposable data first — a copy of the settings directory — rather
+than on the real one.
+
 ## Session autonaming
 
 New sessions are created with an empty title and given a descriptive name
