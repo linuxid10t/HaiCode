@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 #include <sys/socket.h>
+#include <poll.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
@@ -48,10 +49,16 @@ static void drain_request(int c) {
 }
 
 // Serve one GET with an HTML body (Content-Length declared, chunked writes;
-// a client aborting at its 10 MB cap just ends the send loop early).
+// a client aborting at its 10 MB cap just ends the send loop early). accept()
+// is guarded by poll() and sends carry a timeout, so a client that never
+// connects or stops reading can never wedge the server thread.
 static void serve_html_once(int listen_fd, const std::string& html) {
+    pollfd p{listen_fd, POLLIN, 0};
+    if (poll(&p, 1, 15000) <= 0) return;
     int c = accept(listen_fd, nullptr, nullptr);
     if (c < 0) return;
+    timeval stv{15, 0};
+    setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof(stv));
     drain_request(c);
     std::string hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
                     "Content-Length: " + std::to_string(html.size())

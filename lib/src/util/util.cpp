@@ -743,6 +743,10 @@ std::string HttpClient::get(const std::string& url,
 
     for (int hop = 0;; hop++) {
         BodySink sink;
+        // Registered like a stream so cancel() aborts this transfer from
+        // any phase (a provider's list_models() runs through get()).
+        RequestState req;
+        InflightGuard guard(state_->mu, state_->inflight, &req);
         CURL* curl = fresh_handle();
         if (!curl) {
             if (response_code) *response_code = -1;
@@ -751,6 +755,9 @@ std::string HttpClient::get(const std::string& url,
         curl_easy_setopt(curl, CURLOPT_URL, current.c_str());
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, BodySink::write_cb);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
+        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, xfer_cb);
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &req);
+        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_seconds);
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
@@ -811,6 +818,8 @@ std::string HttpClient::post_json(const std::string& url,
                                   bool* truncated) {
     if (truncated) *truncated = false;
     BodySink sink;
+    RequestState req;
+    InflightGuard guard(state_->mu, state_->inflight, &req);
 
     CURL* curl = fresh_handle();
     if (!curl) {
@@ -823,6 +832,9 @@ std::string HttpClient::post_json(const std::string& url,
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)body.size());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, BodySink::write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, xfer_cb);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &req);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     // Credential-bearing (API keys, OAuth tokens): never follow redirects.
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_seconds);

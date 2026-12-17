@@ -16,6 +16,7 @@
 #include <csignal>
 #include <thread>
 #include <sys/socket.h>
+#include <poll.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
@@ -39,12 +40,19 @@ static int bind_ephemeral(int& listen_fd) {
 }
 
 // Accept one connection, drain the request, write `response`, close.
+// accept() is guarded by poll(): a client that never arrives (a loopback
+// connect failure on the client side) must not wedge the server thread
+// and the test's join() forever.
 static void serve_once(int listen_fd, const std::string& response) {
+    pollfd p{listen_fd, POLLIN, 0};
+    if (poll(&p, 1, 15000) <= 0) return;
     int c = accept(listen_fd, nullptr, nullptr);
     if (c < 0) return;
     // Don't hang forever on a misbehaving client.
     timeval tv{2, 0};
     setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    timeval stv{15, 0};
+    setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof(stv));
     char buf[4097];
     while (true) {
         ssize_t n = recv(c, buf, sizeof(buf) - 1, 0);

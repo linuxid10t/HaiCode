@@ -952,22 +952,39 @@ static ServerFlavor flavor_from_string(const std::string& s) {
     return ServerFlavor::Generic;
 }
 
+static const char* flavor_name(ServerFlavor flavor) {
+    switch (flavor) {
+        case ServerFlavor::Ollama:     return "ollama";
+        case ServerFlavor::VLLM:       return "vllm";
+        case ServerFlavor::OpenRouter: return "openrouter";
+        case ServerFlavor::LMStudio:   return "lmstudio";
+        case ServerFlavor::LlamaCpp:   return "llamacpp";
+        default:                       break;
+    }
+    return "openai";
+}
+
+std::string provider_default_base_url(const std::string& type) {
+    if (type == "anthropic") return "https://api.anthropic.com/v1";
+    if (type == "chatgpt")   return "https://chatgpt.com/backend-api";
+    switch (flavor_from_string(type)) {
+        case ServerFlavor::Ollama:      return "http://localhost:11434/v1";
+        case ServerFlavor::VLLM:        return "http://localhost:8000/v1";
+        case ServerFlavor::OpenRouter:  return "https://openrouter.ai/api/v1";
+        case ServerFlavor::LMStudio:    return "http://localhost:1234/v1";
+        case ServerFlavor::LlamaCpp:    return "http://localhost:8080/v1";
+        default:                        break;
+    }
+    return "https://api.openai.com/v1";
+}
+
 static std::shared_ptr<Provider>
 make_openai_compat_provider(const std::string& api_key,
                              const std::string& base_url,
                              const std::string& id,
                              ServerFlavor flavor) {
-    std::string url = base_url;
-    if (url.empty()) {
-        switch (flavor) {
-            case ServerFlavor::Ollama:      url = "http://localhost:11434/v1"; break;
-            case ServerFlavor::VLLM:        url = "http://localhost:8000/v1";  break;
-            case ServerFlavor::OpenRouter:  url = "https://openrouter.ai/api/v1"; break;
-            case ServerFlavor::LMStudio:    url = "http://localhost:1234/v1";  break;
-            case ServerFlavor::LlamaCpp:    url = "http://localhost:8080/v1";  break;
-            default:                        url = "https://api.openai.com/v1"; break;
-        }
-    }
+    std::string url = base_url.empty() ? provider_default_base_url(flavor_name(flavor))
+                                       : base_url;
     while (!url.empty() && url.back() == '/') url.pop_back();
     return std::make_shared<OpenAIProvider>(api_key, url, id, flavor);
 }

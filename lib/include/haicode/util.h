@@ -135,7 +135,8 @@ public:
     // port ignored so http->https upgrades still work). A cross-host 3xx is
     // returned as-is. Bodies are capped at 10 MB: an over-cap transfer is
     // aborted, the truncated prefix returned, and *truncated set true.
-    // response_code (out, optional): HTTP status, or -1 on transport failure.
+    // response_code (out, optional): HTTP status, or -1 on transport failure
+    // — including a cancel() during the transfer.
     std::string get(const std::string& url,
                     const std::map<std::string, std::string>& headers,
                     long timeout_seconds = 60,

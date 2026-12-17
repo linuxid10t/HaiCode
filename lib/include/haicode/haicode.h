@@ -30,6 +30,10 @@ std::shared_ptr<Provider> make_openai_compat_provider(const std::string& api_key
 // base: https://chatgpt.com/backend-api).
 std::shared_ptr<Provider> make_codex_provider(const std::string& id = "chatgpt",
                                               const std::string& base_url = "");
+// The base URL a provider type ("anthropic", "openai", "chatgpt", or a
+// local-server flavor) uses when its config leaves base_url empty, so
+// setup UI can show the default it will contact.
+std::string provider_default_base_url(const std::string& type);
 // Register all built-in tools into a registry
 void register_builtin_tools(ToolRegistry& registry);
 // Register web_search and web_extract tools. Called by register_builtin_tools.
