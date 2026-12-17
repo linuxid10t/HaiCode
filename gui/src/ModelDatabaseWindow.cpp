@@ -35,6 +35,7 @@ namespace {
 
 const uint32 kFilterChanged = 'mdFl';
 const uint32 kMineToggled   = 'mdMn';
+const uint32 kCatalogToggled = 'mdCt';
 const uint32 kSelChanged    = 'mdSl';
 const uint32 kBtnAdd        = 'mdAd';
 const uint32 kBtnEdit       = 'mdEd';
@@ -181,7 +182,7 @@ std::string format_row(const haicode::ModelDbRow& r) {
         cw_p  = fmt_price(e.pricing->cache_write) + mark(r.user_pricing);
     }
     const char* source = r.has_user() ? (r.builtin_key ? "edited" : "custom")
-                                      : "built-in";
+                                      : (r.models_dev ? "models.dev" : "built-in");
     return format_line(r.key, ctx, out, vis, in_p, out_p, cr_p, cw_p, source);
 }
 
@@ -390,6 +391,11 @@ ModelDatabaseWindow::ModelDatabaseWindow(const std::string& config_path,
     filter_->SetModificationMessage(new BMessage(kFilterChanged));
     mine_only_ = new BCheckBox("mine_only", B_TRANSLATE("Only my entries") ,
                                new BMessage(kMineToggled));
+    // The models.dev catalog adds a few thousand exact-id rows; hidden by
+    // default so the list stays a few hundred, shown when asked or when a
+    // search matches one.
+    include_catalog_ = new BCheckBox("include_catalog", B_TRANSLATE("Include models.dev") ,
+                                     new BMessage(kCatalogToggled));
 
     // Fixed-width font so the columns line up; set before any item is
     // added (items cache their height from the owner's font).
@@ -415,6 +421,8 @@ ModelDatabaseWindow::ModelDatabaseWindow(const std::string& config_path,
         "Prices: USD per 1M tokens.\n"
         "Keys match as prefixes of the model id; the longest matching key "
         "wins, and your entry wins a tie with a built-in one.\n"
+        "models.dev rows come from the online catalog (exact ids, base "
+        "prices only) and apply only when no built-in entry covers the id.\n"
         "Changes are saved to your global config and apply to the next "
         "request — running sessions are not interrupted.");
     legend->SetFont(&small);
@@ -439,6 +447,7 @@ ModelDatabaseWindow::ModelDatabaseWindow(const std::string& config_path,
         .AddGroup(B_HORIZONTAL, B_USE_DEFAULT_SPACING)
             .Add(filter_)
             .Add(mine_only_)
+            .Add(include_catalog_)
         .End()
         .AddGroup(B_HORIZONTAL, 0)
             .SetInsets(header_inset, 0, 0, 0)
@@ -485,12 +494,23 @@ ModelDatabaseWindow::_Rebuild()
 
     const std::string needle = lower(trim(filter_->Text()));
     const bool mine_only = mine_only_->Value() == B_CONTROL_ON;
+    // "Only my entries" and "Include models.dev" are mutually exclusive by
+    // construction (a catalog row is never a user row), so the catalog box
+    // is disabled while mine-only is on — and unticked, so a greyed but
+    // ticked box never reads as "on but ineffective".
+    if (mine_only) include_catalog_->SetValue(B_CONTROL_OFF);
+    include_catalog_->SetEnabled(!mine_only);
+    const bool include_catalog = !mine_only
+                              && include_catalog_->Value() == B_CONTROL_ON;
     int32 reselect = -1;
     for (size_t i = 0; i < rows_.size(); ++i) {
         const haicode::ModelDbRow& r = rows_[i];
         if (mine_only && !r.has_user()) continue;
         if (!needle.empty() && lower(r.key).find(needle) == std::string::npos)
             continue;
+        // Catalog-only rows are hidden unless asked for or matched by the
+        // search: they are a few thousand exact ids the user did not enter.
+        if (r.models_dev && !include_catalog && needle.empty()) continue;
         if (r.key == selected_key) reselect = list_->CountItems();
         list_->AddItem(new BStringItem(format_row(r).c_str()));
         visible_.push_back(i);
@@ -596,6 +616,9 @@ ModelDatabaseWindow::_RevertSelected()
     text << "Remove your entry for \"" << key.c_str() << "\"?\n\n";
     if (!r->builtin.empty())
         text << "The built-in values will apply again.";
+    else if (r->models_dev)
+        text << "No built-in entry covers this model: the models.dev "
+                "catalog value (base price only) will apply again.";
     else
         text << "No built-in entry covers this model: it will be unknown "
                 "again (no context meter or auto-compaction, no cost "
@@ -617,6 +640,7 @@ ModelDatabaseWindow::MessageReceived(BMessage* msg)
     switch (msg->what) {
         case kFilterChanged:
         case kMineToggled:
+        case kCatalogToggled:
             _Rebuild();
             break;
         case kSelChanged:
@@ -639,6 +663,11 @@ ModelDatabaseWindow::MessageReceived(BMessage* msg)
             // Re-read in case the file changed (Settings save, hand edit).
             _Reload();
             Activate();
+            break;
+        case MSG_MODEL_DB_RELOAD:
+            // A background models.dev refresh reinstalled the catalog:
+            // re-resolve the rows, but never steal focus.
+            _Reload();
             break;
         default:
             BWindow::MessageReceived(msg);

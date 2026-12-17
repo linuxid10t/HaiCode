@@ -115,6 +115,13 @@ struct AppConfig {
     // first turn completes. The master toggle disables both.
     bool   autoname_sessions    = true;
     bool   autoname_llm_refine  = true;
+
+    // Background refresh of the models.dev catalog (see models_dev.h): an
+    // unauthenticated GET of https://models.dev/api.json from a tracked
+    // worker. GLOBAL-ONLY — a project config can never switch a third-party
+    // network call on or off (merge() never copies it from the overlay).
+    // Missing key = on; the file carries it only when false.
+    bool   models_dev_refresh   = true;
 };
 
 class ConfigLoader {

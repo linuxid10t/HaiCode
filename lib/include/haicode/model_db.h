@@ -56,6 +56,9 @@ struct ModelDbRow {
     bool price_tiers = false;
     // Some built-in table has an entry under exactly this key.
     bool builtin_key = false;
+    // The effective values come from the installed models.dev catalog:
+    // no user entry and no built-in prefix matched this id (see models_dev.h).
+    bool models_dev = false;
 
     bool has_user() const { return !user.empty(); }
 };
@@ -67,10 +70,20 @@ std::vector<ModelDbRow> build_model_database(const ModelOverrides& user);
 // The user's entry for exactly `key` (no prefix resolution).
 ModelDbEntry user_entry(const ModelOverrides& user, const std::string& key);
 
+// True for a key that is a model-menu PLACEHOLDER label rather than a model
+// id: "(loading…)", "(none available)", "(none configured)", "(off)",
+// "(fetch failed: …)". Every placeholder is parenthesized and no real model
+// id starts with "(", so one rule covers them all. Such a key can never
+// match a request; a config carrying one (a label once leaked into "models"
+// as an id) should have it removed, never treated as an entry.
+bool is_placeholder_model_key(const std::string& key);
+
 // Replace the user's entry for `key` in the config file at `path` through
 // update_config_file (atomic, 0600, unrelated keys preserved): set fields
 // are written, unset ones erased from their map; maps left empty are
 // removed. An empty `entry` removes the key everywhere (revert to built-in).
+// Refuses (false + error) an empty key or a placeholder key — a placeholder
+// can only ever be REMOVED, which an empty entry does.
 bool save_model_db_entry(const std::string& path, const std::string& key,
                          const ModelDbEntry& entry, std::string& error);
 

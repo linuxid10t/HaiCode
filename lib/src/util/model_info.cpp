@@ -1,4 +1,5 @@
 #include <haicode/model_info.h>
+#include <haicode/models_dev.h>
 #include <climits>
 #include <mutex>
 #include <vector>
@@ -329,6 +330,43 @@ static int builtin_window(const std::string& model_id, size_t& len) {
 int user_context_window(const std::string& model_id,
                         const std::map<std::string, int>& config_overrides);
 
+// ---- models.dev catalog layer ----------------------------------------------
+// Immutable snapshot swapped under the mutex (the engine's model_db_ pattern):
+// readers take one pointer and never copy the map. Empty until installed.
+
+static std::mutex g_models_dev_mu;
+static std::shared_ptr<const ModelsDevCatalog> g_models_dev =
+    std::make_shared<const ModelsDevCatalog>();
+
+void set_models_dev_catalog(ModelsDevCatalog catalog) {
+    auto next = std::make_shared<const ModelsDevCatalog>(std::move(catalog));
+    std::lock_guard<std::mutex> lock(g_models_dev_mu);
+    g_models_dev = std::move(next);
+}
+
+std::shared_ptr<const ModelsDevCatalog> models_dev_catalog() {
+    std::lock_guard<std::mutex> lock(g_models_dev_mu);
+    return g_models_dev;
+}
+
+// Exact-id lookup (catalog ids are never prefixes): lowercase and find().
+static const ModelsDevModel* models_dev_find(const std::string& model_id) {
+    std::string id = model_id;
+    for (auto& c : id)
+        if (c >= 'A' && c <= 'Z') c += static_cast<char>('a' - 'A');
+    auto cat = models_dev_catalog();
+    auto it = cat->models.find(id);
+    return it == cat->models.end() ? nullptr : &it->second;
+}
+
+int get_context_window_no_catalog(const std::string& model_id,
+                                  const std::map<std::string, int>& config_overrides) {
+    if (int user = user_context_window(model_id, config_overrides); user > 0)
+        return user;
+    size_t builtin_len = 0;
+    return builtin_window(model_id, builtin_len);  // 0 if no prefix matched
+}
+
 int get_context_window(const std::string& /*provider_id*/,
                        const std::string& model_id,
                        const std::map<std::string, int>& config_overrides) {
@@ -336,10 +374,14 @@ int get_context_window(const std::string& /*provider_id*/,
     // longest matching key wins, and a user key wins a tie with a built-in
     // one (so re-keying a built-in prefix replaces it). An exact id is the
     // longest possible key, so exact overrides always win.
-    if (int user = user_context_window(model_id, config_overrides); user > 0)
-        return user;
-    size_t builtin_len = 0;
-    return builtin_window(model_id, builtin_len);  // 0 if no prefix matched
+    int v = get_context_window_no_catalog(model_id, config_overrides);
+    if (v > 0) return v;
+    // models.dev is a true fallback: only when no user key and no built-in
+    // prefix matched. Catalog ids are exact, so a dated id covered by a
+    // built-in prefix ("claude-opus-4-6") never reaches this.
+    if (const ModelsDevModel* m = models_dev_find(model_id); m && m->context > 0)
+        return m->context;
+    return 0;
 }
 
 int user_context_window(const std::string& model_id,
@@ -378,8 +420,8 @@ int get_context_window(const std::string& provider_id,
     return get_context_window(provider_id, model_id, config_overrides);
 }
 
-bool model_supports_vision(const std::string& model_id,
-                           const std::map<std::string, bool>& config_overrides) {
+bool model_supports_vision_no_catalog(const std::string& model_id,
+                                      const std::map<std::string, bool>& config_overrides) {
     // 1-2. One prefix database: longest key wins, user wins ties (so an
     // exact-id override — explicit false included — beats the table).
     bool builtin = false;
@@ -391,8 +433,29 @@ bool model_supports_vision(const std::string& model_id,
     if (user && user_len >= builtin_len)
         return *user;
     if (builtin_len > 0) return builtin;
+    return false;
+}
 
-    // 3. Fail-closed: unknown models are assumed text-only.
+bool model_supports_vision(const std::string& model_id,
+                           const std::map<std::string, bool>& config_overrides) {
+    // User entries and the built-in table: see _no_catalog. An explicit
+    // user false is indistinguishable from "unknown" by return value alone,
+    // so the catalog is consulted only when neither layer matched.
+    bool builtin = false;
+    size_t builtin_len = builtin_match(model_id, kVisionModels,
+                                       [](const auto& e) { return e.vision; },
+                                       builtin);
+    const bool* user = nullptr;
+    size_t user_len = user_match(model_id, config_overrides, user);
+    if (user && user_len >= builtin_len)
+        return *user;
+    if (builtin_len > 0) return builtin;
+
+    // 3. models.dev exact id (only when nothing above matched).
+    if (const ModelsDevModel* m = models_dev_find(model_id); m && m->vision)
+        return true;
+
+    // 4. Fail-closed: unknown models are assumed text-only.
     return false;
 }
 
@@ -407,8 +470,8 @@ void set_max_output_overrides(const std::map<std::string, int>& overrides) {
     g_max_output_overrides = overrides;
 }
 
-int get_max_output_tokens(const std::string& model_id,
-                          const std::map<std::string, int>& overrides) {
+int get_max_output_tokens_no_catalog(const std::string& model_id,
+                                     const std::map<std::string, int>& overrides) {
     int builtin = 0;
     size_t builtin_len = builtin_match(model_id, kMaxOutput,
                                        [](const auto& e) { return e.max_out; },
@@ -418,6 +481,16 @@ int get_max_output_tokens(const std::string& model_id,
     if (user && *user > 0 && user_len >= builtin_len)
         return *user;
     return builtin;  // 0 = no known cap
+}
+
+int get_max_output_tokens(const std::string& model_id,
+                          const std::map<std::string, int>& overrides) {
+    int v = get_max_output_tokens_no_catalog(model_id, overrides);
+    if (v > 0) return v;
+    // models.dev exact id (only when neither layer matched).
+    if (const ModelsDevModel* m = models_dev_find(model_id); m && m->max_output > 0)
+        return m->max_output;
+    return 0;
 }
 
 int get_max_output_tokens(const std::string& model_id) {

@@ -7,6 +7,7 @@
 #include <haicode/config.h>
 #include <haicode/model_db.h>
 #include <haicode/model_info.h>
+#include <haicode/models_dev.h>
 #include <haicode/pricing.h>
 #include "test_check.h"
 
@@ -253,6 +254,36 @@ static void save_entry_round_trip() {
 
     TEST_REQUIRE(!save_model_db_entry(path, "", e, err), "empty key refused");
 
+    // Placeholder labels can never be written as entries — only removed.
+    const std::string junk = "(fetch failed: connection failed (check base_url / network))";
+    TEST_REQUIRE(is_placeholder_model_key(junk), "fetch-failed label recognized");
+    TEST_REQUIRE(is_placeholder_model_key("(loading…)"), "loading label recognized");
+    TEST_REQUIRE(is_placeholder_model_key("  (off)"), "leading space trimmed");
+    TEST_REQUIRE(!is_placeholder_model_key("glm-5.4"), "real id not a placeholder");
+    TEST_REQUIRE(!is_placeholder_model_key(""), "empty is not a placeholder");
+    ModelDbEntry bad;
+    bad.context = 1048576;
+    TEST_REQUIRE(!save_model_db_entry(path, junk, bad, err),
+                 "writing a placeholder key is refused");
+    TEST_REQUIRE(err.find("placeholder") != std::string::npos, "error names the reason");
+    {
+        // A config poisoned by an older build: the key is still loadable so
+        // the user can see it, and an empty entry removes it. (Raw string
+        // with a delimiter: the JSON itself contains `)"`.)
+        std::ofstream f(path);
+        f << R"json({"models": {"(fetch failed: x)": 1048576, "glm-5.4": 200000}})json";
+    }
+    ModelOverrides poisoned = model_overrides_from(ConfigLoader().load_file(path));
+    TEST_REQUIRE(poisoned.contexts.count(junk) || poisoned.contexts.count("(fetch failed: x)"),
+                 "a poisoned config still loads (so it can be seen and reverted)");
+    TEST_REQUIRE(save_model_db_entry(path, "(fetch failed: x)", ModelDbEntry{}, err),
+                 "reverting a placeholder key is allowed: " + err);
+    AppConfig cleaned = ConfigLoader().load_file(path);
+    TEST_REQUIRE(!cleaned.model_contexts.count("(fetch failed: x)"),
+                 "placeholder key removed");
+    TEST_REQUIRE(cleaned.model_contexts["glm-5.4"] == 200000, "real entries kept");
+    std::cout << "[OK] placeholder keys refused\n";
+
     // Unparseable file is refused and left byte-identical.
     { std::ofstream f(path); f << "{ not json"; }
     TEST_REQUIRE(!save_model_db_entry(path, "my-model", e, err), "bad file refused");
@@ -273,12 +304,137 @@ static void save_entry_round_trip() {
     std::cout << "[OK] save_model_db_entry round trip\n";
 }
 
+// The models.dev catalog is the LAST layer: user → built-in → catalog. The
+// core regression is the first check — a built-in PREFIX must keep winning
+// over a catalog EXACT id, or every dated model would lose its verified
+// window.
+static void catalog_is_a_fallback() {
+    ModelsDevCatalog cat;
+    // A dated Opus 4.6 id that models.dev lists at a (wrong) 200K.
+    ModelsDevModel& dated = cat.models["claude-opus-4-6-20260115"];
+    dated.context = 200000; dated.max_output = 8192; dated.vision = false;
+    dated.price = {99.0, 99.0, 0.0, 0.0}; dated.has_price = true;
+    // A model no built-in table knows.
+    ModelsDevModel& fresh = cat.models["fresh-lab-v1"];
+    fresh.context = 123456; fresh.max_output = 4096; fresh.vision = true;
+    fresh.price = {0.5, 2.0, 0.05, 0.0}; fresh.has_price = true;
+    // A catalog id that is a PREFIX of another id: must not act as one.
+    ModelsDevModel& o1 = cat.models["catalogprefix"];
+    o1.context = 111000; o1.max_output = 1111; o1.vision = true;
+    set_models_dev_catalog(cat);
+
+    // 1. Built-in prefix beats catalog exact id — the review's core case.
+    TEST_REQUIRE(get_context_window("", "claude-opus-4-6-20260115", {}) == 1000000,
+                 "built-in prefix claude-opus-4-6 (1M) beats catalog exact id (200K)");
+    TEST_REQUIRE(get_max_output_tokens("claude-opus-4-6-20260115", {}) == 128000,
+                 "built-in output cap beats catalog");
+    TEST_REQUIRE(model_supports_vision("claude-opus-4-6-20260115", {}),
+                 "built-in vision=true beats catalog vision=false");
+    TEST_REQUIRE(lookup_pricing("anthropic", "anthropic", "claude-opus-4-6-20260115", {})
+                 && eq(lookup_pricing("anthropic", "anthropic",
+                                      "claude-opus-4-6-20260115", {})->input, 5.0),
+                 "built-in price beats catalog price");
+    TEST_REQUIRE(lookup_pricing_no_catalog("anthropic", "anthropic",
+                                           "claude-opus-4-6-20260115", {})
+                 && eq(lookup_pricing_no_catalog("anthropic", "anthropic",
+                                                 "claude-opus-4-6-20260115", {})->input, 5.0),
+                 "no-catalog lookup agrees");
+
+    // 2. Unknown id resolves from the catalog.
+    TEST_REQUIRE(get_context_window("", "fresh-lab-v1", {}) == 123456, "catalog window");
+    TEST_REQUIRE(get_context_window("", "FRESH-LAB-V1", {}) == 123456,
+                 "catalog match is case-insensitive");
+    TEST_REQUIRE(get_max_output_tokens("fresh-lab-v1", {}) == 4096, "catalog output");
+    TEST_REQUIRE(model_supports_vision("fresh-lab-v1", {}), "catalog vision");
+    TEST_REQUIRE(lookup_pricing("my-proxy", "openai", "fresh-lab-v1", {})
+                 && eq(lookup_pricing("my-proxy", "openai", "fresh-lab-v1", {})->output, 2.0),
+                 "catalog price reaches an arbitrary provider kind");
+    TEST_REQUIRE(lookup_pricing_no_catalog("my-proxy", "openai", "fresh-lab-v1", {})
+                 == nullptr, "no-catalog lookup sees nothing for a catalog-only id");
+
+    // 3. User entry beats the catalog (and user_context_window reports it).
+    TEST_REQUIRE(get_context_window("", "fresh-lab-v1", {{"fresh-lab-v1", 64000}}) == 64000,
+                 "user entry beats catalog");
+    TEST_REQUIRE(user_context_window("fresh-lab-v1", {{"fresh-lab-v1", 64000}}) == 64000,
+                 "winning user entry reported");
+    TEST_REQUIRE(user_context_window("fresh-lab-v1", {}) == 0,
+                 "catalog-only match is NOT reported as a user window");
+    TEST_REQUIRE(!model_supports_vision("fresh-lab-v1", {{"fresh-lab-v1", false}}),
+                 "explicit user vision=false beats catalog true");
+    // A short user prefix still works where it is the longest match.
+    TEST_REQUIRE(get_context_window("", "fresh-lab-v1", {{"fresh", 32000}}) == 32000,
+                 "short user prefix beats catalog");
+    TEST_REQUIRE(lookup_pricing("my-proxy", "openai", "fresh-lab-v1",
+                                {{"fresh-lab-v1", ModelPricing{1.0, 1.0, 0.0, 0.0}}})
+                 && eq(lookup_pricing("my-proxy", "openai", "fresh-lab-v1",
+                                       {{"fresh-lab-v1", ModelPricing{1.0, 1.0, 0.0, 0.0}}})->input, 1.0),
+                 "user price beats catalog price");
+
+    // 4. Catalog ids are EXACT, never prefixes. (Pick an id no built-in
+    // table prefixes: "o1" itself IS a built-in prefix row, so "o1-pro-xyz"
+    // resolves from the built-ins, not the catalog.)
+    TEST_REQUIRE(get_context_window("", "o1-pro-xyz", {}) == 200000,
+                 "'o1-pro-xyz' resolves from the BUILT-IN o1 prefix, not the catalog");
+    TEST_REQUIRE(get_context_window("", "catalogprefix-unknown", {}) == 0,
+                 "a catalog id that prefixes an unknown id does not match it");
+    TEST_REQUIRE(!model_supports_vision("catalogprefix-unknown", {}),
+                 "catalog vision is exact-id too");
+
+    // 5. Merged editor view.
+    auto rows = build_model_database({});
+    const ModelDbRow* r = find_row(rows, "fresh-lab-v1");
+    TEST_REQUIRE(r, "catalog-only row present");
+    TEST_REQUIRE(r->models_dev, "row flagged models.dev");
+    TEST_REQUIRE(r->builtin.empty(),
+                 "catalog-only row has NO built-in values (editor shows them as catalog)");
+    TEST_REQUIRE(r->effective.context == 123456 && *r->effective.vision
+                 && r->effective.pricing && eq(r->effective.pricing->input, 0.5),
+                 "effective values from the catalog");
+    TEST_REQUIRE(!r->has_user() && !r->user_pricing && !r->user_context && !r->user_vision,
+                 "nothing attributed to the user");
+    TEST_REQUIRE(!r->builtin_key, "not a built-in key");
+
+    r = find_row(rows, "claude-opus-4-6-20260115");
+    TEST_REQUIRE(r, "dated catalog id present");
+    // Its VALUES come from the built-in prefix (so the editor shows 1M, not
+    // the catalog's 200K)...
+    TEST_REQUIRE(r->builtin.context == 1000000 && r->effective.context == 1000000,
+                 "dated id resolves from the BUILT-IN prefix, not the catalog");
+    // ...but the ROW is catalog-sourced: no built-in table has that exact
+    // key, so it must be labelled and hidden as models.dev. (Regression: it
+    // used to read as "built-in" because `builtin` had resolved.)
+    TEST_REQUIRE(r->models_dev && !r->builtin_key,
+                 "dated catalog id is a models.dev ROW despite built-in VALUES");
+
+    r = find_row(rows, "gpt-5.5");
+    TEST_REQUIRE(r && !r->models_dev && r->builtin_key && r->builtin.context == 1050000,
+                 "exact built-in key stays a built-in row");
+
+    // A user entry on a catalog-only id: edited/custom, not models.dev.
+    ModelOverrides user;
+    user.contexts["fresh-lab-v1"] = 64000;
+    rows = build_model_database(user);
+    r = find_row(rows, "fresh-lab-v1");
+    TEST_REQUIRE(r && !r->models_dev && r->has_user() && r->user_context,
+                 "user entry on a catalog id is a user row");
+    TEST_REQUIRE(r && r->effective.max_output == 4096,
+                 "other fields still fall through to the catalog");
+
+    set_models_dev_catalog({});
+    // Cleared: everything back to built-in-only.
+    TEST_REQUIRE(get_context_window("", "fresh-lab-v1", {}) == 0, "catalog cleared");
+    TEST_REQUIRE(get_context_window("", "claude-opus-4-6-20260115", {}) == 1000000,
+                 "built-ins unaffected by clearing");
+    std::cout << "[OK] models.dev catalog is a fallback\n";
+}
+
 int main() {
     context_and_vision_prefix_database();
     max_output_overrides();
     pricing_prefix_database();
     merged_view();
     save_entry_round_trip();
+    catalog_is_a_fallback();
     std::cout << "All model database tests passed\n";
     return 0;
 }

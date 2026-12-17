@@ -1,6 +1,7 @@
 #include <haicode/model_db.h>
 #include <haicode/config.h>
 #include <haicode/model_info.h>
+#include <haicode/models_dev.h>
 
 #include <type_traits>
 
@@ -43,6 +44,17 @@ ModelDbEntry user_entry(const ModelOverrides& user, const std::string& key) {
     return e;
 }
 
+bool is_placeholder_model_key(const std::string& key) {
+    // Every model-menu placeholder is parenthesized and no real model id
+    // starts with "(". Trimming first keeps a stray leading space from
+    // slipping a placeholder past the guard; an all-whitespace key has no
+    // first character and is simply not a placeholder (the empty-key check
+    // in save_model_db_entry handles it).
+    const size_t first = key.find_first_not_of(" \t");
+    if (first == std::string::npos) return false;
+    return key[first] == '(';
+}
+
 // Longest key in `m` that case-insensitively prefixes `id` (0 = none);
 // int maps ignore non-positive values, as the lookups do.
 template <typename V>
@@ -71,6 +83,9 @@ std::vector<ModelDbRow> build_model_database(const ModelOverrides& user) {
         price_kind.emplace(lower(pricing_model_part(key)),
                            colon == std::string::npos ? "*" : key.substr(0, colon));
     }
+    // The installed models.dev catalog: read ONE snapshot so the window and
+    // the engine cannot disagree, and hold it for the whole build.
+    const auto catalog = models_dev_catalog();
 
     // Keys merge case-insensitively; a user key shows the user's spelling,
     // since that is the key a save must rewrite.
@@ -79,6 +94,7 @@ std::vector<ModelDbRow> build_model_database(const ModelOverrides& user) {
     for (auto& [k, _] : b_out) keys.emplace(lower(k), k);
     for (auto& [k, _] : b_vis) keys.emplace(lower(k), k);
     for (auto& [k, _] : price_kind) keys.emplace(k, k);
+    for (auto& [k, _] : catalog->models) keys.emplace(k, k);
     auto add_user = [&](const auto& m) {
         for (auto& [k, _] : m) if (!k.empty()) keys[lower(k)] = k;
     };
@@ -97,12 +113,13 @@ std::vector<ModelDbRow> build_model_database(const ModelOverrides& user) {
                      || price_kind.count(lk);
 
         // Context window / output cap: the engine's lookups, with and
-        // without the user's entries.
-        if (int v = get_context_window("", key, {}); v > 0) r.builtin.context = v;
+        // without the user's entries. `builtin` stops at the hand-maintained
+        // tables (no catalog), so a catalog-only row reports no built-in.
+        if (int v = get_context_window_no_catalog(key, {}); v > 0) r.builtin.context = v;
         if (int v = get_context_window("", key, user.contexts); v > 0) r.effective.context = v;
         r.user_context = user_context_window(key, user.contexts) > 0;
 
-        if (int v = get_max_output_tokens(key, {}); v > 0) r.builtin.max_output = v;
+        if (int v = get_max_output_tokens_no_catalog(key, {}); v > 0) r.builtin.max_output = v;
         if (int v = get_max_output_tokens(key, user.max_output); v > 0) r.effective.max_output = v;
         size_t u_len = longest_key(key, user.max_output);
         r.user_max_output = u_len > 0 && u_len >= longest_key(key, b_out);
@@ -111,31 +128,44 @@ std::vector<ModelDbRow> build_model_database(const ModelOverrides& user) {
         // fail-closed false is shown as unknown.
         size_t bv_len = longest_key(key, b_vis);
         size_t uv_len = longest_key(key, user.vision);
-        if (bv_len > 0) r.builtin.vision = model_supports_vision(key, {});
-        if (bv_len > 0 || uv_len > 0)
+        if (bv_len > 0) r.builtin.vision = model_supports_vision_no_catalog(key, {});
+        if (bv_len > 0 || uv_len > 0 || catalog->models.count(lk))
             r.effective.vision = model_supports_vision(key, user.vision);
         r.user_vision = uv_len > 0 && uv_len >= bv_len;
 
         // Pricing depends on the provider kind: resolve under the kind of
         // this key's own built-in price, else Anthropic's then OpenAI's
         // (both also consult the "*:" entries). A user price wins when the
-        // lookup returns an entry from the user's map.
+        // lookup returns an entry from the user's map — so compare the
+        // effective result against the NO-catalog lookup, not the built-in
+        // pointer: a catalog-only row's effective price lives in the
+        // catalog and must not read as a user override.
         std::vector<std::string> kinds;
         if (auto it = price_kind.find(lk); it != price_kind.end() && it->second != "*")
             kinds.push_back(it->second);
         kinds.push_back("anthropic");
         kinds.push_back("openai");
         for (const std::string& kind : kinds) {
-            const ModelPricing* b = lookup_pricing(kind, kind, key, {});
+            const ModelPricing* b = lookup_pricing_no_catalog(kind, kind, key, {});
+            const ModelPricing* nocat = lookup_pricing_no_catalog(kind, kind, key, user.pricing);
             const ModelPricing* e = lookup_pricing(kind, kind, key, user.pricing);
-            if (!b && !e) continue;
+            if (!b && !nocat && !e) continue;
             if (b) r.builtin.pricing = *b;
             if (e) r.effective.pricing = *e;
-            r.user_pricing = e && e != b;
+            r.user_pricing = nocat && nocat != b;
             break;
         }
         r.price_tiers = r.effective.pricing && !r.user_pricing
                      && has_price_tiers(key);
+        // A row is a models.dev row when its KEY is not a built-in or user
+        // key — i.e. it exists only because the catalog lists that exact
+        // id. Do NOT decide this from whether `builtin` resolved: a dated
+        // catalog id ("claude-opus-4-6-20260115") is covered by a built-in
+        // PREFIX, so its values correctly come from the built-ins, yet the
+        // row itself is still catalog-sourced and must be labelled (and
+        // hidden) as such. `builtin_key` is the exact-key flag.
+        r.models_dev = !r.has_user() && !r.builtin_key
+                     && catalog->models.count(lk) > 0;
         out.push_back(std::move(r));
     }
     return out;  // std::map order = lowercased key order
@@ -145,6 +175,13 @@ bool save_model_db_entry(const std::string& path, const std::string& key,
                          const ModelDbEntry& entry, std::string& error) {
     if (key.empty()) {
         error = "model id or prefix is empty";
+        return false;
+    }
+    // A placeholder label can never match a request. One may only be
+    // REMOVED (empty entry = revert), never written — a label that once
+    // leaked into "models" as an id must not be re-addable by a regression.
+    if (is_placeholder_model_key(key) && !entry.empty()) {
+        error = "\"" + key + "\" is a menu placeholder, not a model id";
         return false;
     }
     return update_config_file(path, [&](nlohmann::json& j) {

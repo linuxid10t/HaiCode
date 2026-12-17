@@ -343,6 +343,13 @@ ConfigLayer load_layer(const std::string& path) {
             cfg.auto_compact = j["auto_compact"].get<bool>();
             layer.present.insert("auto_compact");
         }
+        // models.dev refresh opt-out. Parsed from every layer so the global
+        // file's value is seen, but merge() never copies it from a project
+        // overlay (global-only).
+        if (j.contains("models_dev_refresh") && j["models_dev_refresh"].is_boolean()) {
+            cfg.models_dev_refresh = j["models_dev_refresh"].get<bool>();
+            layer.present.insert("models_dev_refresh");
+        }
         if (j.contains("auto_compact_threshold") && j["auto_compact_threshold"].is_number()) {
             double t = j["auto_compact_threshold"].get<double>();
             if (t > 0.0 && t < 1.0) {
@@ -420,7 +427,9 @@ AppConfig ConfigLoader::load_file(const std::string& path) {
 AppConfig merge(const ConfigLayer& base, const ConfigLayer& overlay) {
     AppConfig result = base.values;
     const AppConfig& ov = overlay.values;
-    // startup_session belongs to the global layer only.
+    // startup_session and models_dev_refresh belong to the global layer only
+    // (the latter: a project config must not switch a third-party network
+    // call on or off), so neither is ever copied from the overlay.
 
     if (overlay.has("model"))            result.model            = ov.model;
     if (overlay.has("provider"))         result.provider         = ov.provider;
@@ -532,6 +541,7 @@ const std::vector<std::string>& global_scope_keys() {
         "compaction_buffer", "compaction_recent_context",
         "compaction_summary_max_tokens",
         "autoname_sessions", "autoname_llm_refine",
+        "models_dev_refresh",
     };
     return keys;
 }
@@ -597,6 +607,7 @@ nlohmann::json global_scope_json(const AppConfig& cfg) {
         j["pricing"] = pricing_j;
     }
     if (!cfg.auto_compact) j["auto_compact"] = false;
+    if (!cfg.models_dev_refresh) j["models_dev_refresh"] = false;
     if (cfg.auto_compact_threshold != 0.80)
         j["auto_compact_threshold"] = cfg.auto_compact_threshold;
     if (cfg.compaction_buffer != 8192)

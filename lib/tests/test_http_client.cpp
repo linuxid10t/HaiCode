@@ -489,6 +489,40 @@ static bool test_cancel_aborts_silent_wait(bool send_headers) {
     return true;
 }
 
+// cancel() is STICKY: a request registered AFTER the cancel (the app quit
+// between the worker creating its client and calling get()) must return -1
+// at once without touching the network. The listener exists only so a
+// regression — an actual connection — is observable.
+static bool test_cancel_before_request_is_sticky() {
+    int fd = -1;
+    int port = bind_ephemeral(fd);
+    CHECK(port > 0, "ephemeral bind failed");
+    std::atomic<bool> connected{false};
+    std::thread srv([&] {
+        int c = accept_bounded(fd, /*timeout_ms=*/3000);
+        if (c >= 0) { connected = true; close(c); }
+    });
+
+    haicode::HttpClient http;
+    http.cancel();  // before any request is registered
+    auto begin = std::chrono::steady_clock::now();
+    long code = 0;
+    bool truncated = false;
+    std::string body = http.get("http://127.0.0.1:" + std::to_string(port) + "/",
+                                {}, 30, &code, &truncated);
+    auto elapsed = std::chrono::steady_clock::now() - begin;
+    srv.join();
+    close(fd);
+
+    CHECK(code == -1, "get() after cancel() reports -1 without a transfer");
+    CHECK(body.empty(), "no body after a sticky cancel");
+    CHECK(!truncated, "not flagged truncated");
+    CHECK(elapsed < std::chrono::seconds(2), "sticky cancel returns immediately");
+    CHECK(!connected, "sticky cancel must not open a connection");
+    std::cout << "[OK] cancel() before get() is sticky (no connection, -1)\n";
+    return true;
+}
+
 // Bodies over the 10 MB cap: the transfer aborts, the truncated prefix is
 // returned with the real HTTP code, and *truncated is set.
 static bool test_get_body_cap() {
@@ -893,6 +927,7 @@ int main() {
     ok &= test_callback_false_stops_stream_cleanly();
     ok &= test_cancel_aborts_silent_wait(false);
     ok &= test_cancel_aborts_silent_wait(true);
+    ok &= test_cancel_before_request_is_sticky();
     ok &= test_get_body_cap();
     ok &= test_multiline_data_joins();
     ok &= test_get_same_host_redirect_followed();

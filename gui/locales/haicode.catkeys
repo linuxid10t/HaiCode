@@ -1,4 +1,4 @@
-1	English	application/x-vnd.haicode	595291215
+1	English	application/x-vnd.haicode	592377089
 Export Session…	MainWindow		Export Session…
 Model:	SetupWindow		Model:
 Check free disk space and that the settings directory is writable.	ErrorPresenter		Check free disk space and that the settings directory is writable.
@@ -108,6 +108,7 @@ Screenshot captured — image sent to the provider.	MainWindow		Screenshot captu
 Input JSON:	PermissionsCenterWindow		Input JSON:
 The settings file could not be written.	ErrorPresenter		The settings file could not be written.
 Prompt	MainWindow		Prompt
+Include models.dev	ModelDatabaseWindow		Include models.dev
 	SettingsWindow		
 Group:	MainWindow		Group:
 Documentation	HaiCodeApp		Documentation

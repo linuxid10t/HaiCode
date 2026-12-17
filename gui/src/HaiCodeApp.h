@@ -10,11 +10,14 @@
 #include <haicode/tool.h>
 #include <haicode/config.h>
 #include <haicode/permission_requests.h>
+#include <haicode/util.h>
 
 #include "MainWindow.h"
 #include "GuiEventRelay.h"
 #include "PermissionsCenterWindow.h"
 
+#include <atomic>
+#include <cstdint>
 #include <string>
 #include <map>
 #include <memory>
@@ -144,6 +147,24 @@ private:
     std::thread housekeeping_worker_;
     bool _RunHousekeeping();
     void _RunCleanup(const std::vector<std::string>& session_ids);
+
+    // models.dev catalog refresh (see lib/include/haicode/models_dev.h).
+    // The cache loads at startup with no network I/O; a refresh runs on a
+    // tracked worker from Pulse() when the installed catalog is stale. The
+    // worker owns models_dev_http_ through a shared_ptr so a quit can reach
+    // cancel() while the worker holds it: _JoinLifecycleWorkers() sets
+    // models_dev_quitting_ FIRST (the worker checks it right before get(),
+    // closing the window where cancel() would reach no registered request),
+    // then cancels, then joins.
+    std::thread models_dev_worker_;
+    std::atomic<bool> models_dev_running_{false};
+    std::atomic<bool> models_dev_quitting_{false};
+    std::shared_ptr<haicode::HttpClient> models_dev_http_;
+    std::atomic<int64_t> models_dev_backoff_until_{0};  // epoch s; 0 = none
+    int models_dev_failures_ = 0;
+    void _LoadModelsDevCache();   // cache file → installed catalog (no I/O wait)
+    void _StartModelsDevRefresh();
+    void _OnModelsDevRefreshed(BMessage* msg);
 
     // Replace the engine after handing the window its new pointer. When supplied,
     // keep the old provider registry alive until the retiring engine is destroyed.

@@ -48,6 +48,7 @@ private:
 
     BTextControl* filter_ = nullptr;
     BCheckBox* mine_only_ = nullptr;
+    BCheckBox* include_catalog_ = nullptr;
     BListView* list_ = nullptr;
     BButton* edit_btn_ = nullptr;
     BButton* revert_btn_ = nullptr;

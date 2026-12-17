@@ -155,6 +155,11 @@ public:
 
     void cancel();
 
+    // cancel() is STICKY for the client: it aborts every in-flight request
+    // AND makes any request started afterwards on this client return
+    // immediately with response_code -1 (no network I/O). Callers that
+    // cancel on shutdown must use a fresh client for later work.
+
     // Silent-stream limit for post_sse(): seconds below 1 byte/s before the
     // transfer aborts. Default kDefaultStallTimeoutSec suits hosted APIs,
     // which send keep-alives; local servers (llama.cpp, Ollama, ...) stay

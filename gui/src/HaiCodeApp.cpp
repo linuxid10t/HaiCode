@@ -5,6 +5,14 @@
 #include "SettingsWindow.h"
 #include "ModelDatabaseWindow.h"
 
+#include <haicode/models_dev.h>
+#include <haicode/model_info.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <ctime>
+#include <iterator>
+
 #include "HaiCodeVersion.h"
 #include "SavedFrame.h"
 #include "ErrorPresenter.h"
@@ -198,6 +206,10 @@ HaiCodeApp::ReadyToRun()
     // --- 3. Load config ---
     global_layer_ = haicode::load_layer(haicode::global_config_path());
     _SyncMergedConfig();  // fills config_ and last_trust_ (gate not yet up)
+
+    // models.dev: install the cached catalog (if any) before any model
+    // lookup runs. No network here — a stale cache is refreshed from Pulse.
+    _LoadModelsDevCache();
 
     // --- 4. Create core objects ---
     store_     = std::make_unique<haicode::SessionStore>(*db_);
@@ -769,6 +781,9 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             if (!ok) housekeeping_pending_ = true;
             break;
         }
+        case MSG_MODELS_DEV_REFRESHED:
+            _OnModelsDevRefreshed(msg);
+            break;
         case MSG_SESSIONS_DELETED: {
             const char* sid = nullptr;
             for (int32 i = 0; msg->FindString("deleted_id", i, &sid) == B_OK; ++i) {
@@ -1135,25 +1150,136 @@ HaiCodeApp::_RunHousekeeping()
 void
 HaiCodeApp::Pulse()
 {
-    if (!housekeeping_pending_ || housekeeping_running_ || !engine_) return;
-    if (housekeeping_worker_.joinable()) housekeeping_worker_.join();
-    housekeeping_pending_ = false;
-    housekeeping_running_ = true;
-    housekeeping_worker_ = std::thread([this] {
+    // Two independent gates: an app left open for days still refreshes the
+    // catalog even when housekeeping has nothing pending, and vice versa.
+    if (housekeeping_pending_ && !housekeeping_running_ && engine_) {
+        if (housekeeping_worker_.joinable()) housekeeping_worker_.join();
+        housekeeping_pending_ = false;
+        housekeeping_running_ = true;
+        housekeeping_worker_ = std::thread([this] {
+            bool ok = false;
+            try {
+                bool success = false;
+                bool idle = engine_->run_when_idle([&] { success = _RunHousekeeping(); });
+                ok = idle && success;
+            } catch (const std::exception& e) {
+                fprintf(stderr, "haicode: housekeeping: %s\n", e.what());
+            } catch (...) {
+                fprintf(stderr, "haicode: housekeeping: unknown failure\n");
+            }
+            BMessage done(MSG_HOUSEKEEPING_DONE);
+            done.AddBool("ok", ok);
+            PostMessage(&done);
+        });
+    }
+    _StartModelsDevRefresh();
+}
+
+void
+HaiCodeApp::_LoadModelsDevCache()
+{
+    haicode::ModelsDevCatalog cat;
+    std::string err;
+    if (!haicode::load_models_dev_cache(haicode::models_dev_cache_path(), cat, err))
+        return;  // first run or unreadable cache: built-ins apply, Pulse refreshes
+    haicode::set_models_dev_catalog(std::move(cat));
+}
+
+void
+HaiCodeApp::_StartModelsDevRefresh()
+{
+    // Never on the opt-out, after a quit began, while one runs, or during
+    // the failure backoff window.
+    if (!config_.models_dev_refresh || models_dev_quitting_ || models_dev_running_) return;
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    if (models_dev_backoff_until_.load() > now) return;
+    if (!haicode::models_dev_refresh_due(*haicode::models_dev_catalog(), now)) return;
+
+    // A joined previous worker must be reaped before the slot is reused.
+    if (models_dev_worker_.joinable()) models_dev_worker_.join();
+    models_dev_running_ = true;
+    auto http = std::make_shared<haicode::HttpClient>();
+    models_dev_http_ = http;
+    models_dev_worker_ = std::thread([this, http] {
         bool ok = false;
-        try {
-            bool success = false;
-            bool idle = engine_->run_when_idle([&] { success = _RunHousekeeping(); });
-            ok = idle && success;
-        } catch (const std::exception& e) {
-            fprintf(stderr, "haicode: housekeeping: %s\n", e.what());
-        } catch (...) {
-            fprintf(stderr, "haicode: housekeeping: unknown failure\n");
+        std::string error;
+        int32_t count = 0;
+        // Quit may have been requested between the app spawning us and this
+        // line; HttpClient::cancel() only reaches registered requests, so
+        // check the flag before registering one at all.
+        if (!models_dev_quitting_.load()) {
+            long code = 0;
+            bool truncated = false;
+            // 60 s: get() applies CURLOPT_TIMEOUT to the whole transfer and
+            // does not negotiate gzip, so the ~3.6 MB document arrives
+            // uncompressed.
+            std::string body = http->get("https://models.dev/api.json",
+                                          {{"accept", "application/json"}},
+                                          60, &code, &truncated);
+            if (code != 200) {
+                error = code == -1 ? "network unreachable or cancelled"
+                                   : "HTTP " + std::to_string(code);
+            } else if (truncated) {
+                error = "response exceeded the 10 MB body cap";
+            } else {
+                nlohmann::json j = nlohmann::json::parse(body, nullptr, false);
+                haicode::ModelsDevCatalog cat;
+                if (j.is_discarded()) {
+                    error = "invalid JSON";
+                } else if (!haicode::parse_models_dev(j, cat, error)) {
+                    // error set by the parser
+                } else {
+                    cat.fetched_at = static_cast<int64_t>(std::time(nullptr));
+                    std::string save_err;
+                    if (!haicode::save_models_dev_cache(
+                            haicode::models_dev_cache_path(), cat, save_err)) {
+                        error = save_err;
+                    } else {
+                        haicode::set_models_dev_catalog(std::move(cat));
+                        count = static_cast<int32_t>(haicode::models_dev_catalog()->models.size());
+                        ok = true;
+                    }
+                }
+            }
+        } else {
+            error = "cancelled";
         }
-        BMessage done(MSG_HOUSEKEEPING_DONE);
+        BMessage done(MSG_MODELS_DEV_REFRESHED);
         done.AddBool("ok", ok);
+        done.AddString("error", error.c_str());
+        done.AddInt32("count", count);
         PostMessage(&done);
     });
+}
+
+void
+HaiCodeApp::_OnModelsDevRefreshed(BMessage* msg)
+{
+    models_dev_running_ = false;
+    bool ok = false;
+    msg->FindBool("ok", &ok);
+    if (ok) {
+        models_dev_failures_ = 0;
+        models_dev_backoff_until_ = 0;
+        // The installed catalog already changed under the lookups; what the
+        // UI needs is a re-resolution: MainWindow's context meter, and the
+        // Model Database window's rows (reload only — never Activate()).
+        if (main_window_)
+            main_window_->PostMessage(MSG_MODEL_DB_CHANGED);
+        if (model_db_window_)
+            model_db_window_->PostMessage(MSG_MODEL_DB_RELOAD);
+        return;
+    }
+    const char* err = nullptr;
+    if (msg->FindString("error", &err) == B_OK && err && *err)
+        fprintf(stderr, "haicode: models.dev refresh failed: %s\n", err);
+    // Back off 1 → 5 → 30 → 60 min so an offline machine does not hammer
+    // the endpoint every pulse; any success clears it.
+    static const int64_t kBackoff[] = {60, 5 * 60, 30 * 60, 60 * 60};
+    const int64_t secs = kBackoff[std::min(models_dev_failures_,
+                                           static_cast<int>(std::size(kBackoff)) - 1)];
+    ++models_dev_failures_;
+    models_dev_backoff_until_ = static_cast<int64_t>(std::time(nullptr)) + secs;
 }
 
 void
@@ -1191,6 +1317,14 @@ void
 HaiCodeApp::_JoinLifecycleWorkers()
 {
     if (housekeeping_worker_.joinable()) housekeeping_worker_.join();
+    // models.dev: flag FIRST so a worker that has not yet registered its
+    // request skips it, THEN cancel (sticky on the client: a request that
+    // registers after this returns -1 at once), THEN join. Order matters —
+    // HttpClient::cancel() only reaches requests already in flight.
+    models_dev_quitting_ = true;
+    if (models_dev_http_) models_dev_http_->cancel();
+    if (models_dev_worker_.joinable()) models_dev_worker_.join();
+    models_dev_running_ = false;
     // Swap under the mutex, join outside it: a finishing worker's last act
     // is PostMessage (no app lock needed), so this cannot deadlock.
     std::vector<std::thread> workers;
@@ -1219,6 +1353,11 @@ HaiCodeApp::_RecreateEngine(std::unique_ptr<haicode::ProviderRegistry> next_prov
 {
     // Deletion workers reference engine_; they must exit before it does.
     _JoinLifecycleWorkers();
+    // That join is for an engine REPLACEMENT, not a quit: a models.dev fetch
+    // it cancelled is simply abandoned (the sticky-cancelled client is
+    // dropped; the next Pulse builds a fresh one and retries).
+    models_dev_quitting_ = false;
+    models_dev_http_.reset();
     if (engine_) {
         engine_->cancel_pending_asks();
         // Accepted replacement stops every run deliberately — background

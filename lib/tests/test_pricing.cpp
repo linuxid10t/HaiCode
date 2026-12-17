@@ -5,6 +5,7 @@
 // (2026-10-02); the test exists so a future table edit cannot drift.
 #include <haicode/pricing.h>
 #include <haicode/model_info.h>
+#include <haicode/models_dev.h>
 #include <haicode/openai_params.h>
 #include <iostream>
 #include <cmath>
@@ -428,6 +429,52 @@ static bool test_reference_rows() {
     return true;
 }
 
+// ---- models.dev catalog: a price gap-filler below the built-ins ----
+
+static bool test_models_dev_catalog_pricing() {
+    ModelsDevCatalog cat;
+    ModelsDevModel& fresh = cat.models["fresh-lab-v1"];
+    fresh.price = {0.5, 2.0, 0.05, 0.0}; fresh.has_price = true;
+    // A catalog row for a model the built-ins price on a tier ladder.
+    ModelsDevModel& qwen = cat.models["qwen3-max"];
+    qwen.price = {99.0, 99.0, 0.0, 0.0}; qwen.has_price = true;
+    set_models_dev_catalog(cat);
+
+    // Used only where the built-ins have nothing.
+    const ModelPricing* p = lookup_pricing("anything", "openai", "fresh-lab-v1", {});
+    CHECK(p && eq(p->input, 0.5), "catalog price for an unknown id");
+    p = lookup_pricing("anthropic", "anthropic", "claude-opus-5", {});
+    CHECK(p && eq(p->input, 5.0), "built-in price wins where one exists");
+
+    // The built-in tier ladder is NOT bypassed by a catalog row.
+    TokenUsage big;
+    big.input = 1000000;
+    CHECK(eq(compute_step_cost(big, "dashscope", "openai", "qwen3-max", {}), 3.0),
+          "qwen3-max top tier still applies despite a catalog price");
+
+    // A local server stays free even when the catalog prices its model id.
+    TokenUsage u;
+    u.input = 1000000; u.output = 1000;
+    CHECK(eq(compute_step_cost(u, "my-ollama", "ollama", "fresh-lab-v1", {}), 0.0),
+          "ollama kind stays free with a catalog price present");
+
+    // A user override still beats the catalog, and is flat.
+    std::map<std::string, ModelPricing> ov;
+    ov["fresh-lab-v1"] = {10.0, 10.0, 0.0, 0.0};
+    p = lookup_pricing("x", "openai", "fresh-lab-v1", ov);
+    CHECK(p && eq(p->input, 10.0), "user override beats catalog");
+
+    // The no-catalog variant never sees it.
+    CHECK(lookup_pricing_no_catalog("anything", "openai", "fresh-lab-v1", {}) == nullptr,
+          "no-catalog lookup skips the catalog");
+
+    set_models_dev_catalog({});
+    CHECK(lookup_pricing("anything", "openai", "fresh-lab-v1", {}) == nullptr,
+          "catalog cleared");
+    std::cout << "[OK] models.dev catalog pricing\n";
+    return true;
+}
+
 // ---- compute_cost basics stay intact ----
 
 static bool test_compute_cost() {
@@ -535,6 +582,7 @@ int main() {
     ok = test_kind_fallback() && ok;
     ok = test_normalization() && ok;
     ok = test_tiered_pricing() && ok;
+    ok = test_models_dev_catalog_pricing() && ok;
     ok = test_compute_cost() && ok;
     ok = test_inflight_estimate() && ok;
     ok = test_cache_hit_percent() && ok;

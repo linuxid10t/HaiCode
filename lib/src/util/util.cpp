@@ -515,6 +515,10 @@ struct HttpClient::State {
     std::mutex mu;
     std::set<RequestState*> inflight;
     std::atomic<long> stall_timeout_s{HttpClient::kDefaultStallTimeoutSec};
+    // Sticky once cancel() has run: a request that registers AFTER the cancel
+    // (the worker created the client, the app quit before get() registered
+    // it) must still abort immediately, or quit stalls for the timeout.
+    std::atomic<bool> cancelled{false};
 };
 
 namespace {
@@ -560,9 +564,13 @@ void HttpClient::cancel() {
     // token, and implementations only route a token-scoped cancel here when no
     // other stream is in flight on the client — a blanket call would abort a
     // concurrent session's transfer too.
-    std::lock_guard<std::mutex> lock(state_->mu);
-    for (RequestState* req : state_->inflight)
-        req->cancelled = true;
+    {
+        std::lock_guard<std::mutex> lock(state_->mu);
+        for (RequestState* req : state_->inflight)
+            req->cancelled = true;
+    }
+    // Requests registered after this point see the sticky flag instead.
+    state_->cancelled = true;
 }
 
 // Easy handles are not thread-safe, and a single provider client can serve
@@ -594,10 +602,18 @@ void HttpClient::post_sse(const std::string& url,
     if (transport_error) transport_error->clear();
     if (retry_after) retry_after->clear();
 
+    // Sticky cancel: refuse before any socket is opened.
+    if (state_->cancelled.load()) {
+        if (response_code) *response_code = -1;
+        return;
+    }
+
     // Request-local state: declared before the guard so the guard's dtor
     // (set erase) runs while `req` is still alive.
     RequestState req;
     req.callback = std::move(callback);
+    // A cancel() that ran before this request registered is sticky.
+    req.cancelled = state_->cancelled.load();
     InflightGuard guard(state_->mu, state_->inflight, &req);
 
     CURL* curl = fresh_handle();
@@ -732,6 +748,14 @@ std::string HttpClient::get(const std::string& url,
     if (response_code) *response_code = 0;
     std::string result;
 
+    // Sticky cancel: refuse before any socket is opened. (Seeding the
+    // RequestState alone is not enough — curl only consults the progress
+    // callback after the connect phase has begun.)
+    if (state_->cancelled.load()) {
+        if (response_code) *response_code = -1;
+        return result;
+    }
+
     // Manual same-host-only redirect following (curl's own FOLLOWLOCATION
     // re-sends headers — including any credentials — to whatever host the
     // server names). Each hop is a plain request with following disabled;
@@ -746,6 +770,7 @@ std::string HttpClient::get(const std::string& url,
         // Registered like a stream so cancel() aborts this transfer from
         // any phase (a provider's list_models() runs through get()).
         RequestState req;
+        req.cancelled = state_->cancelled.load();
         InflightGuard guard(state_->mu, state_->inflight, &req);
         CURL* curl = fresh_handle();
         if (!curl) {
@@ -818,7 +843,13 @@ std::string HttpClient::post_json(const std::string& url,
                                   bool* truncated) {
     if (truncated) *truncated = false;
     BodySink sink;
+    // Sticky cancel: refuse before any socket is opened.
+    if (state_->cancelled.load()) {
+        if (response_code) *response_code = -1;
+        return sink.data;
+    }
     RequestState req;
+    req.cancelled = state_->cancelled.load();
     InflightGuard guard(state_->mu, state_->inflight, &req);
 
     CURL* curl = fresh_handle();

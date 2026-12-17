@@ -16,6 +16,15 @@ struct ModelPricing {
                                // 1-hour writes (2x) are not modeled
 };
 
+// Model-id normalization shared by every pricing lookup (and by the
+// models.dev catalog, which must key its price map with the same string the
+// lookup searches): lowercase, drop leading region prefixes ("us.", "eu.",
+// "global."), drop vendor wrapper segments ("anthropic.", "meta.", a
+// leading "vendor/" path segment), drop ":free"/":thinking"/":beta"
+// suffixes. ":free" also sets is_free. "amazon." is KEPT — it is part of
+// the genuine Bedrock model id.
+std::string normalize_model_id(const std::string& raw, bool& is_free);
+
 // Resolves pricing for (provider_id, model_id) with the legacy lookup:
 // longest-prefix match against overrides + built-ins keyed
 // "<provider_id>:<model-prefix>". Kept for compatibility.
@@ -40,6 +49,17 @@ const ModelPricing* lookup_pricing(
 // "anthropic.", "meta.", "amazon.") dropped, ":free"/":thinking"/":beta"
 // suffixes dropped (":free" also zeroes the price), "@date" snapshots kept.
 const ModelPricing* lookup_pricing(
+    const std::string& provider_id,
+    const std::string& provider_kind,
+    const std::string& model_id,
+    const std::map<std::string, ModelPricing>& overrides);
+
+// Same resolution with provider-kind fallback chain, stopping at the
+// built-in tables: user entry → built-in → nullptr. The Model Database
+// editor uses it to show what the hand-maintained tables alone say; the
+// public lookup_pricing additionally falls back to the installed models.dev
+// catalog (exact id, first-party lab prices only) when nothing matched.
+const ModelPricing* lookup_pricing_no_catalog(
     const std::string& provider_id,
     const std::string& provider_kind,
     const std::string& model_id,

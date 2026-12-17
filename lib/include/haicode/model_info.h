@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <map>
+#include <memory>
 #include <utility>
 #include <vector>
 #include "provider.h"
@@ -75,5 +76,32 @@ int clamp_max_tokens(const std::string& model_id, int requested);
 std::vector<std::pair<std::string, int>>  builtin_context_windows();
 std::vector<std::pair<std::string, int>>  builtin_max_outputs();
 std::vector<std::pair<std::string, bool>> builtin_vision_entries();
+
+// ---- models.dev catalog (see models_dev.h) ---------------------------------
+//
+// The catalog is the LAST layer of every lookup above: user entry → built-in
+// prefix table → models.dev exact id → unknown. Entries are matched by
+// exact id (case-insensitive), never as prefixes. Installed process-wide as
+// an immutable snapshot so engine threads read one pointer per lookup.
+
+struct ModelsDevCatalog;
+
+// Install (or clear with an empty catalog) the catalog every lookup consults.
+void set_models_dev_catalog(ModelsDevCatalog catalog);
+
+// The installed snapshot; never null (an empty shared catalog when none is
+// installed). Hold the shared_ptr across a sequence of lookups for
+// consistency across a concurrent install.
+std::shared_ptr<const ModelsDevCatalog> models_dev_catalog();
+
+// Same resolution as their public counterparts, stopping at the built-in
+// tables: user entry → built-in → unknown. The Model Database editor uses
+// these to show what the hand-maintained tables alone say.
+int get_context_window_no_catalog(const std::string& model_id,
+                                  const std::map<std::string, int>& config_overrides);
+int get_max_output_tokens_no_catalog(const std::string& model_id,
+                                     const std::map<std::string, int>& overrides);
+bool model_supports_vision_no_catalog(const std::string& model_id,
+                                      const std::map<std::string, bool>& config_overrides);
 
 } // namespace haicode

@@ -139,6 +139,34 @@ A price you set is flat: it replaces any built-in long-context pricing tiers for
 that model. Pricing keys may also be scoped `"<provider_id>:<model-prefix>"`.
 The built-in tables come from [`MODEL_NUMBERS.md`](../MODEL_NUMBERS.md).
 
+### models.dev catalog
+
+Below the built-in tables sits a third layer: the open [models.dev](https://models.dev)
+catalog. When neither your entries nor a built-in table covers a model id, HaiCode
+falls back to the catalog's context window, max output, vision flag, and list price
+for that **exact** id. Resolution order for every field is:
+
+```
+your config entry  →  built-in prefix table  →  models.dev (exact id)  →  unknown
+```
+
+Catalog entries are matched by exact id and never as prefixes, and a built-in
+prefix always wins over a catalog id — so a dated id such as
+`claude-opus-4-6-20260115` keeps its verified 1M built-in window even if the
+catalog lists a different number. Only first-party lab prices are imported (a
+reseller's or host's price never is), and a local server (Ollama, vLLM, LM Studio,
+llama.cpp) stays free regardless of what the catalog says about the model it
+serves. **Known limitation:** the catalog's long-context price tiers are ignored,
+so a catalog-only model with a price step above 200K tokens is underbilled on long
+prompts. Models the built-ins cover are unaffected.
+
+The catalog is cached at `settings:/haicode/models-dev.json` (the reduced form, a
+few hundred KB) and loaded at startup with **no network access** — startup is
+instant and works offline. A refresh runs in the background when the cache is
+missing or older than 24 hours, retried with backoff on failure. In the Model
+Database window, catalog-only rows are hidden unless you search or tick
+**Include models.dev**; their source reads `models.dev`.
+
 ## Skills
 
 A skill is a markdown file with optional `name:` / `description:` frontmatter,
@@ -209,6 +237,7 @@ seconds.
 | `agents.md` | file, not JSON | — | `<project>/agents.md` (or `claude.md` fallback, case-insensitive) is read verbatim into the system prompt. The `write_agents_md` tool updates whichever of the two is loaded (it never creates `agents.md` beside a populated `claude.md`). |
 | `thinking_display` | global | `"off"` | `off`, `on`, or `on_while_thinking` for reasoning blocks in the chat view. |
 | `vision_fallback` | global | — | `{"provider": "…", "model": "…"}` — a vision-capable model used to describe images for text-only primaries. |
+| `models_dev_refresh` | global | `true` | Background refresh of the models.dev catalog (see [models.dev catalog](#modelsdev-catalog)). Set `false` to never contact models.dev; an existing cache still loads. Written to the file only when `false`. A project config cannot change it. |
 | `trusted_projects` | global (app-owned) | — | Fingerprint map written by the trust prompt. |
 | `last_directory` | global (app-owned) | — | Project opened when the GUI starts with no argument. |
 

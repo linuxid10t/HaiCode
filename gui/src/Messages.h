@@ -126,6 +126,8 @@ static const uint32 MSG_MODEL_DB_CLOSED   = 'MDBq';  // window → be_app (clear
 static const uint32 MSG_MODEL_DB_ACTIVATE = 'MDBa';  // be_app → window: Activate()
 static const uint32 MSG_MODEL_DB_CHANGED  = 'MDBc';  // window → be_app: global config written; be_app → MainWindow: refresh meter/vision
 static const uint32 MSG_MODEL_DB_ENTRY    = 'MDBe';  // edit dialog → window: "key" string + optional "context"/"max_output" int32, "vision" bool, "input"/"output"/"cache_read"/"cache_write" doubles
+static const uint32 MSG_MODEL_DB_RELOAD   = 'MDRl';  // be_app → window: re-read rows (catalog refreshed); never Activate()s — a background refresh must not steal focus
+static const uint32 MSG_MODELS_DEV_REFRESHED = 'MDvr';  // worker → app; "ok" bool, "error" string, "count" int32
 
 // Provider/model persistence — MainWindow → be_app; "provider"+"model" strings
 static const uint32 MSG_PERSIST_PM      = 'PMps';

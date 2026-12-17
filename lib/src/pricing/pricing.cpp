@@ -1,4 +1,6 @@
 #include <haicode/pricing.h>
+#include <haicode/model_info.h>
+#include <haicode/models_dev.h>
 
 // last_verified: 2026-10-02 against MODEL_NUMBERS.md (repo root), which was
 // compiled from the labs' published tables via LiteLLM + secondary sources.
@@ -310,13 +312,8 @@ static bool starts_with(const std::string& s, const char* prefix) {
     return s.size() >= n && s.compare(0, n, prefix) == 0;
 }
 
-// Model-id normalization (aggregators/clouds wrap the id): lowercase, drop
-// leading region prefixes ("us.", "eu.", "global."), drop vendor wrapper
-// segments that are never part of the model name ("anthropic.", "meta.",
-// a leading "vendor/" path segment), drop ":free"/":thinking"/":beta"
-// suffixes. "amazon." is KEPT — "amazon.nova-..." is the genuine Bedrock
-// model id, not a wrapper.
-static std::string normalize_model_id(const std::string& raw, bool& is_free) {
+// Model-id normalization: see pricing.h.
+std::string normalize_model_id(const std::string& raw, bool& is_free) {
     std::string m = lower(raw);
     is_free = false;
     // ":free" / ":thinking" / ":beta" suffixes (OpenRouter variants)
@@ -381,13 +378,17 @@ const ModelPricing* lookup_pricing(
 }
 
 // Full resolution; `from_override` reports whether a user entry won (its
-// flat price then replaces any built-in tier ladder).
+// flat price then replaces any built-in tier ladder). The models.dev catalog
+// is the LAST layer: consulted only when no built-in and no user entry
+// matched, so `builtin_len` (which the user-prefix loop compares against)
+// never reflects a catalog key and no built-in tier ladder is bypassed.
 static const ModelPricing* resolve_pricing(
     const std::string& provider_id,
     const std::string& provider_kind,
     const std::string& model_id,
     const std::map<std::string, ModelPricing>& overrides,
-    bool& from_override)
+    bool& from_override,
+    bool use_catalog)
 {
     from_override = false;
     bool free_variant = false;
@@ -445,7 +446,28 @@ static const ModelPricing* resolve_pricing(
             return best;
         }
     }
-    return builtin;
+    if (builtin) return builtin;
+
+    // models.dev: exact id only, after everything above. The catalog's price
+    // map is keyed by the same normalize_model_id applied above.
+    if (use_catalog) {
+        auto cat = models_dev_catalog();
+        auto it = cat->models.find(model);
+        if (it != cat->models.end() && it->second.has_price)
+            return &it->second.price;
+    }
+    return nullptr;
+}
+
+const ModelPricing* lookup_pricing_no_catalog(
+    const std::string& provider_id,
+    const std::string& provider_kind,
+    const std::string& model_id,
+    const std::map<std::string, ModelPricing>& overrides)
+{
+    bool from_override = false;
+    return resolve_pricing(provider_id, provider_kind, model_id, overrides,
+                           from_override, /*use_catalog=*/false);
 }
 
 const ModelPricing* lookup_pricing(
@@ -456,7 +478,7 @@ const ModelPricing* lookup_pricing(
 {
     bool from_override = false;
     return resolve_pricing(provider_id, provider_kind, model_id, overrides,
-                           from_override);
+                           from_override, /*use_catalog=*/true);
 }
 
 TokenUsage estimate_inflight_usage(const TokenUsage& reported,
@@ -506,7 +528,8 @@ double compute_step_cost(const TokenUsage& usage,
     bool from_override = false;
     const ModelPricing* base = resolve_pricing(provider_id, provider_kind,
                                                model_id, overrides,
-                                               from_override);
+                                               from_override,
+                                               /*use_catalog=*/true);
     if (!base) return 0.0;
     // A user price is flat: it replaces the built-in tier ladder too
     // (otherwise an override on a tiered model would never take effect).
