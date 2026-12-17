@@ -2,6 +2,7 @@
 #include <haicode/util.h>
 #include <haicode/anthropic_params.h>
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <stdexcept>
 #include <sstream>
 #include <atomic>
@@ -203,7 +204,20 @@ public:
                             state.finish_reason = FinishReason::MaxTokens;
 
                         if (d.contains("usage")) {
+                            // message_delta.usage is cumulative at end of
+                            // stream. Real Anthropic reports the input buckets
+                            // in message_start; Z.ai-compatible endpoints send
+                            // 0 there and only populate them here, so take the
+                            // max of both — trusting message_start alone leaves
+                            // usage.total_input() at 0 and blanks the context
+                            // meter on every step.
                             state.usage.output = d["usage"].value("output_tokens", 0);
+                            state.usage.input = std::max(state.usage.input,
+                                d["usage"].value("input_tokens", 0));
+                            state.usage.cache_read = std::max(state.usage.cache_read,
+                                d["usage"].value("cache_read_input_tokens", 0));
+                            state.usage.cache_write = std::max(state.usage.cache_write,
+                                d["usage"].value("cache_creation_input_tokens", 0));
                             if (callbacks.on_usage)
                                 callbacks.on_usage(state.usage);
                         }

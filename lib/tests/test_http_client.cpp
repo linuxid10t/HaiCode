@@ -207,6 +207,72 @@ static bool test_anthropic_provider_dead_endpoint() {
     return true;
 }
 
+// Z.ai's Anthropic-compatible endpoint reports input_tokens: 0 in
+// message_start and only populates the input buckets in message_delta.usage.
+// The parser must take those cumulative buckets from message_delta too, or
+// usage.total_input() stays 0, the engine publishes context_tokens = 0, and
+// the context meter is blank on every step (tok_last_input is never seeded).
+static bool test_anthropic_message_delta_carries_input_tokens() {
+    int fd = -1;
+    int port = bind_ephemeral(fd);
+    CHECK(port > 0, "ephemeral bind failed");
+    auto ev = [](const char* event, const nlohmann::json& data) {
+        return std::string("event: ") + event + "\ndata: " + data.dump() + "\n\n";
+    };
+    std::thread t([&]() {
+        serve_once(fd, "HTTP/1.1 200 OK\r\n"
+                       "Content-Type: text/event-stream\r\n"
+                       "Connection: close\r\n"
+                       "\r\n"
+                       + ev("message_start", {{"type", "message_start"},
+                            {"message", {{"usage", {{"input_tokens", 0},
+                                                    {"output_tokens", 0}}}}}})
+                       + ev("content_block_start", {{"type", "content_block_start"},
+                            {"index", 0},
+                            {"content_block", {{"type", "text"}, {"text", ""}}}})
+                       + ev("content_block_delta", {{"type", "content_block_delta"},
+                            {"index", 0},
+                            {"delta", {{"type", "text_delta"}, {"text", "Hi"}}}})
+                       + ev("content_block_stop", {{"type", "content_block_stop"},
+                            {"index", 0}})
+                       + ev("message_delta", {{"type", "message_delta"},
+                            {"delta", {{"stop_reason", "end_turn"}}},
+                            {"usage", {{"input_tokens", 14},
+                                       {"output_tokens", 14},
+                                       {"cache_read_input_tokens", 0}}}})
+                       + ev("message_stop", {{"type", "message_stop"}}));
+    });
+
+    auto provider = haicode::make_anthropic_provider(
+        "k", "http://127.0.0.1:" + std::to_string(port));
+
+    haicode::LLMRequest req;
+    req.model_id = "glm-x";
+    req.messages = {nlohmann::json{{"role", "user"}, {"content", "hi"}}};
+
+    bool got_finish = false;
+    haicode::TokenUsage final_usage;
+    haicode::StreamCallbacks cbs;
+    cbs.on_finish = [&](haicode::FinishReason, haicode::TokenUsage u,
+                        std::vector<haicode::ToolCall>) {
+        got_finish = true;
+        final_usage = u;
+    };
+    provider->stream(req, cbs);
+    t.join();
+    close(fd);
+    CHECK(got_finish, "stream should finish normally");
+    CHECK(final_usage.input == 14,
+          "message_delta.usage.input_tokens must reach on_finish, got "
+          + std::to_string(final_usage.input));
+    CHECK(final_usage.total_input() == 14,
+          "total_input must be non-zero so the context meter has a size");
+    CHECK(final_usage.output == 14,
+          "output_tokens still parsed from message_delta");
+    std::cout << "[OK] anthropic: message_delta usage buckets populate input\n";
+    return true;
+}
+
 // Two concurrent post_sse calls on ONE HttpClient (each provider owns one
 // client, and ProviderRegistry hands that provider to every session thread):
 // each callback must receive exactly its own server's events, in order. The
@@ -822,6 +888,7 @@ int main() {
     ok &= test_http_500_reports_code_and_no_events();
     ok &= test_clean_sse_stream_delivers_events();
     ok &= test_anthropic_provider_dead_endpoint();
+    ok &= test_anthropic_message_delta_carries_input_tokens();
     ok &= test_concurrent_post_sse_streams_isolated();
     ok &= test_callback_false_stops_stream_cleanly();
     ok &= test_cancel_aborts_silent_wait(false);
