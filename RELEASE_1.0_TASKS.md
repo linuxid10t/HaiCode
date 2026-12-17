@@ -18,6 +18,11 @@ failures, first-run setup, export, localization, streaming performance):
 gate re-verified at **54/54 in both the default RelWithDebInfo build and a
 Release build**; Task 29's remaining items closed below, Task 28 still open on
 the clean-system check.
+Re-baselined 2026-12-17 against `e98be5f`: gate re-verified at **54/54 in
+Release (83.1 s)** after a reboot, on the fourth consecutive full run — the
+three before it each failed exactly one loopback test (see "Status at a
+glance"). The Task 28 package was re-staged from this tree, and the recipe
+lints clean under HaikuPorter 1.5.3 as `dev-util/haicode`.
 
 ## Status at a glance
 
@@ -36,6 +41,27 @@ the server never sees a connection, and some failing connects hang rather than
 fail fast; fresh-client and raw-socket variants did not reproduce it in 150
 tries. If a loopback test fails with a "connection failed"/empty-body CHECK,
 re-run it before suspecting a regression, and record the occurrence.
+
+**2026-12-17 update (`e98be5f`).** The trigger is not rare and not fixed by a
+reboot: on this machine the stock `curl` CLI (8.22.0-3, one process per
+request) failed 15/60 and then 24/40 connects to a local HTTP server, in
+bursts, while raw-socket connects — blocking, non-blocking, sequential, and a
+full accept + HTTP exchange — were 0/60, 0/200, 0/200 over the same period, and
+`curl` to a remote host was 0/24. The fault is therefore in libcurl's loopback
+path on Haiku, not in HaiCode or the harness; only localhost providers
+(LM Studio, Ollama, llama.cpp) are exposed. `test_web_tools` is hit through
+the same path: a refused connect yields an empty body, and `web_extract`
+reports `success:true` with "no extractable content (empty response)", so the
+suite shows it as a `max_chars`/`truncated` CHECK rather than a connection
+error. Two harness bugs that turned such a failure into a wedge were fixed in
+`e98be5f`: four inline server lambdas took an unbounded `accept()` (the
+"both harnesses poll before accept()" claim above was true only for the
+one-shot helpers), and the body-cap server's post-abort `send()` raised
+SIGPIPE — signal **7** on Haiku — killing the whole run. Every accept now goes
+through `accept_bounded()`, `main` ignores SIGPIPE as `test_web_tools` already
+did, and the concurrent-streams case connects its two servers in sequence while
+releasing both bodies together. A green full run now takes a few attempts at
+most; keep recording the attempts.
 
 | Phase | Task | Status |
 |---|---|---|
@@ -67,15 +93,19 @@ re-run it before suspecting a regression, and record the occurrence.
 | | 26 Model metadata | Done |
 | | 27 ChatGPT (Codex) provider | Done |
 | 8 — Smaller fixes | All six items | Done |
-| 9 — Packaging | 28 Identity + packaging | **Partly done** (identity, icon, version, About/`--version`, install rules, recipe, catalog install done; clean-system install open) |
+| 9 — Packaging | 28 Identity + packaging | **Partly done** (identity, icon, version, About/`--version`, install rules, recipe, HaikuPorter lint done; clean-system install open) |
 | | 29 GUI completeness | **Done** (categorized errors, first-run setup, export + backup docs, localization infrastructure, performance pass added) |
 | 10 — Documentation | Docs match code | **Done** (all stale statements closed) |
 
 ### Remaining work, in dependency order
 
-1. **Version single-source + `.rdef` completion** — `project(VERSION …)` →
+1. ~~**Version single-source + `.rdef` completion** — `project(VERSION …)` →
    generated header; `app_shortname`, `app_version`, vector icon; About window;
-   `--version`. (Task 28)
+   `--version`.~~ **Done** — `HaiCodeVersion.h` and `version.rdef` are
+   configured from `project(VERSION 1.0.0)`; Haiku's `rc` rejects
+   `app_shortname`, so `gui/haicode.rdef` carries the native `SYS:NAME`
+   resource instead; the HVIF icon, `HaiCodeApp::AboutRequested`, and
+   `--version` are covered by the `gui_version` test.
 2. ~~**Session list beyond 50** — paging or search, replacing both `list(50)` call
    sites.~~ **Done** — uncapped `SessionStore::list_matching`, live search box,
    both call sites replaced.
@@ -83,8 +113,8 @@ re-run it before suspecting a regression, and record the occurrence.
    **Done** — `Group: Day | Project` sections, persisted.
 4. **Install/packaging** — `install()` rules, HaikuPorts recipe / `.hpkg`,
    runtime vs development deps, clean-system install + first-launch check.
-   (Task 28) Rules, recipe, and `.hpkg` target exist; the clean-system check
-   is the open part.
+   (Task 28) Rules, recipe, `.hpkg` target, and the HaikuPorter lint exist and
+   pass; the real tag checksum and the clean-system check are the open parts.
 5. ~~**First-run onboarding** — provider setup, connection test, model selection.~~
    **Done** — skippable `SetupWindow` on the first launch with no usable provider
    (and from Settings → Run setup), draft-provider connection test (GET /models,
@@ -953,6 +983,21 @@ x86_64 package's staged executable printed 1.0.0, but that binary predates
 the Help menu and window-frame edits and has not been re-staged. Still open:
 a real archive checksum and HaikuPorter validation, and a clean-system install
 with first launch.
+
+**2026-12-17 (`e98be5f`).** Re-staged from the current tree: the package
+(`build-release/haicode-1.0.0-1-x86_64.hpkg`, 1.5 MB) carries
+`apps/HaiCode/HaiCode`, `README.md`, `LICENSE`, `docs/*.md`, and the Deskbar
+symlink; the staged executable prints 1.0.0 and contains the Help-menu
+strings. No translation catalogs ship yet (`gui/locales` holds only the source
+keys and the `xx` test language). **HaikuPorter validation done:** the
+generated recipe lints clean (`haikuporter --lint haicode`, HaikuPorter
+1.5.3, exit 0, no warnings) under `dev-util/haicode/`, where IDE-class ports
+live; the validator was confirmed to reject a bad `LICENSE` and accept `MIT`.
+The lint ran against a `git archive` export with a placeholder checksum;
+the real tag-tarball checksum and the clean-system install with first launch
+remain open, and the four README links to `RELEASE_1.0_TASKS.md`,
+`CLAUDE.md`, `MODEL_NUMBERS.md`, and `packaging/haiku/README.md` dangle inside
+the package because those files are not shipped (follow-up, not a 1.0 task).
 
 ### Task 29. GUI completeness — **Done**
 
