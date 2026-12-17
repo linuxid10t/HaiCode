@@ -39,14 +39,19 @@ static int bind_ephemeral(int& listen_fd) {
     return ntohs(addr.sin_port);
 }
 
-// Accept one connection, drain the request, write `response`, close.
-// accept() is guarded by poll(): a client that never arrives (a loopback
-// connect failure on the client side) must not wedge the server thread
-// and the test's join() forever.
-static void serve_once(int listen_fd, const std::string& response) {
+// accept() is guarded by poll(): the loopback stack occasionally fails or
+// silently drops a client's connect (seen at a high rate when two connects
+// race), and an unbounded accept() would then wedge the server thread and the
+// test's join() forever. Every inline server lambda must go through this.
+static int accept_bounded(int listen_fd, int timeout_ms = 10000) {
     pollfd p{listen_fd, POLLIN, 0};
-    if (poll(&p, 1, 15000) <= 0) return;
-    int c = accept(listen_fd, nullptr, nullptr);
+    if (poll(&p, 1, timeout_ms) <= 0) return -1;
+    return accept(listen_fd, nullptr, nullptr);
+}
+
+// Accept one connection, drain the request, write `response`, close.
+static void serve_once(int listen_fd, const std::string& response) {
+    int c = accept_bounded(listen_fd);
     if (c < 0) return;
     // Don't hang forever on a misbehaving client.
     timeval tv{2, 0};
@@ -208,7 +213,16 @@ static bool test_anthropic_provider_dead_endpoint() {
 // per-client SSE parse state this guards against made session A's tokens land
 // in session B's callback and raced on the shared buffer. Looped — a single
 // pass can pass by luck.
+//
+// The connections are established one after the other and both bodies are
+// released together: the streams still overlap on one client, but the two
+// connect() calls never race — racing loopback connects are the net stack
+// failure trigger described at accept_bounded().
 static bool test_concurrent_post_sse_streams_isolated() {
+    auto wait_flag = [](const std::atomic<bool>& flag) {
+        for (int i = 0; i < 150 && !flag.load(); i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    };
     for (int iter = 0; iter < 10; iter++) {
         int fd_a = -1, fd_b = -1;
         int port_a = bind_ephemeral(fd_a);
@@ -222,8 +236,18 @@ static bool test_concurrent_post_sse_streams_isolated() {
         const std::string body_b = hdr +
             "event: b\ndata: b1\n\nevent: b\ndata: b2\n\nevent: b\ndata: b3\n\n";
 
-        std::thread srv_a([&]() { serve_once(fd_a, body_a); });
-        std::thread srv_b([&]() { serve_once(fd_b, body_b); });
+        std::atomic<bool> a_accepted{false}, b_accepted{false}, go{false};
+        auto serve = [&](int lfd, const std::string& body, std::atomic<bool>& accepted) {
+            int c = accept_bounded(lfd);
+            if (c < 0) return;
+            drain_request(c);
+            accepted = true;
+            wait_flag(go);
+            (void)!write(c, body.data(), body.size());
+            close(c);
+        };
+        std::thread srv_a([&] { serve(fd_a, body_a, a_accepted); });
+        std::thread srv_b([&] { serve(fd_b, body_b, b_accepted); });
 
         haicode::HttpClient http;  // deliberately ONE client, two requests
         std::vector<std::string> got_a, got_b;
@@ -238,6 +262,7 @@ static bool test_concurrent_post_sse_streams_isolated() {
                           }, &code_a, &terr);
         });
         std::thread req_b([&]() {
+            wait_flag(a_accepted);  // A is connected before B's connect starts
             std::string terr;
             http.post_sse("http://127.0.0.1:" + std::to_string(port_b), {}, "{}",
                           [&](const haicode::SSEEvent& ev) {
@@ -245,6 +270,9 @@ static bool test_concurrent_post_sse_streams_isolated() {
                               return true;
                           }, &code_b, &terr);
         });
+        wait_flag(a_accepted);
+        wait_flag(b_accepted);
+        go = true;  // both connections up: release both bodies together
         req_a.join();
         req_b.join();
         srv_a.join();
@@ -352,7 +380,7 @@ static bool test_cancel_aborts_silent_wait(bool send_headers) {
     std::atomic<bool> request_seen{false};
 
     std::thread srv([&] {
-        int c = accept(fd, nullptr, nullptr);
+        int c = accept_bounded(fd);
         if (c < 0) return;
         drain_request(c);
         if (send_headers)
@@ -404,7 +432,7 @@ static bool test_get_body_cap() {
     const size_t total = 10 * 1024 * 1024 + 4096;  // just over the cap
 
     std::thread srv([&] {
-        int c = accept(fd, nullptr, nullptr);
+        int c = accept_bounded(fd);
         if (c < 0) return;
         drain_request(c);
         std::string hdr = "HTTP/1.1 200 OK\r\nContent-Length: "
@@ -648,7 +676,7 @@ static bool test_stall_timeout_configurable() {
         if (port <= 0) return false;
         st->http.set_stall_timeout(stall_s);
         std::thread srv([fd, silent_ms, st] {
-            int c = accept(fd, nullptr, nullptr);
+            int c = accept_bounded(fd);
             if (c < 0) return;
             drain_request(c);
             for (int waited = 0; waited < silent_ms && !st->done; waited += 50)
@@ -738,7 +766,7 @@ static bool test_llamacpp_progress_chunks_ignored() {
 
     std::string request;
     std::thread srv([&] {
-        int c = accept(fd, nullptr, nullptr);
+        int c = accept_bounded(fd);
         if (c < 0) return;
         read_full_request(c, request);
         (void)!write(c, response.data(), response.size());
@@ -785,6 +813,9 @@ static bool test_llamacpp_progress_chunks_ignored() {
 
 int main() {
     std::cout.setf(std::ios::unitbuf);
+    // Servers here write after the client deliberately aborts (body cap,
+    // cancel); the peer's RST would otherwise raise SIGPIPE and kill the run.
+    std::signal(SIGPIPE, SIG_IGN);
     std::cout << "=== HttpClient post_sse failure reporting ===\n\n";
     bool ok = true;
     ok &= test_transport_failure_reports_minus_one();
