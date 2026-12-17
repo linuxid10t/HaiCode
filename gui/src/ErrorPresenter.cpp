@@ -125,6 +125,14 @@ const Wording& wording_for(const std::string& category, const std::string& reaso
         B_TRANSLATE("A tool failed."),
         B_TRANSLATE("Check the tool's settings; the terminal log has details.")
     };
+    static const Wording kExportDeleted = {
+        B_TRANSLATE("The session no longer exists."),
+        B_TRANSLATE("It was deleted while the export was running.")
+    };
+    static const Wording kExportWrite = {
+        B_TRANSLATE("The export file could not be written."),
+        B_TRANSLATE("Check that the destination folder is writable and the disk has space.")
+    };
 
     if (reason == "provider.auth")                        return kAuth;
     if (reason == "provider.billing")                     return kBilling;
@@ -153,6 +161,8 @@ const Wording& wording_for(const std::string& category, const std::string& reaso
     if (reason == "budget.ceiling")                       return kBudgetCeiling;
     if (reason == "internal.exception")                   return kInternal;
     if (category == "tool")                               return kTool;
+    if (reason == "export.deleted")                       return kExportDeleted;
+    if (reason == "export.write_failed")                  return kExportWrite;
     return kUnknown;
 }
 

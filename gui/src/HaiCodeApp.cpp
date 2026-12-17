@@ -31,6 +31,7 @@
 #include <haicode/model_db.h>
 #include <haicode/model_info.h>
 #include <haicode/util.h>
+#include <haicode/export.h>
 
 #include <nlohmann/json.hpp>
 
@@ -697,6 +698,49 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             std::lock_guard<std::mutex> lock(lifecycle_mu_);
             lifecycle_workers_.emplace_back([this, ids]() {
                 _RunCleanup(ids);
+            });
+            break;
+        }
+        case MSG_EXPORT_RUN: {
+            // The persisted snapshot, serialization, and write run off the
+            // looper on a tracked worker (joined before any engine shutdown).
+            const char* sid = nullptr;
+            const char* path = nullptr;
+            int32 format = 0;
+            if (msg->FindString("session_id", &sid) != B_OK || !sid
+                    || msg->FindString("path", &path) != B_OK || !path)
+                break;
+            msg->FindInt32("format", &format);
+            const std::string sid_s = sid, path_s = path;
+            std::lock_guard<std::mutex> lock(lifecycle_mu_);
+            lifecycle_workers_.emplace_back([this, sid_s, path_s, format]() {
+                BMessage done(MSG_EXPORT_DONE);
+                done.AddString("session_id", sid_s.c_str());
+                done.AddString("path", path_s.c_str());
+                auto si = store_->get(sid_s);
+                std::string err;
+                if (!si) {
+                    err = "deleted";
+                } else {
+                    haicode::ExportOptions o;
+                    o.format = format == 1 ? haicode::ExportFormat::Json
+                                           : haicode::ExportFormat::Markdown;
+                    try {
+                        const std::string content = haicode::export_session(
+                            *si, store_->load_messages(sid_s),
+                            store_->list_complete_checkpoints(sid_s), o);
+                        err = haicode::util::atomic_write_file(path_s, content, 0600);
+                    } catch (const std::exception& e) {
+                        err = e.what();
+                    }
+                }
+                done.AddBool("ok", err.empty());
+                if (!err.empty()) {
+                    fprintf(stderr, "[haiicode] export of %s to %s failed: %s\n",
+                            sid_s.c_str(), path_s.c_str(), err.c_str());
+                    done.AddString("reason", err == "deleted" ? "deleted" : "write_failed");
+                }
+                PostMessage(&done);
             });
             break;
         }

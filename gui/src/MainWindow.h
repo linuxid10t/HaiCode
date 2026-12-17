@@ -142,6 +142,11 @@ private:
     // File → Cleanup… menu item clicked: resolve the criteria into a session
     // filter, confirm the count, then post MSG_CLEANUP_CONFIRMED with stable ids.
     void _HandleCleanupRequest(BMessage* msg);
+    // File → Export Session…: capture the active session, open the save
+    // panel; the snapshot + write run on an app-owned worker.
+    void _HandleExportRequest();
+    void _HandleExportSave(BMessage* msg);
+    void _HandleExportDone(BMessage* msg);
     // Bulk cleanup finished: tear down each deleted session's window state and
     // re-select when the active session was among them.
     void _HandleSessionsDeleted(BMessage* msg);
@@ -302,6 +307,10 @@ private:
     void _SetPermFieldVisible(bool visible);
     BFilePanel*    dir_panel_       = nullptr;
     BFilePanel*    attach_panel_    = nullptr;
+    // Export destination panel; the session is captured before it opens so
+    // a switch while the panel is up cannot export the wrong one.
+    BFilePanel*    export_panel_    = nullptr;
+    std::string    export_session_id_;
     BGroupView*    attach_row_      = nullptr;   // removable attachment chips
     // path + media_type of images and text files staged for the next prompt
     // (engine reads and base64-encodes the files at submit time; kind is

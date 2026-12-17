@@ -47,6 +47,10 @@ static const uint32 MSG_ASK_USER_REPLY = 'AUrp';  // UI → engine: user's answe
 static const uint32 MSG_SHOW_SETTINGS   = 'SHst';
 static const uint32 MSG_SHOW_SETUP      = 'SHsu';  // Settings → be_app: open the provider setup window
 static const uint32 MSG_SETUP_APPLY     = 'STap';  // SetupWindow → be_app: "provider_id","type","api_key","base_url","model"
+static const uint32 MSG_EXPORT_SESSION  = 'EXrq';  // File menu → window: export the active session
+static const uint32 MSG_EXPORT_SAVE     = 'EXsv';  // save panel → window: "refs" entry_ref of the destination
+static const uint32 MSG_EXPORT_RUN      = 'EXrn';  // window → be_app: "session_id","path","format" (0 md, 1 json)
+static const uint32 MSG_EXPORT_DONE     = 'EXdn';  // be_app → window: "ok","session_id","path"[,"reason"]
 static const uint32 MSG_SETTINGS_SAVED  = 'SVst';  // carries "providers" JSON string
 static const uint32 MSG_PROVIDERS_UPDATED = 'PVup'; // carries only "providers" JSON string
 

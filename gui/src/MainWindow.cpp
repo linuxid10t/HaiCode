@@ -8,6 +8,7 @@
 #include "SessionListItem.h"
 #include "GuiEventRelay.h"
 #include "ErrorPresenter.h"
+#include <haicode/export.h>
 
 #include <Application.h>
 #include <Clipboard.h>
@@ -79,8 +80,12 @@
 #include <functional>
 #include <fstream>
 #include <sstream>
+#include <Catalog.h>
 
 using json = nlohmann::json;
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "MainWindow"
 
 namespace {
 
@@ -877,6 +882,8 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
         cleanup_menu->SetTargetForItems(this);
     }
     file_menu->AddItem(cleanup_menu);
+    file_menu->AddItem(new BMenuItem("Export Session…",
+        new BMessage(MSG_EXPORT_SESSION)));
     offline_item_ = new BMenuItem("Offline Mode", new BMessage(MSG_OFFLINE_MODE));
     file_menu->AddItem(offline_item_);
     file_menu->AddSeparatorItem();
@@ -1481,6 +1488,15 @@ MainWindow::MessageReceived(BMessage* msg)
             break;
         case MSG_CLEANUP_REQUEST:
             _HandleCleanupRequest(msg);
+            break;
+        case MSG_EXPORT_SESSION:
+            _HandleExportRequest();
+            break;
+        case MSG_EXPORT_SAVE:
+            _HandleExportSave(msg);
+            break;
+        case MSG_EXPORT_DONE:
+            _HandleExportDone(msg);
             break;
         case MSG_SESSIONS_DELETED:
             _HandleSessionsDeleted(msg);
@@ -3003,6 +3019,72 @@ MainWindow::_HandleSessionDeleted(BMessage* msg)
         else
             _NewSession();
     }
+}
+
+void
+MainWindow::_HandleExportRequest()
+{
+    if (active_session_id_.empty()) {
+        (new BAlert("Export Session", B_TRANSLATE("Open a session to export it."), "OK"))->Go();
+        return;
+    }
+    // Captured before the panel opens: switching sessions while it is up
+    // must not change what gets exported.
+    export_session_id_ = active_session_id_;
+    if (!export_panel_) {
+        export_panel_ = new BFilePanel(B_SAVE_PANEL, new BMessenger(this),
+                                       nullptr, B_FILE_NODE, false,
+                                       new BMessage(MSG_EXPORT_SAVE));
+        export_panel_->SetButtonLabel(B_DEFAULT_BUTTON, "Export");
+        export_panel_->Window()->SetTitle("Export Session");
+    }
+    std::string name = "session.md";
+    if (auto si = store_.get(export_session_id_))
+        name = haicode::export_file_name(*si, haicode::ExportFormat::Markdown);
+    export_panel_->SetSaveText(name.c_str());
+    export_panel_->Show();
+}
+
+void
+MainWindow::_HandleExportSave(BMessage* msg)
+{
+    entry_ref ref;
+    if (msg->FindRef("refs", &ref) != B_OK) return;
+    BPath path(&ref);
+    if (path.InitCheck() != B_OK) return;
+    std::string p = path.Path();
+    const bool json = p.size() >= 5 && p.compare(p.size() - 5, 5, ".json") == 0;
+    BMessage run(MSG_EXPORT_RUN);
+    run.AddString("session_id", export_session_id_.c_str());
+    run.AddString("path", p.c_str());
+    run.AddInt32("format", json ? 1 : 0);
+    be_app->PostMessage(&run);
+}
+
+void
+MainWindow::_HandleExportDone(BMessage* msg)
+{
+    bool ok = false;
+    const char* sid = nullptr;
+    const char* path = nullptr;
+    const char* reason = nullptr;
+    msg->FindBool("ok", &ok);
+    msg->FindString("session_id", &sid);
+    msg->FindString("path", &path);
+    msg->FindString("reason", &reason);
+    if (ok) {
+        // Only the exported session's transcript records it; a switch in
+        // between means the user is looking at something else.
+        if (sid && sid == active_session_id_) {
+            BString line(B_TRANSLATE("Session exported to "));
+            line << (path ? path : "") << ".";
+            chat_view_->AppendSystem(line.String());
+        }
+        return;
+    }
+    const std::string r = reason ? reason : "write_failed";
+    (new BAlert("Export Session",
+        present_failure("export", r, "").text().c_str(), "OK"))->Go();
 }
 
 void
