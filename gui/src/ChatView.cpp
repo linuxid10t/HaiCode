@@ -77,7 +77,9 @@ static const rgb_color kColorCopyControl    = {  45,  90, 160, 255 };
 static const rgb_color kColorCopyFeedback   = {  30, 160,  50, 255 };
 static const uint32 kMsgResetCopyFeedback  = 'RCfb';
 static const uint32 kMsgRelayout           = 'MDrl';
+static const uint32 kMsgStreamFlush        = 'MDsf';
 static const bigtime_t kRelayoutDelay      = 150000;  // resize debounce
+static const bigtime_t kStreamPulse        = 33000;   // streaming render pulse
 
 // ---------------------------------------------------------------------------
 // ClickableTextView
@@ -191,6 +193,10 @@ ClickableTextView::MessageReceived(BMessage* message)
 {
     if (message->what == kMsgRelayout && owner_) {
         owner_->RelayoutWidthDependent();
+        return;
+    }
+    if (message->what == kMsgStreamFlush && owner_) {
+        owner_->FlushPendingStream();
         return;
     }
     if (message->what == kMsgResetCopyFeedback && owner_) {
@@ -644,7 +650,10 @@ ChatView::AppendUserText(const std::string& text,
 void
 ChatView::AppendTextDelta(const std::string& delta)
 {
-    ScrollAnchor anchor = _AnchorScroll();
+    // The anchor belongs to the start of the batch: the entry header below
+    // is inserted before the deferred render, which would otherwise make a
+    // bottom-anchored view look scrolled up when the flush captures it.
+    if (!stream_dirty_) stream_anchor_ = _AnchorScroll();
     EndReasoningStreaming();
     if (!streaming_ || model_.empty()
             || model_.back().kind != ChatEntry::AssistantText) {
@@ -656,8 +665,41 @@ ChatView::AppendTextDelta(const std::string& delta)
         md_stream_.idx = (int)model_.size() - 1;
     }
     model_.back().text += delta;
+    if (defer_rebuild_) return;  // EndBatch renders the whole model
+    stream_pending_ += delta.size();
+    stream_dirty_ = true;
+    // The first delta renders at once so a reply starts visibly; after that
+    // the re-render waits for the pulse unless the pending bytes have grown
+    // to the shown tail's size. Each size-driven render at most doubles the
+    // tail, so the total re-rendered bytes stay linear in the reply even
+    // for one very long line or a growing table (both re-render their whole
+    // open unit every pass).
+    const size_t shown_tail =
+        model_.back().text.size() - stream_pending_ - md_stream_.frozen_src;
+    if (stream_pending_ >= shown_tail) {
+        FlushPendingStream();
+        return;
+    }
+    if (!stream_timer_) {
+        BMessage flush(kMsgStreamFlush);
+        stream_timer_ = std::make_unique<BMessageRunner>(
+            BMessenger(text_view_), flush, kStreamPulse, -1);
+        if (stream_timer_->InitCheck() != B_OK) {
+            stream_timer_.reset();
+            FlushPendingStream();
+        }
+    }
+}
+
+void
+ChatView::FlushPendingStream()
+{
+    stream_timer_.reset();
+    if (!stream_dirty_) return;
+    stream_dirty_ = false;
+    stream_pending_ = 0;
     _StreamMarkdown();
-    _FollowScroll(anchor);
+    _FollowScroll(stream_anchor_);
 }
 
 void
@@ -690,6 +732,12 @@ ChatView::_StreamMarkdown()
     if (old_rest > 0)
         _DeleteText(at + buf.Length(), at + buf.Length() + old_rest);
 
+    stream_stats_.render_bytes += model_[last].text.size() - md_stream_.frozen_src;
+    stream_stats_.prefix_bytes += std::min(md_stream_.tail.text.size(), next.text.size());
+    stream_stats_.insert_bytes += buf.Length();
+    stream_stats_.renders++;
+    if (!buf.text.empty()) stream_stats_.inserts++;
+
     // Links of the old tail go; every link of `next` (which starts where the
     // old tail started) is registered — a kept prefix may hold a link whose
     // target changed, and nothing after the tail exists to shift.
@@ -708,6 +756,9 @@ ChatView::_StreamMarkdown()
 void
 ChatView::_ResyncStream()
 {
+    // Anything that re-derives the view from the model must first absorb
+    // deltas that have not been rendered yet.
+    FlushPendingStream();
     md_stream_ = MdStream{};
     if (!streaming_ || model_.empty()
             || model_.back().kind != ChatEntry::AssistantText)
@@ -726,6 +777,7 @@ void
 ChatView::EndStreaming()
 {
     EndReasoningStreaming();
+    FlushPendingStream();
     streaming_ = false;
     // The view already shows the canonical rendering; nothing to redo.
     md_stream_ = MdStream{};
@@ -894,6 +946,9 @@ ChatView::Clear()
     ClearCopyFeedback();
     streaming_            = false;
     reasoning_streaming_  = false;
+    stream_timer_.reset();
+    stream_dirty_         = false;
+    stream_pending_       = 0;
     pending_tools_.clear();
     md_stream_ = MdStream{};
     model_.clear();

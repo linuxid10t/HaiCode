@@ -83,6 +83,24 @@ public:
     void AppendReasoningDelta(const std::string& delta);
     void EndReasoningStreaming();
     void EndStreaming();
+    // Streaming re-renders are coalesced: deltas accumulate in the model
+    // and the open tail is re-rendered at most once per pulse (or as soon
+    // as the pending bytes have grown to the shown tail's size), so a long
+    // single-line reply no longer costs O(n²) work. Renders now.
+    void FlushPendingStream();
+
+    // Work counters for the streaming markdown path (AppendTextDelta →
+    // _StreamMarkdown → _InsertRendered), so a benchmark can prove scaling
+    // with deterministic counts instead of timing assertions.
+    struct StreamStats {
+        uint64_t render_bytes = 0;  // source bytes handed to render_from
+        uint64_t prefix_bytes = 0;  // bytes compared by common_prefix
+        uint64_t insert_bytes = 0;  // display bytes inserted into the view
+        uint64_t renders = 0;       // _StreamMarkdown passes that rendered
+        uint64_t inserts = 0;       // BTextView::Insert calls while streaming
+    };
+    const StreamStats& stream_stats() const { return stream_stats_; }
+    void reset_stream_stats() { stream_stats_ = {}; }
     // Default thinking-block display; applied by MainWindow from config
     // (initially and after each settings save).
     void SetThinkingDisplay(ThinkingDisplay d) { thinking_display_ = d; }
@@ -212,4 +230,10 @@ private:
         haicode::md::State  state;
         haicode::md::Styled tail;
     } md_stream_;
+    // Coalesced streaming state (see FlushPendingStream).
+    bool stream_dirty_ = false;
+    size_t stream_pending_ = 0;          // model bytes not yet rendered
+    ScrollAnchor stream_anchor_;         // scroll state at the batch start
+    std::unique_ptr<BMessageRunner> stream_timer_;
+    StreamStats stream_stats_;
 };

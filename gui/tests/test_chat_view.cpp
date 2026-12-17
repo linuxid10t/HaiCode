@@ -53,6 +53,9 @@ struct Snapshot {
 Snapshot
 Snap(ChatView& view)
 {
+    // Streaming re-renders are coalesced; a snapshot is the canonical
+    // rendering of everything streamed so far, so flush first.
+    view.FlushPendingStream();
     BTextView* tv = view.TextView();
     Snapshot s;
     s.text.assign(tv->Text(), tv->TextLength());
@@ -124,6 +127,10 @@ Apply(ChatView& view, const Step& s)
     case Step::Result:    view.AppendToolResult(s.text, true); break;
     case Step::End:       view.EndStreaming(); break;
     }
+    // Deltas are coalesced inside the view (rendered on a pulse or when the
+    // pending bytes outgrow the shown tail); every check below reads the
+    // canonical state, so render what is pending after each step.
+    view.FlushPendingStream();
 }
 
 Snapshot

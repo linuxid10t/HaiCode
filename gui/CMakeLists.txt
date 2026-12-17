@@ -110,6 +110,16 @@ target_include_directories(test_chat_view PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/sr
 target_link_libraries(test_chat_view PRIVATE haicode ${BE_LIB} ${ROOT_LIB})
 add_test(NAME chat_view COMMAND test_chat_view)
 
+# Streaming performance: 500+ entry load, then five reply shapes at n and
+# 2n. Pass/fail uses only deterministic work-counter doubling ratios for the
+# shapes that must be linear (frozen lines); timings are printed for the
+# record (--record prints a table).
+add_executable(chat_view_bench tests/chat_view_bench.cpp src/ChatView.cpp
+               src/MarkdownView.cpp)
+target_include_directories(chat_view_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(chat_view_bench PRIVATE haicode ${BE_LIB} ${ROOT_LIB})
+add_test(NAME chat_view_bench COMMAND chat_view_bench)
+
 # --- Localization catalogs -------------------------------------------------
 # Source keys are collected from the preprocessed sources (collectcatkeys
 # scans B_CATKEY markers) into the checked-in gui/locales/haicode.catkeys;
