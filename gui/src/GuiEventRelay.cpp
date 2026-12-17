@@ -236,7 +236,9 @@ GuiEventRelay::attach()
         main_window_.SendMessage(&msg);
     });
 
-    // StepFailed → MSG_STEP_FAILED
+    // StepFailed → MSG_STEP_FAILED. The raw "error" text can carry response
+    // bodies or echoed credentials, so MainWindow renders only the
+    // classified category/reason/detail; "error" rides along for the log.
     bus_.subscribe(EventType::StepFailed, [this](const json& data) {
         std::string sid = data.value("session_id", "");
         if (!is_active_session(sid)) return;
@@ -244,6 +246,9 @@ GuiEventRelay::attach()
         std::string error = data.value("error", "");
         BMessage msg(MSG_STEP_FAILED);
         msg.AddString("error", error.c_str());
+        msg.AddString("category", data.value("category", "").c_str());
+        msg.AddString("reason", data.value("reason", "").c_str());
+        msg.AddString("detail", data.value("detail", "").c_str());
         main_window_.SendMessage(&msg);
     });
 

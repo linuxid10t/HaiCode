@@ -7,6 +7,7 @@
 #include "AskUserWindow.h"
 #include "SessionListItem.h"
 #include "GuiEventRelay.h"
+#include "ErrorPresenter.h"
 
 #include <Application.h>
 #include <Clipboard.h>
@@ -2809,10 +2810,17 @@ MainWindow::_HandleStepFailed(BMessage* msg)
     current_tool_name_.clear();
     build_call_id_.clear();
 
-    const char* error = nullptr;
-    msg->FindString("error", &error);
-    std::string err_text = error ? error : "Unknown error";
-    chat_view_->AppendSystem("Error: " + err_text);
+    // Only the classified report is shown: the raw "error" text can carry a
+    // response body or an echoed credential, so it never reaches the view.
+    const char* category = nullptr;
+    const char* reason = nullptr;
+    const char* detail = nullptr;
+    msg->FindString("category", &category);
+    msg->FindString("reason", &reason);
+    msg->FindString("detail", &detail);
+    chat_view_->AppendSystem(present_failure(category ? category : "",
+                                              reason ? reason : "",
+                                              detail ? detail : "").text());
     _UpdateStatusStrip();
 }
 
@@ -2961,10 +2969,11 @@ MainWindow::_HandleSessionDeleted(BMessage* msg)
         // the session stays selected and usable. Surface, don't dismantle.
         const char* error = nullptr;
         msg->FindString("error", &error);
-        BString text;
-        text << "Could not delete the session:\n\n"
-             << (error ? error : "unknown error");
-        BAlert* alert = new BAlert("Delete failed", text.String(), "OK");
+        // The raw database message (SQL, constraint names) stays in the
+        // log; the user sees the categorized summary.
+        if (error) fprintf(stderr, "[haiicode] session delete failed: %s\n", error);
+        BAlert* alert = new BAlert("Delete failed",
+            present_failure("database", "db.error", "").text().c_str(), "OK");
         alert->Go();
         return;
     }

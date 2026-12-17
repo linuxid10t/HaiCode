@@ -1,6 +1,7 @@
 #include "PermissionsCenterWindow.h"
 #include "PermissionRuleEditWindow.h"
 #include "Messages.h"
+#include "ErrorPresenter.h"
 
 #include <Alert.h>
 #include <Application.h>
@@ -596,8 +597,7 @@ PermissionsCenterWindow::_SavePolicy()
     std::string err;
     if (!haicode::save_permission_document(doc.path, rules_shown_,
                                            doc.fingerprint, err)) {
-        BAlert* a = new BAlert("Save failed", err.c_str(), "OK");
-        a->Go();
+        show_error_alert("Save failed", present_config_error(err));
         return;
     }
     rules_dirty_ = false;

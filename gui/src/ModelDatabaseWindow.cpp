@@ -1,5 +1,6 @@
 #include "ModelDatabaseWindow.h"
 #include "Messages.h"
+#include "ErrorPresenter.h"
 
 #include <Alert.h>
 #include <Button.h>
@@ -530,12 +531,7 @@ ModelDatabaseWindow::_Save(const std::string& key,
 {
     std::string err;
     if (!haicode::save_model_db_entry(config_path_, key, entry, err)) {
-        BString text;
-        text << "Could not save the model database entry:\n\n" << err.c_str();
-        BAlert* alert = new BAlert("Model Database", text.String(), "OK",
-                                   nullptr, nullptr, B_WIDTH_AS_USUAL,
-                                   B_STOP_ALERT);
-        alert->Go();
+        show_error_alert("Model Database", present_config_error(err));
         return false;
     }
     app_.SendMessage(MSG_MODEL_DB_CHANGED);

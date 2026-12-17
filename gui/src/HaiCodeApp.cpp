@@ -7,6 +7,7 @@
 
 #include "HaiCodeVersion.h"
 #include "SavedFrame.h"
+#include "ErrorPresenter.h"
 #include <Roster.h>
 #include <Application.h>
 #include <Alert.h>
@@ -68,10 +69,10 @@ save_config_at(const std::string& path, const char* what,
     std::string err;
     if (haicode::update_config_file(path, mutate, err))
         return;  // saved
-    BString text;
-    text << "Could not save " << what << ":\n\n" << err.c_str();
-    BAlert* alert = new BAlert("Config save failed", text.String(), "OK");
-    alert->Go();
+    // The library's message carries the file path; the user gets the
+    // categorized summary instead (what went wrong, what to do).
+    (void)what;
+    show_error_alert("Config save failed", present_config_error(err));
 }
 
 static std::unique_ptr<haicode::ProviderRegistry>
@@ -164,9 +165,13 @@ HaiCodeApp::ReadyToRun()
     }
 
     // --- 1. Locate settings directory for DB ---
+    // Fatal startup alerts show the categorized summary only; the raw
+    // cause (path, OS/SQLite message) goes to the terminal log.
     BPath settings_path;
     if (find_directory(B_USER_SETTINGS_DIRECTORY, &settings_path, true) != B_OK) {
-        BAlert* alert = new BAlert("Error", "Failed to locate the settings directory.", "Quit");
+        fprintf(stderr, "[haiicode] cannot locate the settings directory\n");
+        BAlert* alert = new BAlert("Error",
+            present_failure("config", "config.no_settings_dir", "").text().c_str(), "Quit");
         alert->Go();
         Quit();
         return;
@@ -176,9 +181,10 @@ HaiCodeApp::ReadyToRun()
     std::error_code dir_error;
     std::filesystem::create_directories(settings_path.Path(), dir_error);
     if (dir_error) {
-        BString err("Failed to create settings directory:\n");
-        err << settings_path.Path() << "\n" << dir_error.message().c_str();
-        BAlert* alert = new BAlert("Error", err.String(), "Quit");
+        fprintf(stderr, "[haiicode] cannot create %s: %s\n", settings_path.Path(),
+                dir_error.message().c_str());
+        BAlert* alert = new BAlert("Error",
+            present_failure("config", "config.settings_dir", "").text().c_str(), "Quit");
         alert->Go();
         Quit();
         return;
@@ -205,9 +211,9 @@ HaiCodeApp::ReadyToRun()
         db_ = std::make_unique<haicode::Database>(db_path.Path());
         db_->migrate();
     } catch (const std::exception& e) {
-        BString err("Failed to open database:\n");
-        err << e.what();
-        BAlert* alert = new BAlert("Error", err.String(), "Quit");
+        fprintf(stderr, "[haiicode] cannot open %s: %s\n", db_path.Path(), e.what());
+        BAlert* alert = new BAlert("Error",
+            present_failure("database", "db.open_failed", "").text().c_str(), "Quit");
         alert->Go();
         Quit();
         return;
@@ -864,11 +870,7 @@ HaiCodeApp::MessageReceived(BMessage* msg)
                 if (!haicode::sync_global_scope(g, haicode::global_config_path(),
                                                 err)) {
                     g.start_new_session = previous_start_new;
-                    BString text;
-                    text << "Could not save settings:\n\n" << err.c_str();
-                    BAlert* alert = new BAlert("Config save failed",
-                                               text.String(), "OK");
-                    alert->Go();
+                    show_error_alert("Config save failed", present_config_error(err));
                 }
             }
             // The build hook is project-scoped: it lives in the project's own
@@ -942,11 +944,7 @@ HaiCodeApp::_MaybePromptProjectTrust()
     std::string err;
     if (!haicode::store_trust_record("", project_dir_,
                                      last_trust_.fingerprint, err)) {
-        BString failure;
-        failure << "Could not record trust for this project:\n\n"
-                << err.c_str();
-        BAlert* a = new BAlert("Trust failed", failure.String(), "OK");
-        a->Go();
+        show_error_alert("Trust failed", present_config_error(err));
         return;
     }
     // Record matches the current gated content: re-merge so the gated keys
