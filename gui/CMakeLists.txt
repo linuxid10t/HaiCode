@@ -78,6 +78,13 @@ target_link_libraries(test_error_presenter PRIVATE haicode ${BE_LIB} ${ROOT_LIB}
     ${LOCALESTUB_LIB})
 add_test(NAME error_presenter COMMAND test_error_presenter)
 
+# First-run detection: the registry's usability rules (env credentials,
+# keyless local flavors, ChatGPT sign-in) decide whether setup is offered.
+add_executable(test_provider_setup tests/test_provider_setup.cpp src/ProviderSetup.cpp)
+target_include_directories(test_provider_setup PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(test_provider_setup PRIVATE haicode ${BE_LIB} ${ROOT_LIB})
+add_test(NAME provider_setup COMMAND test_provider_setup)
+
 add_executable(test_snapshot_menu tests/test_snapshot_menu.cpp src/SnapshotMenu.cpp)
 target_include_directories(test_snapshot_menu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(test_snapshot_menu PRIVATE ${BE_LIB} ${ROOT_LIB})

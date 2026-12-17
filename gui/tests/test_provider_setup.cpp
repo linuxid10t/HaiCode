@@ -1,0 +1,163 @@
+// make_provider_registry / needs_setup: the usability rules that decide
+// whether the first-run setup is offered. Existing users — environment
+// credentials, keyless local endpoints, a signed-in ChatGPT provider —
+// must never be asked to set up again; a truly empty configuration must.
+
+#include "ProviderSetup.h"
+
+#include <haicode/codex_auth.h>
+#include <haicode/util.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <unistd.h>
+
+static int failures = 0;
+
+#define CHECK(cond, what) do { \
+    if (!(cond)) { \
+        std::printf("FAIL %s:%d: %s (%s)\n", __FILE__, __LINE__, #cond, \
+                    std::string(what).c_str()); \
+        ++failures; \
+    } \
+} while (0)
+
+class EnvGuard {
+public:
+    EnvGuard(const char* name) : name_(name) {
+        const char* v = std::getenv(name);
+        had_ = v != nullptr;
+        if (had_) value_ = v;
+    }
+    ~EnvGuard() {
+        if (had_) setenv(name_.c_str(), value_.c_str(), 1);
+        else unsetenv(name_.c_str());
+    }
+    void set(const char* v) { setenv(name_.c_str(), v, 1); }
+    void clear() { unsetenv(name_.c_str()); }
+private:
+    std::string name_, value_;
+    bool had_ = false;
+};
+
+int main() {
+    EnvGuard anth("ANTHROPIC_API_KEY"), openai("OPENAI_API_KEY");
+    anth.clear();
+    openai.clear();
+
+    // Isolate the ChatGPT sign-in state from the real user settings.
+    std::string tmpl = "/tmp/haicode-test-providersetup-XXXXXX";
+    std::string store;
+    int fd = haicode::util::make_secure_temp(tmpl, store);
+    CHECK(fd >= 0, "temp store created");
+    ::close(fd);
+    ::remove(store.c_str());
+    haicode::codex_auth_set_store_path_for_testing(store);
+
+    using CFG = std::map<std::string, haicode::ProviderConfig>;
+
+    // Nothing configured at all.
+    CHECK(needs_setup(*make_provider_registry({})), "empty config needs setup");
+
+    // Anthropic without key or base URL is skipped → still needs setup.
+    {
+        CFG c;
+        c["anthropic"] = haicode::ProviderConfig{};
+        auto r = make_provider_registry(c);
+        CHECK(r->available_ids().empty(), "keyless anthropic is skipped");
+        CHECK(needs_setup(*r), "keyless anthropic needs setup");
+    }
+    // ...but an environment credential keeps the existing user working.
+    {
+        anth.set("sk-ant-env-key");
+        CFG c;
+        c["anthropic"] = haicode::ProviderConfig{};
+        auto r = make_provider_registry(c);
+        CHECK(r->available_ids() == std::vector<std::string>{"anthropic"},
+              "env ANTHROPIC_API_KEY registers anthropic");
+        CHECK(!needs_setup(*r), "env credential: no setup needed");
+        anth.clear();
+    }
+    {
+        openai.set("sk-env-key");
+        CFG c;
+        c["openai"] = haicode::ProviderConfig{};
+        auto r = make_provider_registry(c);
+        CHECK(r->available_ids() == std::vector<std::string>{"openai"},
+              "env OPENAI_API_KEY registers openai");
+        CHECK(!needs_setup(*r), "openai env credential: no setup needed");
+        openai.clear();
+    }
+    // A configured key.
+    {
+        CFG c;
+        haicode::ProviderConfig p;
+        p.api_key = "sk-ant-configured";
+        c["anthropic"] = p;
+        auto r = make_provider_registry(c);
+        CHECK(!needs_setup(*r), "configured anthropic key: no setup needed");
+    }
+    // A base URL alone is enough for a keyless proxy (existing behavior).
+    {
+        CFG c;
+        haicode::ProviderConfig p;
+        p.base_url = "http://localhost:8080/v1";
+        c["anthropic"] = p;
+        auto r = make_provider_registry(c);
+        CHECK(!needs_setup(*r), "anthropic with base_url only registers");
+    }
+    // Keyless local endpoints never need setup.
+    for (const char* flavor : {"ollama", "vllm", "lmstudio", "llamacpp", "openrouter"}) {
+        CFG c;
+        haicode::ProviderConfig p;
+        p.type = flavor;
+        c[flavor] = p;
+        auto r = make_provider_registry(c);
+        CHECK(r->available_ids() == std::vector<std::string>{flavor},
+              std::string("keyless ") + flavor + " registers");
+        CHECK(!needs_setup(*r), std::string("keyless ") + flavor + " needs no setup");
+    }
+    // ChatGPT: skipped while signed out, registered once signed in.
+    {
+        haicode::codex_auth_clear();
+        CFG c;
+        haicode::ProviderConfig p;
+        p.type = "chatgpt";
+        c["chatgpt"] = p;
+        auto r = make_provider_registry(c);
+        CHECK(r->available_ids().empty(), "signed-out chatgpt is skipped");
+        CHECK(needs_setup(*r), "signed-out chatgpt alone needs setup");
+
+        haicode::CodexAuth auth;
+        auth.access = "acc-tok";
+        auth.refresh = "ref-tok";
+        auth.account_id = "acc-123";
+        std::string err;
+        CHECK(haicode::codex_auth_save(auth, err), "save chatgpt tokens");
+        auto r2 = make_provider_registry(c);
+        CHECK(r2->available_ids() == std::vector<std::string>{"chatgpt"},
+              "signed-in chatgpt registers");
+        CHECK(!needs_setup(*r2), "signed-in chatgpt: no setup needed");
+        haicode::codex_auth_clear();
+    }
+    // Type inference from the id when type is empty.
+    {
+        anth.set("k");
+        CFG c;
+        c["my-proxy"] = haicode::ProviderConfig{};   // → openai kind
+        c["anthropic"] = haicode::ProviderConfig{};
+        auto r = make_provider_registry(c);
+        auto ids = r->available_ids();
+        CHECK(ids.size() == 2 && ids[0] == "anthropic" && ids[1] == "my-proxy",
+              "custom id infers the openai kind");
+        CHECK(r->get("my-proxy")->kind() == "openai", "custom id kind is openai");
+        anth.clear();
+    }
+
+    ::remove(store.c_str());
+    haicode::codex_auth_set_store_path_for_testing("");
+
+    if (failures == 0) std::printf("test_provider_setup: OK\n");
+    return failures == 0 ? 0 : 1;
+}
