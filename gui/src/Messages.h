@@ -45,6 +45,8 @@ static const uint32 MSG_ASK_USER_REPLY = 'AUrp';  // UI → engine: user's answe
 
 // Settings
 static const uint32 MSG_SHOW_SETTINGS   = 'SHst';
+static const uint32 MSG_SHOW_SETUP      = 'SHsu';  // Settings → be_app: open the provider setup window
+static const uint32 MSG_SETUP_APPLY     = 'STap';  // SetupWindow → be_app: "provider_id","type","api_key","base_url","model"
 static const uint32 MSG_SETTINGS_SAVED  = 'SVst';  // carries "providers" JSON string
 static const uint32 MSG_PROVIDERS_UPDATED = 'PVup'; // carries only "providers" JSON string
 

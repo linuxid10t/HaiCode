@@ -9,6 +9,7 @@
 #include "SavedFrame.h"
 #include "ErrorPresenter.h"
 #include "ProviderSetup.h"
+#include "SetupWindow.h"
 #include <Roster.h>
 #include <Application.h>
 #include <Alert.h>
@@ -296,6 +297,14 @@ HaiCodeApp::ReadyToRun()
     // without a matching trust record, ask now. Declining leaves the merged
     // config as loaded — stripped — so the fail-closed state is already set.
     _MaybePromptProjectTrust();
+
+    // --- 13c. First run with nothing usable configured: offer the skippable
+    // setup window. Environment credentials, keyless local endpoints, and a
+    // signed-in ChatGPT provider all count as configured (needs_setup).
+    if (needs_setup(*providers_)) {
+        SetupWindow* setup = new SetupWindow(BMessenger(this));
+        setup->Show();
+    }
 
     // --- 14. Kick off initial model fetch for the provider that the session
     // (loaded in the constructor via _SwitchToSession) already set. Posting
@@ -600,6 +609,52 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             SettingsWindow* win = new SettingsWindow(config_, BMessenger(this),
                 project_dir_, global_layer_.values.start_new_session);
             win->Show();
+            break;
+        }
+        case MSG_SHOW_SETUP:
+            (new SetupWindow(BMessenger(this)))->Show();
+            break;
+        case MSG_SETUP_APPLY: {
+            // SetupWindow only describes the provider it configured; the
+            // merge with the existing entries and every persistence step
+            // happen here, through the same paths Settings uses.
+            const char* pid = nullptr;
+            const char* type = nullptr;
+            const char* key = nullptr;
+            const char* url = nullptr;
+            const char* model = nullptr;
+            if (msg->FindString("provider_id", &pid) != B_OK || !pid || !*pid) break;
+            msg->FindString("type", &type);
+            msg->FindString("api_key", &key);
+            msg->FindString("base_url", &url);
+            msg->FindString("model", &model);
+            if (!_ConfirmDisruptiveChange("Applying the provider setup")) break;
+
+            haicode::ProviderConfig pcfg;
+            pcfg.type = type ? type : "";
+            pcfg.api_key = pcfg.type == "chatgpt" ? "" : (key ? key : "");
+            pcfg.base_url = pcfg.type == "chatgpt" ? "" : (url ? url : "");
+            haicode::AppConfig& g = global_layer_.values;
+            g.providers[pid] = pcfg;
+            g.provider = pid;
+            if (model && *model) g.model = model;
+
+            auto providers = haicode::providers_to_json(g.providers);
+            save_config_at(haicode::global_config_path(), "providers",
+                [providers](nlohmann::json& j) { j["providers"] = providers; });
+            {
+                std::string err;
+                if (!haicode::sync_global_scope(g, haicode::global_config_path(), err))
+                    show_error_alert("Config save failed", present_config_error(err));
+            }
+            _SyncMergedConfig();
+            _RefreshProviders();
+            if (main_window_) {
+                main_window_->PostMessage(new BMessage(MSG_SETTINGS_SAVED));
+                BMessage fetch(MSG_FETCH_MODELS);
+                fetch.AddString("provider_id", pid);
+                PostMessage(&fetch);
+            }
             break;
         }
         case MSG_PROVIDERS_UPDATED: {

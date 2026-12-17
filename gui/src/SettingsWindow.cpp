@@ -329,6 +329,10 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     auto* add_btn    = new BButton("add",    "Add",    new BMessage(MSG_PROVIDER_ADD));
     auto* edit_btn   = new BButton("edit",   "Edit",   new BMessage(MSG_PROVIDER_EDIT));
     auto* remove_btn = new BButton("remove", "Remove", new BMessage(MSG_PROVIDER_REMOVE));
+    // Reopens the guided first-run flow (test connection, pick a model).
+    // The app owns the setup window, so the button targets it directly.
+    auto* setup_btn  = new BButton("setup",  "Run setup…", new BMessage(MSG_SHOW_SETUP));
+    setup_btn->SetTarget(target_);
     edit_btn->SetEnabled(false);
     remove_btn->SetEnabled(false);
 
@@ -341,6 +345,7 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
             .Add(add_btn)
             .Add(edit_btn)
             .Add(remove_btn)
+            .Add(setup_btn)
             .AddGlue()
         .End();
 
