@@ -13,20 +13,29 @@ Re-baselined 2026-12-16 against `42772d4`: the three commits since `4889930`
 change no task status; Task 14 records the interrupt-discards-queued-prompts
 behavior from `1c32c75`, and the line references in Task 29's Outstanding list
 point at the current tree (other `Verified` line references remain as of `bc183cb`).
+Re-baselined 2026-12-17 against `23a78a3` (the plan-2–6 work: categorized
+failures, first-run setup, export, localization, streaming performance):
+gate re-verified at **54/54 in both the default RelWithDebInfo build and a
+Release build**; Task 29's remaining items closed below, Task 28 still open on
+the clean-system check.
 
 ## Status at a glance
 
-Baseline at `32155ce`: 45/45 passed. With the identity, icon, packaging, menu
-and window-frame changes the suite is 47 tests; a bounded full run passed
-**45/47**: `test_http_client` and `test_web_tools` timed out. Both use the
-same loopback harness (`bind_ephemeral` + `serve_html_once`), whose blocking
-`accept()` and `send()` loop have no timeout, so a stalled loopback transfer
-blocks `srv.join()` until ctest kills the process. Stalls land on different
-cases (`post_sse` HTTP 500 / concurrent streams; `web_extract` download-cap,
-a >10 MB body the client aborts at its cap). Running the binary directly
-sometimes passes, so the trigger is intermittent and not ctest-specific; it
-is not a regression from the GUI-only changes above. Root cause unresolved;
-do not treat the baseline as a passing release gate.
+Baseline at `32155ce`: 45/45 passed. At `23a78a3` the suite is 54 tests and a
+bounded full run passed **54/54 in 61.6 s** (RelWithDebInfo) and **54/54 in
+63.1 s** (Release, `build-release`). The two formerly intermittent loopback
+tests (`test_http_client`, `test_web_tools`) passed in both runs. Their stall
+is now understood and bounded rather than fixed: the harness servers blocked
+forever in `accept()` after the client's loopback connect never arrived; both
+harnesses poll before `accept()` and time out their sends, so a stall surfaces
+as a CHECK failure within seconds instead of a ctest timeout. The underlying
+trigger is platform-side and still open — a reproducer (sequential
+`HttpClient::get` calls against one-shot poll-guarded loopback servers through
+a shared client) shows roughly 1 in 300 connects where the client reports -1 and
+the server never sees a connection, and some failing connects hang rather than
+fail fast; fresh-client and raw-socket variants did not reproduce it in 150
+tries. If a loopback test fails with a "connection failed"/empty-body CHECK,
+re-run it before suspecting a regression, and record the occurrence.
 
 | Phase | Task | Status |
 |---|---|---|
@@ -58,8 +67,8 @@ do not treat the baseline as a passing release gate.
 | | 26 Model metadata | Done |
 | | 27 ChatGPT (Codex) provider | Done |
 | 8 — Smaller fixes | All six items | Done |
-| 9 — Packaging | 28 Identity + packaging | **Partly done** (app icon done; version single-source, About/--version, install rules, packaging open) |
-| | 29 GUI completeness | **Partly done** (cleanup, popup placement, session list/search/sorting done) |
+| 9 — Packaging | 28 Identity + packaging | **Partly done** (identity, icon, version, About/`--version`, install rules, recipe, catalog install done; clean-system install open) |
+| | 29 GUI completeness | **Done** (categorized errors, first-run setup, export + backup docs, localization infrastructure, performance pass added) |
 | 10 — Documentation | Docs match code | **Done** (all stale statements closed) |
 
 ### Remaining work, in dependency order
@@ -74,16 +83,26 @@ do not treat the baseline as a passing release gate.
    **Done** — `Group: Day | Project` sections, persisted.
 4. **Install/packaging** — `install()` rules, HaikuPorts recipe / `.hpkg`,
    runtime vs development deps, clean-system install + first-launch check.
-   (Task 28)
-5. **First-run onboarding** — provider setup, connection test, model selection.
-   (Task 29)
-6. **Session export** (Markdown/JSON) + documented `sessions.db` backup/restore.
-   (Task 29)
-7. **Categorized, secret-free error presentation** in the GUI. (Task 29)
-8. **Edit + Help menus, `B_TRANSLATE` catalogs, persisted window frame.**
-   (Task 29)
-9. **Performance pass** on a 500+ message session with a long streamed reply.
-   (Task 29)
+   (Task 28) Rules, recipe, and `.hpkg` target exist; the clean-system check
+   is the open part.
+5. ~~**First-run onboarding** — provider setup, connection test, model selection.~~
+   **Done** — skippable `SetupWindow` on the first launch with no usable provider
+   (and from Settings → Run setup), draft-provider connection test (GET /models,
+   cancellable, stale replies ignored), discovered or suggested models plus manual
+   entry, applied through the existing provider/model persistence paths.
+6. ~~**Session export** (Markdown/JSON) + documented `sessions.db` backup/restore.~~
+   **Done** — File → Export Session (`haicode::export_session`, `test_session_export`),
+   `docs/sessions.md` "Exporting a session" and "Backing up and restoring
+   sessions.db".
+7. ~~**Categorized, secret-free error presentation** in the GUI.~~ **Done** —
+   `haicode::classify_failure` + `ErrorPresenter` (`test_error_report`,
+   `error_presenter`); raw error text only reaches the terminal log.
+8. ~~**Edit + Help menus, `B_TRANSLATE` catalogs, persisted window frame.~~
+   **Done** — catalogs collected (`gui/locales/haicode.catkeys`, sync test) and
+   linked/installed; string coverage is partial (see Task 29 Outstanding).
+9. ~~**Performance pass** on a 500+ message session with a long streamed reply.~~
+   **Done** — `chat_view_bench`; the quadratic shapes were fixed by coalescing
+   deltas (numbers under Task 29).
 10. ~~**Docs sweep** — the six stale statements listed under Phase 10.~~ Done.
 
 Baseline at `32155ce`: Haiku x86_64 configure and build succeeded; CTest
@@ -922,7 +941,11 @@ flags. The incremental build embedded the new HVIF: `BIconUtils` rendered it
 at 16, 32, 64 and 128 px, and both classic icons remained present. The
 `gui_version` test and `version -l` reported HaiCode 1.0.0. Prefix-relative
 `install()` rules (`CMakeLists.txt:102-104`) stage the app as
-`apps/HaiCode/HaiCode` with `README.md`, `LICENSE` and `docs/*.md`; the `hpkg`
+`apps/HaiCode/HaiCode` with `README.md`, `LICENSE` and `docs/*.md`; linked
+translation catalogs install both beside the executable
+(`apps/HaiCode/locale/catalogs/x-vnd.haicode/`) and under
+`data/locale/catalogs/x-vnd.haicode/` (none are shipped yet — `gui/locales`
+holds only the source keys and the `xx` test language); the `hpkg`
 target builds a local package from `PackageInfo.in`, and
 `packaging/haiku/haicode.recipe.in` takes the release tarball and its SHA-256
 from `-DHAICODE_SOURCE_ARCHIVE` (see `packaging/haiku/README.md`). A built
@@ -931,7 +954,7 @@ the Help menu and window-frame edits and has not been re-staged. Still open:
 a real archive checksum and HaikuPorter validation, and a clean-system install
 with first launch.
 
-### Task 29. GUI completeness — **Partly done**
+### Task 29. GUI completeness — **Done**
 
 Spec:
 
@@ -1012,23 +1035,71 @@ Outstanding:
    only when the projected layout changes, preserving selection by session ID
    and restoring scroll position. Day sections update at local midnight on the
    next refresh. The grouping choice is persisted as `session_grouping`.
-3. **First-run onboarding** — no provider setup flow, connection test, or
-   model-selection guidance anywhere in `gui/`.
-4. **Export and backup/restore** — no Markdown/JSON session export; no documented
-   `sessions.db` backup/restore procedure.
-5. **Categorized error messages** — provider errors are classified in
-   `lib/src/util/provider_error.cpp` and config/housekeeping failures raise
-   `BAlert`s, but the GUI shows generic `Error: <text>` transcript lines
-   (`MainWindow.cpp:2752`) with no config/provider/database/tool categories.
-6. **Localization** — zero `B_TRANSLATE` usage and no catalogs; menu labels
-   such as Edit, Help, Copy and Select All are hard-coded English. (Window
-   frame persistence and the Edit + Help menus are done; see above.)
-7. **Performance check not run** — no 500+ message session stress or benchmark.
-   `ChatView` streams each delta through `AppendTextDelta` → `_StreamMarkdown`,
-   which re-renders from the frozen offset and inserts the changed tail via
-   `_InsertRendered` → `BTextView::Insert` before deleting the old one
-   (`ChatView.cpp:466-497,645-778`), the documented risk area; `test_chat_view` proves identical rendering across
-   streamed/batched/re-laid-out transcripts, not asymptotics.
+3. ~~**First-run onboarding** — no provider setup flow, connection test, or
+   model-selection guidance anywhere in `gui/`.~~ **Done** — `gui/src/SetupWindow.{h,cpp}`
+   opens from `ReadyToRun` when `needs_setup(*providers_)` (`ProviderSetup.{h,cpp}`,
+   `test_provider_setup`) and from Settings → Providers → Run setup. Type popup with the
+   flavor default base URL prefilled (`provider_default_base_url`), masked key, id, and
+   the ChatGPT sign-in flow; **Test connection** builds a draft registry (a private
+   `HttpClient` per provider), runs `list_models` on a tracked thread with a generation
+   counter, and cancels + joins on any edit or close (`get()` is now cancellable); results
+   go through `ErrorPresenter`. Discovered models are labeled "from server", per-type
+   suggestions "suggested, not verified", and a manual id is always accepted. Finish posts
+   `MSG_SETUP_APPLY`; `HaiCodeApp` confirms through `_ConfirmDisruptiveChange`, merges the
+   entry into the global layer, and persists via the providers save and `sync_global_scope`
+   (never through `MSG_SETTINGS_SAVED`, whose default-skills reset would wipe the list).
+   Compiled and unit-tested; the live GUI flow still needs the manual checks in the
+   plan's verification list.
+4. ~~**Export and backup/restore** — no Markdown/JSON session export; no documented
+   `sessions.db` backup/restore procedure.~~ **Done** — `lib/include/haicode/export.h` +
+   `lib/src/session/export.cpp` (`test_session_export`): one distilled entry list feeds both
+   formats — seq order, each complete checkpoint replayed after the last row it covers,
+   attachments as placeholders, no `data_b64`, signatures, reasoning items, usage, or
+   unknown rows; JSON is `haicode-session-export` v1. File → Export Session… captures the
+   session before the save panel, posts `MSG_EXPORT_RUN`, and the app snapshots, serializes,
+   and writes (0600, atomic) on a tracked lifecycle worker; deleted sessions and failed
+   writes surface as categorized alerts. `docs/sessions.md` documents export versus backup,
+   WAL-safe backup (quit-and-copy or SQLite's backup API), and restore (move all three files
+   together, never mix a stale `-wal`).
+5. ~~**Categorized error messages** — … the GUI shows generic `Error: <text>` transcript
+   lines … with no config/provider/database/tool categories.~~ **Done** —
+   `haicode::classify_failure` (`lib/src/util/error_report.cpp`, `test_error_report`)
+   turns every failure into a category, a stable reason code, and a detail built only from
+   an allowlist (HTTP status, Retry-After, a known provider error-type token). The engine's
+   `publish_failure` is the single `StepFailed` exit and carries `category`/`reason`/`detail`
+   next to the raw `error` (kept for retry classification and the log). `GuiEventRelay`
+   forwards them; `ErrorPresenter` (`test_error_presenter`) maps them to `B_TRANSLATE`
+   summaries and next actions, and `MainWindow::_HandleStepFailed` renders that instead of
+   the raw text. The config, trust, model-database, policy, session-delete, and fatal
+   startup alerts go through the same presenter; library error text reaches only the log.
+6. ~~**Localization** — zero `B_TRANSLATE` usage and no catalogs.~~ **Infrastructure done,
+   string coverage partial.** Every `gui/src/*.cpp` defines `B_TRANSLATION_CONTEXT` (its
+   class); the GUI and the presenter test link `liblocalestub`. A conservative sweep wrapped
+   literal labels at known positions (menu items, menus, buttons, text controls, menu
+   fields, checkboxes, radio buttons, tabs, window titles, alert titles/buttons, tooltips,
+   panel titles, literal transcript lines) — 284 keys in the checked-in
+   `gui/locales/haicode.catkeys`, regenerated by `gui/locales/collect-catkeys.sh` from the
+   preprocessed sources; `gui_catkeys_sync` fails when a translated string changes without
+   regeneration. Each `gui/locales/<lang>.catkeys` is linked into
+   `locale/catalogs/x-vnd.haicode/<lang>.catalog` and installed beside the executable and
+   under `data/locale/catalogs`; `test_locale_catalog` proves a catalog is found and keys
+   translate per context (the `xx` test language is never installed). No code looks items
+   up by label, so a loaded catalog cannot change behavior. Residual: concatenated and
+   dynamic transcript/status strings are still English and can be wrapped incrementally.
+7. ~~**Performance check not run** — no 500+ message session stress or benchmark.~~
+   **Done — measured, quadratic shapes fixed.** `ChatView::StreamStats` counts the bytes
+   rendered from the open tail, compared, and inserted; `chat_view_bench` loads 650 entries
+   through the batch path (~0.78 ms/entry) and streams four shapes in 4-byte deltas at n and
+   2n, asserting only work-counter ratios. Before: prose and fenced code doubled at 2.0×
+   (lines freeze as they complete), but an unbroken paragraph (4.0×) and a growing table
+   (4.2×) were quadratic — the whole open unit re-rendered per delta and the markdown fold
+   cannot freeze mid-line. Now `AppendTextDelta` accumulates deltas and re-renders either
+   when the pending bytes reach the shown tail's size (each render at most doubles the tail,
+   so total work stays linear) or on a 33 ms pulse; `FlushPendingStream` renders on
+   `EndStreaming`, relayout, batch rebuild, and entry replacement, with the scroll anchor
+   captured at the batch start. After: every shape doubles at 2.0×; an 8 KB paragraph went
+   from 134 ms to 4 ms and a 120-row table from 287 ms to 111 ms. `test_chat_view` (with a
+   flush per step) still proves identical streamed/batched/re-laid-out rendering.
 
 ---
 

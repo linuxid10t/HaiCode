@@ -22,7 +22,7 @@ static int failures = 0;
     } \
 } while (0)
 
-int main(int argc, char** argv) {
+int main(int /*argc*/, char** argv) {
     BApplication app("application/x-vnd.haicode");
     // argv[0] is the full path under ctest; resolve it to an entry_ref the
     // way DefaultCatalog does for the owning image.

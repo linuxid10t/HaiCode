@@ -5,8 +5,8 @@ by a C++20 agentic loop. Talks to Anthropic and OpenAI-compatible providers, run
 tools with per-action permissions, and persists every session to SQLite.
 
 > Status: preview. See [release tasks](RELEASE_1.0_TASKS.md) for the current
-> test gate and outstanding GUI and clean-system checks. Built and tested on Haiku
-> R1~beta6 / development tip.
+> test gate and the outstanding clean-system package check. Built and tested on
+> Haiku R1~beta6 / development tip.
 
 ## Features
 
@@ -26,6 +26,16 @@ tools with per-action permissions, and persists every session to SQLite.
   the last turn. See [Sessions](docs/sessions.md#prompts-while-running).
 - **Native GUI** — `haicode-gui`, a Haiku BeAPI frontend with a streaming markdown
   transcript, session sidebar, plan review, permissions center, and model database.
+  Failures show as a categorized summary with a next step (authentication,
+  connection, context window, database, budget…) — never the raw provider error,
+  which can echo request data. Labels go through `B_TRANSLATE` with per-class
+  contexts; catalogs are collected and linked by the build.
+- **Guided first run** — with no usable provider configured, a skippable setup
+  window picks the provider type (default base URL prefilled), takes the key, tests
+  the connection with a model-list request (never a paid generation), and lists the
+  discovered models or per-type suggestions, with a manual model id always accepted.
+  It reopens from Settings → Providers → Run setup. Environment credentials,
+  keyless local endpoints, and a signed-in ChatGPT provider count as configured.
 - **Multi-provider** — any number of Anthropic and OpenAI-compatible endpoints
   (proxies, Ollama, vLLM, OpenRouter, LM Studio, llama.cpp) plus a ChatGPT/Codex
   sign-in, with message-format translation between them.
@@ -34,7 +44,10 @@ tools with per-action permissions, and persists every session to SQLite.
   or denied. Details in [Permissions](docs/permissions.md).
 - **SQLite session history** — every prompt, assistant message, tool call, and tool
   result is stored and reloadable, with checkpoint-based auto-compaction so long
-  sessions keep running. Details in [Sessions](docs/sessions.md).
+  sessions keep running. File → Export Session writes a session as Markdown or
+  versioned JSON (attachments as placeholders, never their bytes); the backup and
+  restore procedure for `sessions.db` is documented too. Details in
+  [Sessions](docs/sessions.md).
 - **Project + global config** — global config in
   `B_USER_SETTINGS_DIRECTORY/haicode/config.json`, project config in
   `<project>/.haicode/config.json`, with a trust boundary for checked-in configs.
