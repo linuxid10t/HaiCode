@@ -1,0 +1,285 @@
+1	English	application/x-vnd.haicode	3122059482
+Connected, but the server listed no models.	SetupWindow		Connected, but the server listed no models.
+Export Session…	MainWindow		[xx] Export this session to a file [xx]
+Model:	SetupWindow		[xx] Model to use: [xx]
+Check free disk space and that the settings directory is writable.	ErrorPresenter		Check free disk space and that the settings directory is writable.
++	MainWindow		+
+Compact the context with /compact or start a new session.	ErrorPresenter		Compact the context with /compact or start a new session.
+Send the message again; if it persists, check the provider's status page.	ErrorPresenter		Send the message again; if it persists, check the provider's status page.
+	PermissionsCenterWindow		
+Question	AskUserWindow		Question
+Review the Policies tab in the Permissions window.	ErrorPresenter		Review the Policies tab in the Permissions window.
+Only my entries	ModelDatabaseWindow		Only my entries
+Check that the home and settings directories exist.	ErrorPresenter		Check that the home and settings directories exist.
+Offline Mode	MainWindow		Offline Mode
+LM Studio	SetupWindow		LM Studio
+Allow This Target for This Session	PermissionWindow		Allow This Target for This Session
+Search engine:	SettingsWindow		Search engine:
+The session database rejected an operation.	ErrorPresenter		The session database rejected an operation.
+Allow Once	PermissionWindow		Allow Once
+Select Working Directory	MainWindow		Select Working Directory
+Delete session	MainWindow		Delete session
+Cache write $/1M:	ModelDatabaseWindow		Cache write $/1M:
+Move Down	PermissionsCenterWindow		Move Down
+Ollama	SetupWindow		Ollama
+The server answered, but not with a usable model list.	ErrorPresenter		The server answered, but not with a usable model list.
+Conversation	MainWindow		Conversation
+Permissions	PermissionsCenterWindow		Permissions
+Skills	SettingsWindow		Skills
+Day	MainWindow		Day
+API key:	SetupWindow		API key:
+Edit	MainWindow		Edit
+Inference	MainWindow		Inference
+Connected — 	SetupWindow		Connected — 
+Provider:	MainWindow		Provider:
+Default provider:	SettingsWindow		Default provider:
+The settings file is not valid JSON and was left unchanged.	ErrorPresenter		The settings file is not valid JSON and was left unchanged.
+Type:	SettingsWindow		Type:
+Providers	SettingsWindow		Providers
+Deny	PermissionsCenterWindow		Deny
+The turn stopped: the step budget was used up without completing a todo.	ErrorPresenter		The turn stopped: the step budget was used up without completing a todo.
+Vision:	SettingsWindow		Vision:
+vLLM	SetupWindow		vLLM
+Project	MainWindow		Project
+Sessions	MainWindow		Sessions
+Plan discarded — staying in Plan mode.	MainWindow		Plan discarded — staying in Plan mode.
+Input $/1M:	ModelDatabaseWindow		Input $/1M:
+Build mode	SettingsWindow		Build mode
+Check the account's credit balance or quota with the provider.	ErrorPresenter		Check the account's credit balance or quota with the provider.
+The settings directory could not be created.	ErrorPresenter		The settings directory could not be created.
+Output $/1M:	ModelDatabaseWindow		Output $/1M:
+The provider rate-limited this request.	ErrorPresenter		The provider rate-limited this request.
+Revert	ModelDatabaseWindow		Revert
+Documentation	MainWindow		Documentation
+Enable	MainWindow		Enable
+Sign in with ChatGPT first.	SetupWindow		Sign in with ChatGPT first.
+Build command:	SettingsWindow		Build command:
+Preferences	SettingsWindow		Preferences
+Check that the home directory is writable and the disk is not full.	ErrorPresenter		Check that the home directory is writable and the disk is not full.
+build started…	MainWindow		build started…
+API key:	SettingsWindow		API key:
+The provider does not know the requested model or endpoint.	ErrorPresenter		The provider does not know the requested model or endpoint.
+Submit	AskUserWindow		Submit
+Todos	MainWindow		Todos
+Effect:	PermissionRuleEditWindow		Effect:
+Top p:	MainWindow		Top p:
+Waiting for sign-in in your browser…	SetupWindow		Waiting for sign-in in your browser…
+Help	MainWindow		Help
+OK	SettingsWindow		[xx] OK button [xx]
+Approve ✓	PlanReviewWindow		Approve ✓
+Permission required	PermissionWindow		Permission required
+The settings location could not be determined.	ErrorPresenter		The settings location could not be determined.
+Quit while sessions run	MainWindow		Quit while sessions run
+Attach Files	MainWindow		Attach Files
+Allow reads everywhere	MainWindow		Allow reads everywhere
+Vision:	ModelDatabaseWindow		Vision:
+New session started.	MainWindow		New session started.
+The session no longer exists.	ErrorPresenter		The session no longer exists.
+Details: 	ErrorPresenter		Details: 
+Run setup…	SettingsWindow		Run setup…
+It was deleted while the export was running.	ErrorPresenter		It was deleted while the export was running.
+Close	ModelDatabaseWindow		Close
+Save	SettingsWindow		Save
+The session database could not be opened.	ErrorPresenter		The session database could not be opened.
+The conversation is saved; send the message again. The terminal log has details.	ErrorPresenter		The conversation is saved; send the message again. The terminal log has details.
+The settings file could not be read.	ErrorPresenter		The settings file could not be read.
+(key already set — leave blank to keep, or enter a new one)	SettingsWindow		(key already set — leave blank to keep, or enter a new one)
+Delete Session	MainWindow		Delete Session
+Cancel	AskUserWindow		Cancel
+Sign in with ChatGPT…	SettingsWindow		Sign in with ChatGPT…
+Pick a listed model, or check the base URL under Settings, Providers.	ErrorPresenter		Pick a listed model, or check the base URL under Settings, Providers.
+No provider is configured.	ErrorPresenter		No provider is configured.
+The provider returned a server error.	ErrorPresenter		The provider returned a server error.
+Export Session	MainWindow		Export Session
+Revoke	PermissionsCenterWindow		Revoke
+Temporary grants (this session):	PermissionsCenterWindow		Temporary grants (this session):
+Send the message again in a moment.	ErrorPresenter		Send the message again in a moment.
+Allow reads everywhere	PermissionsCenterWindow		Allow reads everywhere
+Nothing to retry yet.	MainWindow		Nothing to retry yet.
+The turn stopped: the hard step ceiling was reached.	ErrorPresenter		The turn stopped: the hard step ceiling was reached.
+The provider reports a billing or quota problem.	ErrorPresenter		The provider reports a billing or quota problem.
+Start a new session	SettingsWindow		Start a new session
+Error	HaiCodeApp		Error
+The saved permission policy conflicts with the new one.	ErrorPresenter		The saved permission policy conflicts with the new one.
+Cancel	MainWindow		Cancel
+Screenshot captured — image sent to the provider.	MainWindow		Screenshot captured — image sent to the provider.
+Input JSON:	PermissionsCenterWindow		Input JSON:
+The settings file could not be written.	ErrorPresenter		The settings file could not be written.
+Prompt	MainWindow		Prompt
+	SettingsWindow		
+Group:	MainWindow		Group:
+Documentation	HaiCodeApp		Documentation
+YOLO	MainWindow		YOLO
+Model entry	ModelDatabaseWindow		Model entry
+Provider id:	SettingsWindow		Provider id:
+Delete	MainWindow		Delete
+Mode: -	PermissionsCenterWindow		Mode: -
+Running sessions	HaiCodeApp		Running sessions
+Check free disk space and the settings directory permissions. If the file is damaged, restore it from a backup (see docs/sessions.md).	ErrorPresenter		Check free disk space and the settings directory permissions. If the file is damaged, restore it from a backup (see docs/sessions.md).
+llama.cpp	SetupWindow		llama.cpp
+Something went wrong.	ErrorPresenter		Something went wrong.
+Cannot retry while the session is running.	MainWindow		Cannot retry while the session is running.
+The provider reported an error.	ErrorPresenter		The provider reported an error.
+Edit	PermissionsCenterWindow		Edit
+Check that the settings directory exists and is readable.	ErrorPresenter		Check that the settings directory exists and is readable.
+HaiCode needs a model provider before the first conversation.	SetupWindow		HaiCode needs a model provider before the first conversation.
+build ✓	MainWindow		build ✓
+	ModelDatabaseWindow		
+General	SettingsWindow		General
+Loaded project configuration	PermissionsCenterWindow		Loaded project configuration
+Move Up	PermissionsCenterWindow		Move Up
+Provider id:	SetupWindow		Provider id:
+Check the provider settings; the terminal log has details.	ErrorPresenter		Check the provider settings; the terminal log has details.
+OK	ErrorPresenter		[xx] OK button [xx]
+Attach	MainWindow		Attach
+Skip for now	SetupWindow		Skip for now
+Project trust	HaiCodeApp		Project trust
+On startup:	SettingsWindow		On startup:
+Add	SettingsWindow		Add
+Testing the connection…	SetupWindow		Testing the connection…
+Anthropic	SetupWindow		Anthropic
+Search:	ModelDatabaseWindow		Search:
+Sign-in failed	SetupWindow		Sign-in failed
+Open a session to export it.	MainWindow		Open a session to export it.
+Permission Request	PermissionWindow		Permission Request
+Stopped: a tool call was denied.	ErrorPresenter		Stopped: a tool call was denied.
+Wait a moment and send the message again.	ErrorPresenter		Wait a moment and send the message again.
+Check that the base URL includes the API path (for example /v1), or enter the model id by hand.	ErrorPresenter		Check that the base URL includes the API path (for example /v1), or enter the model id by hand.
+Context size (tokens):	SettingsWindow		Context size (tokens):
+Copy	MainWindow		Copy
+no_vision_model	MainWindow		no_vision_model
+Cache read $/1M:	ModelDatabaseWindow		Cache read $/1M:
+Edit	SettingsWindow		Edit
+retry after 	ErrorPresenter		retry after 
+Provider type:	SetupWindow		Provider type:
+New Session Work Mode:	SettingsWindow		New Session Work Mode:
+Switch to Build	MainWindow		Switch to Build
+Interrupt and quit	MainWindow		Interrupt and quit
+Interrupt and Apply	HaiCodeApp		Interrupt and Apply
+Adjust the permission rules, or allow the call next time.	ErrorPresenter		Adjust the permission rules, or allow the call next time.
+Proposed Plan	PlanReviewWindow		Proposed Plan
+Cancel	HaiCodeApp		Cancel
+Permissions:	MainWindow		Permissions:
+Sign in with ChatGPT…	SetupWindow		Sign in with ChatGPT…
+Switch to Build Mode	MainWindow		Switch to Build Mode
+Project directory	HaiCodeApp		Project directory
+The provider rejected the request.	ErrorPresenter		The provider rejected the request.
+Resume last session	SettingsWindow		Resume last session
+Revert to Built-in	ModelDatabaseWindow		Revert to Built-in
+Standard	MainWindow		Standard
+Waiting for approval:	PermissionsCenterWindow		Waiting for approval:
+Session:	PermissionsCenterWindow		Session:
+The default for this type is filled in; change it only for your own endpoint.	SetupWindow		The default for this type is filled in; change it only for your own endpoint.
+Compaction failed — full context retained.	MainWindow		Compaction failed — full context retained.
+The provider is temporarily unavailable.	ErrorPresenter		The provider is temporarily unavailable.
+Send ▶	MainWindow		Send ▶
+Check the API key under Settings, Providers.	ErrorPresenter		Check the API key under Settings, Providers.
+	SetupWindow		
+(suggested, not verified)	SetupWindow		(suggested, not verified)
+Policies	PermissionsCenterWindow		Policies
+Don't Trust	HaiCodeApp		Don't Trust
+Add a provider under Settings, Providers.	ErrorPresenter		Add a provider under Settings, Providers.
+Bypass permissions	PermissionsCenterWindow		Bypass permissions
+Inspect	PermissionsCenterWindow		Inspect
+(from server)	SetupWindow		(from server)
+Remove	PermissionsCenterWindow		Remove
+Base URL (optional):	SettingsWindow		Base URL (optional):
+Could not open README.md beside HaiCode.	HaiCodeApp		Could not open README.md beside HaiCode.
+Cancel	PermissionsCenterWindow		Cancel
+Max output:	ModelDatabaseWindow		Max output:
+Open Settings	MainWindow		Open Settings
+The conversation is saved. The terminal log has details.	ErrorPresenter		The conversation is saved. The terminal log has details.
+ models found.	SetupWindow		 models found.
+Enable	PermissionsCenterWindow		Enable
+Plan approved — switching to Build mode.	MainWindow		Plan approved — switching to Build mode.
+Model ID or prefix:	ModelDatabaseWindow		Model ID or prefix:
+Check that the destination folder is writable and the disk has space.	ErrorPresenter		Check that the destination folder is writable and the disk has space.
+Plan mode (default)	SettingsWindow		Plan mode (default)
+Save	PermissionsCenterWindow		Save
+The export file could not be written.	ErrorPresenter		The export file could not be written.
+Compact	MainWindow		Compact
+About HaiCode	MainWindow		About HaiCode
+No providers configured. Click Add to create one.	SettingsWindow		No providers configured. Click Add to create one.
+Global configuration	PermissionsCenterWindow		Global configuration
+A tool failed.	ErrorPresenter		A tool failed.
+Signed in	SetupWindow		Signed in
+Check free disk space and the permissions of the settings directory.	ErrorPresenter		Check free disk space and the permissions of the settings directory.
+The conversation no longer fits in the model's context window.	ErrorPresenter		The conversation no longer fits in the model's context window.
+Check the tool's settings; the terminal log has details.	ErrorPresenter		Check the tool's settings; the terminal log has details.
+Delete failed	MainWindow		Delete failed
+Plan Review	PlanReviewWindow		Plan Review
+Cancel	ModelDatabaseWindow		Cancel
+OpenRouter	SetupWindow		OpenRouter
+Auto-write	MainWindow		Auto-write
+Cancel	SettingsWindow		Cancel
+Test connection	SetupWindow		Test connection
+	AskUserWindow		
+Could not reach the provider.	ErrorPresenter		Could not reach the provider.
+Send another message to continue.	ErrorPresenter		Send another message to continue.
+Permission Rule	PermissionRuleEditWindow		Permission Rule
+Thinking display:	SettingsWindow		Thinking display:
+Not signed in	SetupWindow		Not signed in
+Max results:	SettingsWindow		Max results:
+Authentication with the provider failed.	ErrorPresenter		Authentication with the provider failed.
+Enter an API key first.	SetupWindow		Enter an API key first.
+Skills	MainWindow		Skills
+Context window:	ModelDatabaseWindow		Context window:
+An internal error interrupted the turn.	ErrorPresenter		An internal error interrupted the turn.
+Check the model and inference settings for this session.	ErrorPresenter		Check the model and inference settings for this session.
+Quit	MainWindow		Quit
+Action pattern:	PermissionRuleEditWindow		Action pattern:
+Deny	PermissionWindow		Deny
+Cleanup	MainWindow		Cleanup
+(checked skills are enabled by default in new sessions)	SettingsWindow		(checked skills are enabled by default in new sessions)
+Delete Inactive Sessions	MainWindow		Delete Inactive Sessions
+HaiCode	MainWindow		HaiCode
+Trust	HaiCodeApp		Trust
+Max tokens:	MainWindow		Max tokens:
+OpenAI-compatible	SetupWindow		OpenAI-compatible
+Activity	PermissionsCenterWindow		Activity
+Operation inspector (no execution, no prompt):	PermissionsCenterWindow		Operation inspector (no execution, no prompt):
+ChatGPT (Experimental)	SetupWindow		ChatGPT (Experimental)
+Export	MainWindow		Export
+(run after each successful write/edit; non-zero exit shows errors to the model)	SettingsWindow		(run after each successful write/edit; non-zero exit shows errors to the model)
+File	MainWindow		[xx] File menu [xx]
+Directory: -	PermissionsCenterWindow		Directory: -
+Finish	SetupWindow		Finish
+Set up a provider	SetupWindow		Set up a provider
+Filter sessions by title, directory, or id	MainWindow		Filter sessions by title, directory, or id
+Vision fallback provider:	SettingsWindow		Vision fallback provider:
+Interrupt	MainWindow		Interrupt
+Replace	ModelDatabaseWindow		Replace
+Select	MainWindow		Select
+Temperature:	MainWindow		Temperature:
+Nothing to clean up.	MainWindow		Nothing to clean up.
+Revoke All	PermissionsCenterWindow		Revoke All
+Source:	PermissionsCenterWindow		Source:
+Discard	PlanReviewWindow		Discard
+Remove	SettingsWindow		Remove
+Select All	MainWindow		Select All
+Tools	SettingsWindow		Tools
+About HaiCode	HaiCodeApp		About HaiCode
+OK	PermissionRuleEditWindow		[xx] OK button [xx]
+Apply	MainWindow		Apply
+OK	ModelDatabaseWindow		[xx] OK button [xx]
+Tool:	PermissionsCenterWindow		Tool:
+Max steps:	MainWindow		Max steps:
+Temporary grants last until revoked or HaiCode exits.	PermissionsCenterWindow		Temporary grants last until revoked or HaiCode exits.
+Session	PermissionsCenterWindow		Session
+Automatically allow writes	PermissionsCenterWindow		Automatically allow writes
+Search:	MainWindow		Search:
+Resource pattern:	PermissionRuleEditWindow		Resource pattern:
+Model Database	ModelDatabaseWindow		Model Database
+Session exported to 	MainWindow		Session exported to 
+Check the base URL and network, or that a local server is running.	ErrorPresenter		Check the base URL and network, or that a local server is running.
+Base URL:	SetupWindow		Base URL:
+Add	PermissionsCenterWindow		Add
+Settings	MainWindow		Settings
+Model id (if not listed):	SetupWindow		Model id (if not listed):
+Cancel	PermissionRuleEditWindow		Cancel
+New Session	MainWindow		New Session
+	MainWindow		
+Bypass permission prompts	PermissionsCenterWindow		Bypass permission prompts
+Approve	PermissionsCenterWindow		Approve
+Fill one in, test it, pick a model — or close this window to skip.	SetupWindow		Fill one in, test it, pick a model — or close this window to skip.
+Fix the syntax error in config.json and try again.	ErrorPresenter		Fix the syntax error in config.json and try again.

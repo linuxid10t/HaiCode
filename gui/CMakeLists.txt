@@ -109,3 +109,78 @@ add_executable(test_chat_view tests/test_chat_view.cpp src/ChatView.cpp
 target_include_directories(test_chat_view PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(test_chat_view PRIVATE haicode ${BE_LIB} ${ROOT_LIB})
 add_test(NAME chat_view COMMAND test_chat_view)
+
+# --- Localization catalogs -------------------------------------------------
+# Source keys are collected from the preprocessed sources (collectcatkeys
+# scans B_CATKEY markers) into the checked-in gui/locales/haicode.catkeys;
+# gui_catkeys_sync fails when a B_TRANSLATE string changed without it being
+# regenerated. Each gui/locales/<lang>.catkeys is linked into a catalog
+# that the Locale kit finds beside the executable (locale/catalogs/<sig>/)
+# or under data/locale/catalogs/<sig>/ in the standard locations.
+set(HAICODE_SIGNATURE "application/x-vnd.haicode")
+set(HAICODE_CATALOG_SIG "x-vnd.haicode")
+set(HAICODE_SOURCE_CATKEYS "${CMAKE_CURRENT_BINARY_DIR}/haicode.catkeys")
+set(HAICODE_COLLECT_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/locales/collect-catkeys.sh")
+file(GLOB HAICODE_SOURCE_LIST CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
+add_custom_command(
+    OUTPUT "${HAICODE_SOURCE_CATKEYS}"
+    COMMAND bash "${HAICODE_COLLECT_SCRIPT}" "${CMAKE_CXX_COMPILER}"
+            "${HAICODE_SOURCE_CATKEYS}" "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
+            ${HAICODE_SOURCE_LIST}
+    DEPENDS ${HAICODE_SOURCE_LIST} "${HAICODE_COLLECT_SCRIPT}"
+    COMMENT "Collecting catalog keys" VERBATIM)
+add_custom_target(haicode-catkeys DEPENDS "${HAICODE_SOURCE_CATKEYS}")
+add_test(NAME gui_catkeys_sync
+    COMMAND bash -c
+        "s=\"$1\"; c=\"$2\"; o=\"$3\"; r=\"$4\"; b=\"$5\"; k=\"$6\"; shift 6; bash \"$s\" \"$c\" \"$o\" \"$r\" \"$b\" \"$@\" && cmp \"$k\" \"$o\""
+        bash "${HAICODE_COLLECT_SCRIPT}" "${CMAKE_CXX_COMPILER}"
+        "${CMAKE_CURRENT_BINARY_DIR}/haicode.check.catkeys"
+        "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/locales/haicode.catkeys"
+        ${HAICODE_SOURCE_LIST})
+
+file(GLOB HAICODE_TRANSLATION_FILES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.catkeys")
+list(REMOVE_ITEM HAICODE_TRANSLATION_FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/locales/haicode.catkeys")
+set(HAICODE_CATALOG_DIR "${CMAKE_CURRENT_BINARY_DIR}/locale/catalogs/${HAICODE_CATALOG_SIG}")
+set(HAICODE_CATALOGS "")
+set(HAICODE_TEST_CATALOGS "")
+foreach(catkeys IN LISTS HAICODE_TRANSLATION_FILES)
+    get_filename_component(lang "${catkeys}" NAME_WE)
+    set(catalog "${HAICODE_CATALOG_DIR}/${lang}.catalog")
+    add_custom_command(
+        OUTPUT "${catalog}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${HAICODE_CATALOG_DIR}"
+        COMMAND linkcatkeys -o "${catalog}" -l "${lang}" -s "${HAICODE_SIGNATURE}"
+                "${catkeys}" "${HAICODE_SOURCE_CATKEYS}"
+        DEPENDS "${catkeys}" "${HAICODE_SOURCE_CATKEYS}" VERBATIM)
+    if(lang MATCHES "^x")   # test languages (xx) are never installed
+        list(APPEND HAICODE_TEST_CATALOGS "${catalog}")
+    else()
+        list(APPEND HAICODE_CATALOGS "${catalog}")
+    endif()
+endforeach()
+add_custom_target(haicode-catalogs
+    DEPENDS ${HAICODE_CATALOGS} ${HAICODE_TEST_CATALOGS})
+if(HAICODE_CATALOGS)
+    # Beside the binary is the first lookup location (staged installs);
+    # data/locale is what a package exposes through the standard dirs.
+    install(FILES ${HAICODE_CATALOGS}
+        DESTINATION apps/HaiCode/locale/catalogs/${HAICODE_CATALOG_SIG})
+    install(FILES ${HAICODE_CATALOGS}
+        DESTINATION data/locale/catalogs/${HAICODE_CATALOG_SIG})
+endif()
+
+# Catalog loading: the test binary carries the app's resource file (xres,
+# like the app itself) so its signature resolves, and the xx catalog sits
+# beside it exactly where the Locale kit looks first.
+add_executable(test_locale_catalog tests/test_locale_catalog.cpp)
+target_include_directories(test_locale_catalog PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(test_locale_catalog PRIVATE ${BE_LIB} ${ROOT_LIB} ${LOCALESTUB_LIB})
+add_dependencies(test_locale_catalog haicode-catalogs haicode-resources)
+add_custom_command(TARGET test_locale_catalog POST_BUILD
+    COMMAND xres -o "$<TARGET_FILE:test_locale_catalog>"
+            "${CMAKE_CURRENT_BINARY_DIR}/haicode.rsrc"
+    COMMENT "Attaching the app signature to test_locale_catalog" VERBATIM)
+add_test(NAME locale_catalog COMMAND test_locale_catalog)
