@@ -29,6 +29,11 @@
 #include <haicode/skills.h>
 #include <haicode/codex_auth.h>
 
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "SettingsWindow"
+
 // ---------------------------------------------------------------------------
 // ProviderEditWindow
 // ---------------------------------------------------------------------------
@@ -49,16 +54,16 @@ ProviderEditWindow::ProviderEditWindow(BMessenger target,
     , editing_(!editing_id.empty())
     , existing_key_(api_key)
 {
-    auto* id_field = new BTextControl("id", "Provider id:", editing_id.c_str(), nullptr);
+    auto* id_field = new BTextControl("id", B_TRANSLATE("Provider id:") , editing_id.c_str(), nullptr);
     if (editing_) id_field->SetEnabled(false);
 
     // Key field starts empty. When editing a provider that already has a key,
     // show a hint so the user knows an empty field means "keep existing".
     // Mask typing so the key isn't shown in cleartext.
-    auto* key_field = new BTextControl("api_key", "API key:", "", nullptr);
+    auto* key_field = new BTextControl("api_key", B_TRANSLATE("API key:") , "", nullptr);
     key_field->TextView()->HideTyping(true);
 
-    auto* url_field = new BTextControl("base_url", "Base URL (optional):", base_url.c_str(), nullptr);
+    auto* url_field = new BTextControl("base_url", B_TRANSLATE("Base URL (optional):") , base_url.c_str(), nullptr);
 
     // Provider type selector: a dropdown covering all supported server kinds.
     // Unknown/legacy types fall back to "openai" (the generic OpenAI-compatible
@@ -90,7 +95,7 @@ ProviderEditWindow::ProviderEditWindow(BMessenger target,
     if (!mark_item)
         mark_item = type_menu->ItemAt(1);  // default: OpenAI-compatible
     mark_item->SetMarked(true);
-    auto* type_field = new BMenuField("type_field", "Type:", type_menu);
+    auto* type_field = new BMenuField("type_field", B_TRANSLATE("Type:") , type_menu);
 
     float label_w = 130.0f;
     id_field->SetDivider(label_w);
@@ -100,8 +105,7 @@ ProviderEditWindow::ProviderEditWindow(BMessenger target,
 
     BStringView* key_hint = nullptr;
     if (editing_ && !existing_key_.empty()) {
-        key_hint = new BStringView("key_hint",
-            "(key already set — leave blank to keep, or enter a new one)");
+        key_hint = new BStringView("key_hint", B_TRANSLATE("(key already set — leave blank to keep, or enter a new one)") );
     }
 
     // ChatGPT (chatgpt type) controls: sign-in button + status line, shown
@@ -109,10 +113,10 @@ ProviderEditWindow::ProviderEditWindow(BMessenger target,
     // token store, not the provider config). Max width must be unlimited:
     // BButton/BStringView max out at their preferred width (~200px here),
     // which would cap the whole vertical group and collapse the window.
-    oauth_btn_ = new BButton("oauth", "Sign in with ChatGPT…",
+    oauth_btn_ = new BButton("oauth", B_TRANSLATE("Sign in with ChatGPT…") ,
                              new BMessage(MSG_OAUTH_LOGIN));
     oauth_btn_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
-    oauth_status_ = new BStringView("oauth_status", "");
+    oauth_status_ = new BStringView("oauth_status", B_TRANSLATE("") );
     oauth_status_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     if (haicode::codex_auth_signed_in()) {
         oauth_status_->SetText("Already signed in — click to sign in again");
@@ -124,9 +128,9 @@ ProviderEditWindow::ProviderEditWindow(BMessenger target,
         "violate the ChatGPT terms of service.");
     oauth_note_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
 
-    auto* ok_btn = new BButton("ok", "OK", new BMessage(MSG_PROVIDER_DIALOG_DONE));
+    auto* ok_btn = new BButton("ok", B_TRANSLATE("OK") , new BMessage(MSG_PROVIDER_DIALOG_DONE));
     ok_btn->MakeDefault(true);
-    auto* cancel_btn = new BButton("cancel", "Cancel",
+    auto* cancel_btn = new BButton("cancel", B_TRANSLATE("Cancel") ,
                                    new BMessage(B_QUIT_REQUESTED));
 
     auto layout = BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
@@ -309,7 +313,7 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
                                const std::string& project_dir,
                                bool start_new_session)
     : BWindow(BRect(0, 0, 560, 400),
-              "Preferences",
+              B_TRANSLATE("Preferences"),
               B_TITLED_WINDOW,
               B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , config_(config)
@@ -323,15 +327,14 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     auto* scroll = new BScrollView("providers_scroll", list_,
                                    0, false, true, B_FANCY_BORDER);
 
-    empty_hint_ = new BStringView("hint",
-        "No providers configured. Click Add to create one.");
+    empty_hint_ = new BStringView("hint", B_TRANSLATE("No providers configured. Click Add to create one.") );
 
-    auto* add_btn    = new BButton("add",    "Add",    new BMessage(MSG_PROVIDER_ADD));
-    auto* edit_btn   = new BButton("edit",   "Edit",   new BMessage(MSG_PROVIDER_EDIT));
-    auto* remove_btn = new BButton("remove", "Remove", new BMessage(MSG_PROVIDER_REMOVE));
+    auto* add_btn    = new BButton("add", B_TRANSLATE("Add") ,    new BMessage(MSG_PROVIDER_ADD));
+    auto* edit_btn   = new BButton("edit", B_TRANSLATE("Edit") ,   new BMessage(MSG_PROVIDER_EDIT));
+    auto* remove_btn = new BButton("remove", B_TRANSLATE("Remove") , new BMessage(MSG_PROVIDER_REMOVE));
     // Reopens the guided first-run flow (test connection, pick a model).
     // The app owns the setup window, so the button targets it directly.
-    auto* setup_btn  = new BButton("setup",  "Run setup…", new BMessage(MSG_SHOW_SETUP));
+    auto* setup_btn  = new BButton("setup", B_TRANSLATE("Run setup…") , new BMessage(MSG_SHOW_SETUP));
     setup_btn->SetTarget(target_);
     edit_btn->SetEnabled(false);
     remove_btn->SetEnabled(false);
@@ -357,7 +360,7 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     selected_fb_provider_ = config_.vision_fallback_provider;
     selected_fb_model_ = config_.vision_fallback_model;
     provider_menu_ = new SnapshotMenu("provider");
-    provider_field_ = new BMenuField("provider_field", "Default provider:",
+    provider_field_ = new BMenuField("provider_field", B_TRANSLATE("Default provider:") ,
                                      provider_menu_);
     model_menu_ = new SnapshotMenu("model");
     model_field_ = new ModelMenuField("model_field", "Default model:",
@@ -366,7 +369,7 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     // Context-window override for the selected model. Pre-filled from
     // config_.model_contexts (exact match on config_.model); updated when the
     // model dropdown selection changes. Empty means "use built-in default".
-    context_field_ = new BTextControl("ctx", "Context size (tokens):",
+    context_field_ = new BTextControl("ctx", B_TRANSLATE("Context size (tokens):") ,
                                       "", nullptr);
     context_field_->SetDivider(label_w);
     {
@@ -391,14 +394,14 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     startup_menu_ = new BPopUpMenu("startup_session");
     startup_menu_->SetRadioMode(true);
     startup_menu_->SetLabelFromMarked(true);
-    startup_menu_->AddItem(new BMenuItem("Resume last session", nullptr));
-    startup_menu_->AddItem(new BMenuItem("Start a new session", nullptr));
+    startup_menu_->AddItem(new BMenuItem( B_TRANSLATE("Resume last session") , nullptr));
+    startup_menu_->AddItem(new BMenuItem( B_TRANSLATE("Start a new session") , nullptr));
     startup_menu_->ItemAt(start_new_session ? 1 : 0)->SetMarked(true);
-    auto* startup_field = new BMenuField("startup_session_field", "On startup:", startup_menu_);
+    auto* startup_field = new BMenuField("startup_session_field", B_TRANSLATE("On startup:") , startup_menu_);
 
     bool mode_is_plan = (config_.default_mode != "build");
-    mode_plan_radio_  = new BRadioButton("mode_plan",  "Plan mode (default)", nullptr);
-    mode_build_radio_ = new BRadioButton("mode_build", "Build mode", nullptr);
+    mode_plan_radio_  = new BRadioButton("mode_plan", B_TRANSLATE("Plan mode (default)") , nullptr);
+    mode_build_radio_ = new BRadioButton("mode_build", B_TRANSLATE("Build mode") , nullptr);
     (mode_is_plan ? mode_plan_radio_ : mode_build_radio_)->SetValue(B_CONTROL_ON);
 
     // Thinking-block display: radio dropdown over the three modes; each
@@ -422,7 +425,7 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     }
     if (!thinking_marked) thinking_marked = thinking_menu_->ItemAt(0);
     thinking_marked->SetMarked(true);
-    thinking_field_ = new BMenuField("thinking_field", "Thinking display:",
+    thinking_field_ = new BMenuField("thinking_field", B_TRANSLATE("Thinking display:") ,
                                      thinking_menu_);
 
     // Vision override for the selected model: Auto (table + fail-closed),
@@ -450,13 +453,12 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     }
     if (!vision_marked) vision_marked = vision_menu_->ItemAt(0);
     vision_marked->SetMarked(true);
-    vision_field_ = new BMenuField("vision_field", "Vision:", vision_menu_);
+    vision_field_ = new BMenuField("vision_field", B_TRANSLATE("Vision:") , vision_menu_);
 
     // Vision fallback pair: a vision-capable (provider, model) that describes
     // images for text-only primaries. Leading "(none)" item = feature off.
     fb_provider_menu_ = new SnapshotMenu("fb_provider");
-    fb_provider_field_ = new BMenuField("fb_provider_field",
-                                        "Vision fallback provider:", fb_provider_menu_);
+    fb_provider_field_ = new BMenuField("fb_provider_field", B_TRANSLATE("Vision fallback provider:") , fb_provider_menu_);
     fb_model_menu_ = new SnapshotMenu("fb_model");
     fb_model_field_ = new ModelMenuField("fb_model_field",
                                          "Vision fallback model:",
@@ -482,7 +484,7 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
             "(when the default model is text-only, this vision-capable pair"
             " describes images for it; (none) disables)"))
         .Add(new BSeparatorView(B_HORIZONTAL))
-        .Add(new BStringView("mode_label", "New Session Work Mode:"))
+        .Add(new BStringView("mode_label", B_TRANSLATE("New Session Work Mode:") ))
         .AddGroup(B_VERTICAL)
             .Add(mode_plan_radio_)
             .Add(mode_build_radio_)
@@ -496,7 +498,7 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         .AddGlue();
 
     // ---- Tools tab ----
-    build_cmd_field_ = new BTextControl("build_command", "Build command:",
+    build_cmd_field_ = new BTextControl("build_command", B_TRANSLATE("Build command:") ,
                                         config_.build_command.c_str(), nullptr);
     build_cmd_field_->SetDivider(label_w);
 
@@ -530,25 +532,24 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     }
     if (!ws_marked) ws_marked = ws_engine_menu_->ItemAt(0);
     ws_marked->SetMarked(true);
-    ws_engine_field_ = new BMenuField("ws_engine_field", "Search engine:",
+    ws_engine_field_ = new BMenuField("ws_engine_field", B_TRANSLATE("Search engine:") ,
                                       ws_engine_menu_);
 
     // Key field starts empty and masked; hidden entirely for keyless engines.
     // Same keep-if-empty save semantics as the provider editor, with the
     // stored key swapped per engine in _RememberKeyForEngine().
-    ws_key_field_ = new BTextControl("ws_key", "API key:", "", nullptr);
+    ws_key_field_ = new BTextControl("ws_key", B_TRANSLATE("API key:") , "", nullptr);
     ws_key_field_->TextView()->HideTyping(true);
     ws_key_field_->SetDivider(130.0f);
 
     // Same hint as the provider editor: tells the user a key is stored even
     // though the masked field looks empty. Toggled in
     // _UpdateKeyFieldVisibility().
-    ws_key_hint_ = new BStringView("ws_key_hint",
-        "(key already set — leave blank to keep, or enter a new one)");
+    ws_key_hint_ = new BStringView("ws_key_hint", B_TRANSLATE("(key already set — leave blank to keep, or enter a new one)") );
 
     char maxbuf[16];
     snprintf(maxbuf, sizeof(maxbuf), "%d", config_.web_search_max_results);
-    ws_max_field_ = new BTextControl("ws_max", "Max results:",
+    ws_max_field_ = new BTextControl("ws_max", B_TRANSLATE("Max results:") ,
                                      maxbuf, nullptr);
     ws_max_field_->SetDivider(label_w);
 
@@ -556,8 +557,7 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     BLayoutBuilder::Group<>(tools_tab)
         .SetInsets(B_USE_DEFAULT_SPACING)
         .Add(build_cmd_field_)
-        .Add(new BStringView("bc_hint",
-            "(run after each successful write/edit; non-zero exit shows errors to the model)"))
+        .Add(new BStringView("bc_hint", B_TRANSLATE("(run after each successful write/edit; non-zero exit shows errors to the model)") ))
         .Add(new BSeparatorView(B_HORIZONTAL))
         .Add(ws_engine_field_)
         .Add(ws_key_field_)
@@ -605,8 +605,7 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         BLayoutBuilder::Group<>(skills_tab_)
             .SetInsets(B_USE_DEFAULT_SPACING)
             .Add(scroll, 1.f)
-            .Add(new BStringView("skills_note",
-                "(checked skills are enabled by default in new sessions)"));
+            .Add(new BStringView("skills_note", B_TRANSLATE("(checked skills are enabled by default in new sessions)") ));
     }
 
     // ---- Tabs ----
@@ -615,13 +614,13 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     tab_view->AddTab(general_tab,   new BTab());
     tab_view->AddTab(tools_tab,     new BTab());
     tab_view->AddTab(skills_tab_,   new BTab());
-    tab_view->TabAt(0)->SetLabel("Providers");
-    tab_view->TabAt(1)->SetLabel("General");
-    tab_view->TabAt(2)->SetLabel("Tools");
-    tab_view->TabAt(3)->SetLabel("Skills");
+    tab_view->TabAt(0)->SetLabel(B_TRANSLATE("Providers"));
+    tab_view->TabAt(1)->SetLabel(B_TRANSLATE("General"));
+    tab_view->TabAt(2)->SetLabel(B_TRANSLATE("Tools"));
+    tab_view->TabAt(3)->SetLabel(B_TRANSLATE("Skills"));
 
-    auto* save_btn   = new BButton("save",   "Save",   new BMessage(MSG_SAVE));
-    auto* cancel_btn = new BButton("cancel", "Cancel", new BMessage(MSG_CANCEL));
+    auto* save_btn   = new BButton("save", B_TRANSLATE("Save") ,   new BMessage(MSG_SAVE));
+    auto* cancel_btn = new BButton("cancel", B_TRANSLATE("Cancel") , new BMessage(MSG_CANCEL));
     save_btn->MakeDefault(true);
 
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)

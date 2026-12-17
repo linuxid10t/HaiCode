@@ -99,12 +99,12 @@ SetupWindow::SetupWindow(BMessenger app)
     oauth_btn_   = new BButton("oauth", B_TRANSLATE("Sign in with ChatGPT…"),
                                new BMessage(MSG_OAUTH_LOGIN));
     oauth_btn_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
-    oauth_status_ = new BStringView("oauth_status", "");
+    oauth_status_ = new BStringView("oauth_status", B_TRANSLATE("") );
     oauth_status_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
 
     test_btn_ = new BButton("test", B_TRANSLATE("Test connection"),
                             new BMessage(MSG_SETUP_TEST));
-    status_   = new BStringView("status", "");
+    status_   = new BStringView("status", B_TRANSLATE("") );
     status_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
 
     model_menu_  = new BMenuField("model_menu", B_TRANSLATE("Model:"), model_popup_);

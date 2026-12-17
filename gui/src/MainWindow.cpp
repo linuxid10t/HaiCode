@@ -292,7 +292,7 @@ public:
             Select(idx);
 
             BPopUpMenu menu("session_ctx", false, false);
-            menu.AddItem(new BMenuItem("Delete Session", del_msg));
+            menu.AddItem(new BMenuItem( B_TRANSLATE("Delete Session") , del_msg));
             menu.SetTargetForItems(BMessenger(Window()));
             ConvertToScreen(&where);
             menu.Go(where, true, true, false);
@@ -845,7 +845,7 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
                        const std::string& last_session_id,
                        bool start_new_session)
     : BWindow(BRect(100, 100, 1100, 750),
-              "HaiCode",
+              B_TRANSLATE("HaiCode"),
               B_TITLED_WINDOW,
               B_QUIT_ON_WINDOW_CLOSE | B_AUTO_UPDATE_SIZE_LIMITS)
     , engine_(&engine)
@@ -856,9 +856,9 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
 {
     // ---- Menu bar ----
     menu_bar_ = new BMenuBar("menu_bar");
-    BMenu* file_menu = new BMenu("File");
-    file_menu->AddItem(new BMenuItem("New Session", new BMessage(MSG_NEW_SESSION)));
-    BMenu* cleanup_menu = new BMenu("Cleanup");
+    BMenu* file_menu = new BMenu( B_TRANSLATE("File") );
+    file_menu->AddItem(new BMenuItem( B_TRANSLATE("New Session") , new BMessage(MSG_NEW_SESSION)));
+    BMenu* cleanup_menu = new BMenu( B_TRANSLATE("Cleanup") );
     {
         auto add_item = [&](const char* label, const char* criteria) {
             BMessage* m = new BMessage(MSG_CLEANUP_REQUEST);
@@ -866,7 +866,7 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
             cleanup_menu->AddItem(new BMenuItem(label, m));
         };
         add_item("Delete Empty Sessions" B_UTF8_ELLIPSIS, "empty");
-        BMenu* older_menu = new BMenu("Delete Inactive Sessions");
+        BMenu* older_menu = new BMenu( B_TRANSLATE("Delete Inactive Sessions") );
         for (int days : {7, 30, 90}) {
             BMessage* m = new BMessage(MSG_CLEANUP_REQUEST);
             std::string criteria = "older:" + std::to_string(days);
@@ -882,21 +882,21 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
         cleanup_menu->SetTargetForItems(this);
     }
     file_menu->AddItem(cleanup_menu);
-    file_menu->AddItem(new BMenuItem("Export Session…",
+    file_menu->AddItem(new BMenuItem( B_TRANSLATE("Export Session…") ,
         new BMessage(MSG_EXPORT_SESSION)));
-    offline_item_ = new BMenuItem("Offline Mode", new BMessage(MSG_OFFLINE_MODE));
+    offline_item_ = new BMenuItem( B_TRANSLATE("Offline Mode") , new BMessage(MSG_OFFLINE_MODE));
     file_menu->AddItem(offline_item_);
     file_menu->AddSeparatorItem();
-    file_menu->AddItem(new BMenuItem("Quit", new BMessage(B_QUIT_REQUESTED), 'Q'));
+    file_menu->AddItem(new BMenuItem( B_TRANSLATE("Quit") , new BMessage(B_QUIT_REQUESTED), 'Q'));
     file_menu->SetTargetForItems(this);
     menu_bar_->AddItem(file_menu);
-    BMenu* edit_menu = new BMenu("Edit");
-    edit_menu->AddItem(new BMenuItem("Copy", new BMessage(MSG_COPY_FOCUS), 'C'));
-    edit_menu->AddItem(new BMenuItem("Select All", new BMessage(MSG_SELECT_FOCUS), 'A'));
+    BMenu* edit_menu = new BMenu( B_TRANSLATE("Edit") );
+    edit_menu->AddItem(new BMenuItem( B_TRANSLATE("Copy") , new BMessage(MSG_COPY_FOCUS), 'C'));
+    edit_menu->AddItem(new BMenuItem( B_TRANSLATE("Select All") , new BMessage(MSG_SELECT_FOCUS), 'A'));
     edit_menu->SetTargetForItems(this);
     menu_bar_->AddItem(edit_menu);
     AddCommonFilter(new TextClickFilter(this));
-    BMenu* settings_menu = new BMenu("Settings");
+    BMenu* settings_menu = new BMenu( B_TRANSLATE("Settings") );
     settings_menu->AddItem(new BMenuItem("Preferences" B_UTF8_ELLIPSIS,
                                          new BMessage(MSG_SHOW_SETTINGS), ','));
     settings_menu->AddItem(new BMenuItem("Permissions" B_UTF8_ELLIPSIS,
@@ -904,15 +904,15 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
     settings_menu->AddItem(new BMenuItem("Model Database" B_UTF8_ELLIPSIS,
                                          new BMessage(MSG_SHOW_MODEL_DB)));
     menu_bar_->AddItem(settings_menu);
-    BMenu* help_menu = new BMenu("Help");
-    help_menu->AddItem(new BMenuItem("Documentation", new BMessage(MSG_SHOW_HELP)));
-    help_menu->AddItem(new BMenuItem("About HaiCode", new BMessage(B_ABOUT_REQUESTED)));
+    BMenu* help_menu = new BMenu( B_TRANSLATE("Help") );
+    help_menu->AddItem(new BMenuItem( B_TRANSLATE("Documentation") , new BMessage(MSG_SHOW_HELP)));
+    help_menu->AddItem(new BMenuItem( B_TRANSLATE("About HaiCode") , new BMessage(B_ABOUT_REQUESTED)));
     help_menu->SetTargetForItems(be_app);
     menu_bar_->AddItem(help_menu);
 
     // ---- Toolbar: New Session, Dir picker, Model selector, Interrupt ----
-    new_session_btn_ = new BButton("new_session", "New Session", new BMessage(MSG_NEW_SESSION));
-    interrupt_btn_   = new BButton("interrupt",   "Interrupt",   new BMessage(MSG_INTERRUPT));
+    new_session_btn_ = new BButton("new_session", B_TRANSLATE("New Session") , new BMessage(MSG_NEW_SESSION));
+    interrupt_btn_   = new BButton("interrupt", B_TRANSLATE("Interrupt") ,   new BMessage(MSG_INTERRUPT));
     interrupt_btn_->SetEnabled(false);
 
     std::string dir_label = dir_basename(project_dir_);
@@ -928,7 +928,7 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
 
     // Provider selector — populated from config in RebuildProviderMenu().
     provider_menu_ = new SnapshotMenu("Provider");
-    provider_field_ = new BMenuField("provider_field", "Provider:", provider_menu_);
+    provider_field_ = new BMenuField("provider_field", B_TRANSLATE("Provider:") , provider_menu_);
 
     // Model list — starts empty; populated after MSG_MODELS_LOADED.
     // Radio mode keeps at most one item marked, so the dropdown's marked item
@@ -952,7 +952,7 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
         inf_effort_menu_->AddItem(it);
         if (lbl[0] == 'D') it->SetMarked(true);
     }
-    inf_effort_field_ = new BMenuField("effort_field", "", inf_effort_menu_);
+    inf_effort_field_ = new BMenuField("effort_field", B_TRANSLATE("") , inf_effort_menu_);
 
     // Mode selector — Build (full access), Plan (read-only + propose_plan),
     // Chat (conversation + web research only, zero local computer access).
@@ -972,7 +972,7 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
         mode_menu_->AddItem(new BMenuItem(item.label, mode_msg));
     }
     if (BMenuItem* it = mode_menu_->ItemAt(0)) it->SetMarked(true);
-    mode_field_ = new BMenuField("mode_field", "", mode_menu_);
+    mode_field_ = new BMenuField("mode_field", B_TRANSLATE("") , mode_menu_);
 
     // Compact permission selector. A dropdown, not a button: quick access to
     // the common permission controls without opening the Permissions center
@@ -983,10 +983,10 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
     // items. Not radio mode: the read toggle marks independently of the
     // presets, so marks are managed by hand.
     perm_menu_ = new PermissionMenu();
-    perm_field_ = new BMenuField("perm_field", "Permissions:", perm_menu_, true);
+    perm_field_ = new BMenuField("perm_field", B_TRANSLATE("Permissions:") , perm_menu_, true);
     _RebuildPermMenu();
     if (BMenuItem* bar = perm_field_->MenuItem())
-        bar->SetLabel("Standard");
+        bar->SetLabel(B_TRANSLATE("Standard"));
     // Pin only the closed bar: the open menu keeps its natural item width.
     float perm_width = _PermFieldWidth();
     perm_field_->SetExplicitMinSize(BSize(perm_width, B_SIZE_UNSET));
@@ -1005,21 +1005,21 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
     // Live substring filter over title / directory / id. The modification
     // message fires per keystroke; the handler only rebuilds rows from the
     // set already in hand, so typing never hits the store.
-    session_search_ = new BTextControl("session_search", "Search:", "", nullptr);
+    session_search_ = new BTextControl("session_search", B_TRANSLATE("Search:") , "", nullptr);
     session_search_->SetModificationMessage(new BMessage(MSG_SESSION_SEARCH));
-    session_search_->SetToolTip("Filter sessions by title, directory, or id");
+    session_search_->SetToolTip(B_TRANSLATE("Filter sessions by title, directory, or id"));
     // Group: Day (Today / Yesterday / This week / …) | Project (directory).
     session_group_menu_ = new BPopUpMenu("session_group");
     BMessage* day_msg = new BMessage(MSG_SESSION_GROUP);
     day_msg->AddString("grouping", "day");
-    session_group_menu_->AddItem(new BMenuItem("Day", day_msg));
+    session_group_menu_->AddItem(new BMenuItem( B_TRANSLATE("Day") , day_msg));
     BMessage* proj_msg = new BMessage(MSG_SESSION_GROUP);
     proj_msg->AddString("grouping", "project");
-    session_group_menu_->AddItem(new BMenuItem("Project", proj_msg));
+    session_group_menu_->AddItem(new BMenuItem( B_TRANSLATE("Project") , proj_msg));
     session_group_menu_->SetRadioMode(true);
     session_group_menu_->ItemAt(1)->SetMarked(true);
     session_group_menu_->SetTargetForItems(be_app);
-    session_group_field_ = new BMenuField("session_group_field", "Group:",
+    session_group_field_ = new BMenuField("session_group_field", B_TRANSLATE("Group:") ,
         session_group_menu_, true);
     session_group_field_->ShowPopUpMarker();
     // Use the bar's content width; any narrower ellipsizes the selected label.
@@ -1041,10 +1041,10 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
     BScrollView* input_scroll = new BScrollView("input_scroll", input_view_,
                                                 0, false, true, B_FANCY_BORDER);
 
-    send_btn_ = new BButton("send", "Send \xe2\x96\xb6", new BMessage(MSG_SUBMIT_PROMPT));
+    send_btn_ = new BButton("send", B_TRANSLATE("Send \xe2\x96\xb6") , new BMessage(MSG_SUBMIT_PROMPT));
     send_btn_->MakeDefault(false);
 
-    attach_btn_ = new BButton("attach", "+", new BMessage(MSG_ATTACH));
+    attach_btn_ = new BButton("attach", B_TRANSLATE("+") , new BMessage(MSG_ATTACH));
 
     // Chip container for staged attachments; embedded in the prompt label
     // row so chips never add or remove a row from the vertical layout.
@@ -1065,7 +1065,7 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
     strip_view_->SetGlyphRange(0, 0);
 
     // Compact button — sits immediately right of the status text on the left.
-    compact_btn_ = new BButton("compact", "Compact",
+    compact_btn_ = new BButton("compact", B_TRANSLATE("Compact") ,
                                new BMessage(MSG_COMPACT_NOW));
 
     BGroupView* status_row = new BGroupView(B_HORIZONTAL, B_USE_SMALL_SPACING);
@@ -1114,13 +1114,13 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
         .Add(right_controls, 0.f)
     .End();
 
-    auto* transcript_label = new BStringView("transcript_label", "Conversation");
-    auto* prompt_label     = new BStringView("prompt_label",     "Prompt");
+    auto* transcript_label = new BStringView("transcript_label", B_TRANSLATE("Conversation") );
+    auto* prompt_label     = new BStringView("prompt_label", B_TRANSLATE("Prompt") );
     transcript_label->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     prompt_label->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
 
     // Todos list widgets (populated into the Todos tab below).
-    todos_header_ = new BStringView("todos_header", "Todos");
+    todos_header_ = new BStringView("todos_header", B_TRANSLATE("Todos") );
     todos_header_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     todos_list_   = new BListView("todos_list", B_SINGLE_SELECTION_LIST);
     todos_scroll_ = new BScrollView("todos_scroll", todos_list_,
@@ -1144,14 +1144,14 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
     }
 
     // Inference tab — per-session model/agentic controls.
-    inf_max_tokens_  = new BTextControl("max_tokens", "Max tokens:", "", nullptr);
-    inf_temperature_ = new BTextControl("temperature", "Temperature:", "", nullptr);
-    inf_top_p_       = new BTextControl("top_p", "Top p:", "", nullptr);
-    inf_max_steps_   = new BTextControl("max_steps", "Max steps:", "", nullptr);
+    inf_max_tokens_  = new BTextControl("max_tokens", B_TRANSLATE("Max tokens:") , "", nullptr);
+    inf_temperature_ = new BTextControl("temperature", B_TRANSLATE("Temperature:") , "", nullptr);
+    inf_top_p_       = new BTextControl("top_p", B_TRANSLATE("Top p:") , "", nullptr);
+    inf_max_steps_   = new BTextControl("max_steps", B_TRANSLATE("Max steps:") , "", nullptr);
     for (auto* field : {inf_max_tokens_, inf_temperature_, inf_top_p_, inf_max_steps_})
         field->SetModificationMessage(new BMessage(MSG_INFERENCE_CHANGED));
 
-    inf_apply_btn_ = new BButton("inf_apply", "Apply",
+    inf_apply_btn_ = new BButton("inf_apply", B_TRANSLATE("Apply") ,
                                  new BMessage(MSG_APPLY_INFERENCE));
     inf_apply_btn_->SetEnabled(false);
 
@@ -1176,7 +1176,7 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
 
     // Skills tab — BListView rows "[ ] name"/"[x] name" (Todos pattern).
     // Row selection toggles the skill for the active session.
-    skills_header_ = new BStringView("skills_header", "Skills");
+    skills_header_ = new BStringView("skills_header", B_TRANSLATE("Skills") );
     skills_header_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     skills_list_   = new SkillsListView();
     skills_scroll_ = new BScrollView("skills_scroll", skills_list_,
@@ -1192,10 +1192,10 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
     side_tabs_->AddTab(inf_tab_view, new BTab());
     side_tabs_->AddTab(todos_tab_view, new BTab());
     side_tabs_->AddTab(skills_tab_view, new BTab());
-    side_tabs_->TabAt(0)->SetLabel("Sessions");
-    side_tabs_->TabAt(1)->SetLabel("Inference");
-    side_tabs_->TabAt(2)->SetLabel("Todos");
-    side_tabs_->TabAt(3)->SetLabel("Skills");
+    side_tabs_->TabAt(0)->SetLabel(B_TRANSLATE("Sessions"));
+    side_tabs_->TabAt(1)->SetLabel(B_TRANSLATE("Inference"));
+    side_tabs_->TabAt(2)->SetLabel(B_TRANSLATE("Todos"));
+    side_tabs_->TabAt(3)->SetLabel(B_TRANSLATE("Skills"));
 
     // Group wrapping the tab view so we can enforce a minimum width on the
     // left column (replacing the old sessions_group split child).
@@ -1264,9 +1264,8 @@ MainWindow::QuitRequested()
             BString text;
             text << running.size() << " session(s) are still running — "
                     "interrupt and quit?";
-            BAlert* alert = new BAlert("Quit while sessions run",
-                                       text.String(), "Cancel",
-                                       "Interrupt and quit", nullptr,
+            BAlert* alert = new BAlert( B_TRANSLATE("Quit while sessions run") ,
+                                       text.String(), B_TRANSLATE("Cancel") , B_TRANSLATE("Interrupt and quit") , nullptr,
                                        B_WIDTH_AS_USUAL, B_WARNING_ALERT);
             if (alert->Go() == 0)
                 return false;
@@ -1391,8 +1390,8 @@ MainWindow::MessageReceived(BMessage* msg)
             if (!dir_panel_) {
                 dir_panel_ = new BFilePanel(B_OPEN_PANEL, new BMessenger(this),
                                             nullptr, B_DIRECTORY_NODE, false);
-                dir_panel_->SetButtonLabel(B_DEFAULT_BUTTON, "Select");
-                dir_panel_->Window()->SetTitle("Select Working Directory");
+                dir_panel_->SetButtonLabel(B_DEFAULT_BUTTON, B_TRANSLATE("Select"));
+                dir_panel_->Window()->SetTitle(B_TRANSLATE("Select Working Directory"));
             }
             BEntry entry(project_dir_.c_str());
             entry_ref ref;
@@ -1471,8 +1470,7 @@ MainWindow::MessageReceived(BMessage* msg)
             text << "The conversation, todos, and history are removed "
                     "permanently.";
             // Cancel is the safe choice (default + Escape).
-            BAlert* alert = new BAlert("Delete session", text.String(),
-                                       "Cancel", "Delete", nullptr,
+            BAlert* alert = new BAlert( B_TRANSLATE("Delete session") , text.String(), B_TRANSLATE("Cancel") , B_TRANSLATE("Delete") , nullptr,
                                        B_WIDTH_AS_USUAL, B_WARNING_ALERT);
             alert->SetDefaultButton(alert->ButtonAt(0));
             alert->SetShortcut(0, B_ESCAPE);
@@ -1694,12 +1692,11 @@ MainWindow::MessageReceived(BMessage* msg)
             }
             bool auto_w = (p == "auto-write"), yolo = (p == "unrestricted");
             if (yolo) {
-                BAlert* confirm = new BAlert("YOLO",
+                BAlert* confirm = new BAlert( B_TRANSLATE("YOLO") ,
                     "Allow every tool call in this session without asking?\n"
                     "This is not a sandbox: mode and offline restrictions "
                     "still apply, and file writes, shell commands, and "
-                    "network access will all run unprompted.",
-                    "Cancel", "Enable", nullptr, B_WIDTH_AS_USUAL,
+                    "network access will all run unprompted.", B_TRANSLATE("Cancel") , B_TRANSLATE("Enable") , nullptr, B_WIDTH_AS_USUAL,
                     B_WARNING_ALERT);
                 confirm->SetShortcut(0, B_ESCAPE);
                 if (confirm->Go() == 0) break;
@@ -2004,7 +2001,7 @@ MainWindow::_NewSession()
     }
 
     chat_view_->Clear();
-    chat_view_->AppendSystem("New session started.");
+    chat_view_->AppendSystem(B_TRANSLATE("New session started."));
     _RestoreDraft(sid);
     interrupt_btn_->SetEnabled(false);
     _RestoreSessionTotals(active_session_id_);
@@ -2153,8 +2150,8 @@ MainWindow::_OpenAttachPanel()
         attach_panel_ = new BFilePanel(B_OPEN_PANEL, new BMessenger(target),
                                        nullptr, B_FILE_NODE, true,
                                        nullptr, new AttachmentRefFilter());
-        attach_panel_->SetButtonLabel(B_DEFAULT_BUTTON, "Attach");
-        attach_panel_->Window()->SetTitle("Attach Files");
+        attach_panel_->SetButtonLabel(B_DEFAULT_BUTTON, B_TRANSLATE("Attach"));
+        attach_panel_->Window()->SetTitle(B_TRANSLATE("Attach Files"));
     }
     BEntry entry(project_dir_.c_str());
     entry_ref ref;
@@ -2213,11 +2210,10 @@ MainWindow::_HandleAttachRefs(BMessage* msg)
             if (!_VisionAvailable()) {
                 if (!vision_alerted) {
                     vision_alerted = true;
-                    BAlert* alert = new BAlert("no_vision_model",
+                    BAlert* alert = new BAlert( B_TRANSLATE("no_vision_model") ,
                         "The current model can't see images, and no vision fallback "
                         "is configured, so image attachments would be ignored.\n\n"
-                        "Pick a vision-capable model or set a vision fallback first.",
-                        "Open Settings", "Cancel", nullptr,
+                        "Pick a vision-capable model or set a vision fallback first.", B_TRANSLATE("Open Settings") , B_TRANSLATE("Cancel") , nullptr,
                         B_WIDTH_AS_USUAL, B_WARNING_ALERT);
                     if (alert->Go() == 0)
                         be_app->PostMessage(MSG_SHOW_SETTINGS);
@@ -2368,7 +2364,7 @@ MainWindow::_HandleRetryCommand()
     _SaveActiveDraft();
 
     if (active_session_id_.empty()) {
-        chat_view_->AppendSystem("Nothing to retry yet.");
+        chat_view_->AppendSystem(B_TRANSLATE("Nothing to retry yet."));
         return;
     }
 
@@ -2377,12 +2373,12 @@ MainWindow::_HandleRetryCommand()
         if (m.type == "user_prompted") { has_prompt = true; break; }
     }
     if (!has_prompt) {
-        chat_view_->AppendSystem("Nothing to retry yet.");
+        chat_view_->AppendSystem(B_TRANSLATE("Nothing to retry yet."));
         return;
     }
 
     if (engine_ && engine_->is_running(active_session_id_)) {
-        chat_view_->AppendSystem("Cannot retry while the session is running.");
+        chat_view_->AppendSystem(B_TRANSLATE("Cannot retry while the session is running."));
         return;
     }
 
@@ -2497,7 +2493,7 @@ MainWindow::_LoadHistory(const std::string& session_id)
                         && tool_name_by_call.count(cid)
                         && tool_name_by_call[cid] == "screenshot")
                     chat_view_->AppendSystem(
-                        "Screenshot captured \xe2\x80\x94 image sent to the provider.");
+                        B_TRANSLATE("Screenshot captured \xe2\x80\x94 image sent to the provider."));
             }
         } catch (const std::exception&) {
             // Skip malformed messages
@@ -2653,7 +2649,7 @@ MainWindow::_HandleToolResult(BMessage* msg)
     // Tool bubbles collapse; a captured screenshot is easy to miss entirely,
     // so surface it as a permanent transcript line too.
     if (!loaded && success && current_tool_name_ == "screenshot")
-        chat_view_->AppendSystem("Screenshot captured \xe2\x80\x94 image sent to the provider.");
+        chat_view_->AppendSystem(B_TRANSLATE("Screenshot captured \xe2\x80\x94 image sent to the provider."));
     build_call_id_.clear();
     // After a tool finishes, the engine may keep going (another tool or more
     // text). If it does, MSG_STEP_STARTED will reset state to "thinking".
@@ -2988,7 +2984,7 @@ MainWindow::_HandleSessionDeleted(BMessage* msg)
         // The raw database message (SQL, constraint names) stays in the
         // log; the user sees the categorized summary.
         if (error) fprintf(stderr, "[haiicode] session delete failed: %s\n", error);
-        BAlert* alert = new BAlert("Delete failed",
+        BAlert* alert = new BAlert( B_TRANSLATE("Delete failed") ,
             present_failure("database", "db.error", "").text().c_str(), "OK");
         alert->Go();
         return;
@@ -3025,7 +3021,7 @@ void
 MainWindow::_HandleExportRequest()
 {
     if (active_session_id_.empty()) {
-        (new BAlert("Export Session", B_TRANSLATE("Open a session to export it."), "OK"))->Go();
+        (new BAlert( B_TRANSLATE("Export Session") , B_TRANSLATE("Open a session to export it."), "OK"))->Go();
         return;
     }
     // Captured before the panel opens: switching sessions while it is up
@@ -3035,8 +3031,8 @@ MainWindow::_HandleExportRequest()
         export_panel_ = new BFilePanel(B_SAVE_PANEL, new BMessenger(this),
                                        nullptr, B_FILE_NODE, false,
                                        new BMessage(MSG_EXPORT_SAVE));
-        export_panel_->SetButtonLabel(B_DEFAULT_BUTTON, "Export");
-        export_panel_->Window()->SetTitle("Export Session");
+        export_panel_->SetButtonLabel(B_DEFAULT_BUTTON, B_TRANSLATE("Export"));
+        export_panel_->Window()->SetTitle(B_TRANSLATE("Export Session"));
     }
     std::string name = "session.md";
     if (auto si = store_.get(export_session_id_))
@@ -3083,7 +3079,7 @@ MainWindow::_HandleExportDone(BMessage* msg)
         return;
     }
     const std::string r = reason ? reason : "write_failed";
-    (new BAlert("Export Session",
+    (new BAlert( B_TRANSLATE("Export Session") ,
         present_failure("export", r, "").text().c_str(), "OK"))->Go();
 }
 
@@ -3115,7 +3111,7 @@ MainWindow::_HandleCleanupRequest(BMessage* msg)
 
     std::vector<std::string> ids = store_.sessions_matching(filter);
     if (ids.empty()) {
-        BAlert* alert = new BAlert("Cleanup", "Nothing to clean up.", "OK");
+        BAlert* alert = new BAlert( B_TRANSLATE("Cleanup") , B_TRANSLATE("Nothing to clean up.") , "OK");
         alert->Go();
         return;
     }
@@ -3152,8 +3148,7 @@ MainWindow::_HandleCleanupRequest(BMessage* msg)
 
     // Cancel is the safe choice (default + Escape) — same shape as the
     // single-session delete confirmation.
-    BAlert* alert = new BAlert("Cleanup", text.String(),
-                               "Cancel", "Delete", nullptr,
+    BAlert* alert = new BAlert( B_TRANSLATE("Cleanup") , text.String(), B_TRANSLATE("Cancel") , B_TRANSLATE("Delete") , nullptr,
                                B_WIDTH_AS_USUAL, B_WARNING_ALERT);
     alert->SetDefaultButton(alert->ButtonAt(0));
     alert->SetShortcut(0, B_ESCAPE);
@@ -3190,7 +3185,7 @@ MainWindow::_HandleSessionsDeleted(BMessage* msg)
         text << "Could not delete " << failed << " session(s):\n\n"
              << (error ? error : "unknown error")
              << "\n\n" << deleted << " session(s) were deleted.";
-        BAlert* alert = new BAlert("Cleanup", text.String(), "OK");
+        BAlert* alert = new BAlert( B_TRANSLATE("Cleanup") , text.String(), "OK");
         alert->Go();
     }
 
@@ -3300,7 +3295,7 @@ MainWindow::_RebuildPermMenu()
     // Read toggle: live in Build and Plan — reads outside the project gate
     // and prompt in both. Chat has no read tool at all.
     if (build || plan) {
-        perm_read_item_ = new BMenuItem("Allow reads everywhere",
+        perm_read_item_ = new BMenuItem( B_TRANSLATE("Allow reads everywhere") ,
                                         new BMessage(MSG_PERM_TOGGLE_READ));
         perm_read_item_->SetMarked(perm_read_on_);
         perm_menu_->AddItem(perm_read_item_);
@@ -3324,14 +3319,14 @@ float
 MainWindow::_PermFieldWidth()
 {
     BMenuItem* bar = perm_field_->MenuItem();
-    bar->SetLabel("Auto-write");
+    bar->SetLabel(B_TRANSLATE("Auto-write"));
     BMenuBar* menu_bar = perm_field_->MenuBar();
     // Haiku's menu-bar MinSize adds the popup indicator a second time.
     menu_bar->SetExplicitMinSize(BSize(menu_bar->PreferredSize().width,
                                        B_SIZE_UNSET));
     perm_field_->InvalidateLayout();
     float width = perm_field_->MinSize().width;
-    bar->SetLabel("Standard");
+    bar->SetLabel(B_TRANSLATE("Standard"));
     perm_field_->InvalidateLayout();
     return width;
 }
@@ -3437,7 +3432,7 @@ MainWindow::_HandlePlanDecision(BMessage* msg)
             if (sid == active_session_id_) {
                 _RefreshModeButton();
                 _UpdateStatusStrip();
-                chat_view_->AppendSystem("Plan approved \xe2\x80\x94 switching to Build mode.");
+                chat_view_->AppendSystem(B_TRANSLATE("Plan approved \xe2\x80\x94 switching to Build mode."));
                 engine_running_ = true;
                 streaming_state_ = "thinking";
                 current_tool_name_.clear();
@@ -3446,7 +3441,7 @@ MainWindow::_HandlePlanDecision(BMessage* msg)
             engine_->continue_session(sid);
         } else {
             if (sid == active_session_id_) {
-                chat_view_->AppendSystem("Plan discarded \xe2\x80\x94 staying in Plan mode.");
+                chat_view_->AppendSystem(B_TRANSLATE("Plan discarded \xe2\x80\x94 staying in Plan mode."));
             }
         }
     }
@@ -3501,7 +3496,7 @@ MainWindow::_HandleBuildHookStart(BMessage* msg)
     msg->FindString("call_id", &call_id);
     if (!sid || sid != active_session_id_ || !call_id) return;
     build_call_id_ = call_id;
-    chat_view_->AppendSystem("build started…");
+    chat_view_->AppendSystem(B_TRANSLATE("build started…"));
     _UpdateStatusStrip();
 }
 
@@ -3522,7 +3517,7 @@ MainWindow::_HandleBuildHookResult(BMessage* msg)
     msg->FindInt32("exit_code", &exit_code);
 
     if (success) {
-        chat_view_->AppendSystem("build \xe2\x9c\x93");
+        chat_view_->AppendSystem(B_TRANSLATE("build \xe2\x9c\x93"));
     } else {
         char buf[48];
         snprintf(buf, sizeof(buf), "build \xe2\x9c\x97 (exit %d)", (int)exit_code);
@@ -3571,7 +3566,7 @@ MainWindow::_HandleCompaction(BMessage* msg)
                 current_context_tokens_ = (int)ctx;
         } else {
             chat_view_->AppendSystem(
-                "Compaction failed \xe2\x80\x94 full context retained.");
+                B_TRANSLATE("Compaction failed \xe2\x80\x94 full context retained."));
         }
     }
     _UpdateStatusStrip();
@@ -3664,10 +3659,9 @@ MainWindow::_SetMode(haicode::SessionMode next)
 
     if (next == haicode::SessionMode::Build
         && current != haicode::SessionMode::Build) {
-        BAlert* alert = new BAlert("Switch to Build Mode",
+        BAlert* alert = new BAlert( B_TRANSLATE("Switch to Build Mode") ,
             "Switch to Build mode?\n\n"
-            "Build mode allows file edits and shell commands.",
-            "Cancel", "Switch to Build", nullptr,
+            "Build mode allows file edits and shell commands.", B_TRANSLATE("Cancel") , B_TRANSLATE("Switch to Build") , nullptr,
             B_WIDTH_AS_USUAL, B_WARNING_ALERT);
         alert->SetShortcut(0, B_ESCAPE);
         int32 choice = alert->Go();

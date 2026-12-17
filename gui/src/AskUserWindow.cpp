@@ -16,6 +16,11 @@
 
 #include <cstdio>
 
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "AskUserWindow"
+
 static const uint32 kMsgRadioSelected = 'rdsL';
 static const uint32 kMsgSubmit = 'sbtm';
 static const uint32 kMsgCancel = 'cncl';
@@ -26,7 +31,7 @@ AskUserWindow::AskUserWindow(const BString& question,
                              const BString& call_id,
                              BMessenger reply_target)
     : BWindow(BRect(150, 150, 700, 500),
-              "Question",
+              B_TRANSLATE("Question"),
               B_TITLED_WINDOW,
               B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fQuestion(question)
@@ -72,16 +77,16 @@ AskUserWindow::AskUserWindow(const BString& question,
     otherMsg->AddInt32("option_index", options.size());
     fOtherRadio = new BRadioButton("Other:", otherMsg);
 
-    fOtherText = new BTextControl("other_text", "", "", nullptr);
+    fOtherText = new BTextControl("other_text", B_TRANSLATE("") , "", nullptr);
     fOtherText->SetExplicitMinSize(BSize(200, B_SIZE_UNSET));
 
     BGroupLayout* otherLayout = new BGroupLayout(B_HORIZONTAL, B_USE_SMALL_SPACING);
     otherLayout->AddView(fOtherRadio);
     otherLayout->AddView(fOtherText, 1.0f);
 
-    BButton* submitBtn = new BButton("submit", "Submit", new BMessage(kMsgSubmit));
+    BButton* submitBtn = new BButton("submit", B_TRANSLATE("Submit") , new BMessage(kMsgSubmit));
     submitBtn->MakeDefault(true);
-    BButton* cancelBtn = new BButton("cancel", "Cancel", new BMessage(kMsgCancel));
+    BButton* cancelBtn = new BButton("cancel", B_TRANSLATE("Cancel") , new BMessage(kMsgCancel));
 
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
         .SetInsets(B_USE_WINDOW_INSETS)

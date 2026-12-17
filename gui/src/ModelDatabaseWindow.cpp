@@ -26,6 +26,11 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "ModelDatabaseWindow"
+
 namespace {
 
 const uint32 kFilterChanged = 'mdFl';
@@ -223,11 +228,11 @@ ModelDbEditWindow::ModelDbEditWindow(BMessenger target, const std::string& key,
         return user.pricing ? fmt_price((*user.pricing).*field) : std::string();
     };
 
-    key_ = new BTextControl("key", "Model ID or prefix:", key.c_str(), nullptr);
+    key_ = new BTextControl("key", B_TRANSLATE("Model ID or prefix:") , key.c_str(), nullptr);
     key_->SetEnabled(adding);
-    context_ = new BTextControl("context", "Context window:",
+    context_ = new BTextControl("context", B_TRANSLATE("Context window:") ,
                                 num(user.context).c_str(), nullptr);
-    max_out_ = new BTextControl("max_out", "Max output:",
+    max_out_ = new BTextControl("max_out", B_TRANSLATE("Max output:") ,
                                 num(user.max_output).c_str(), nullptr);
 
     if (user.vision) vision_value_ = *user.vision ? "yes" : "no";
@@ -249,13 +254,13 @@ ModelDbEditWindow::ModelDbEditWindow(BMessenger target, const std::string& key,
         vision_menu->AddItem(item);
         if (vision_value_ == v.value) item->SetMarked(true);
     }
-    auto* vision_field = new BMenuField("vision_field", "Vision:", vision_menu);
+    auto* vision_field = new BMenuField("vision_field", B_TRANSLATE("Vision:") , vision_menu);
 
-    in_ = new BTextControl("in", "Input $/1M:", price(&haicode::ModelPricing::input).c_str(), nullptr);
-    out_ = new BTextControl("out", "Output $/1M:", price(&haicode::ModelPricing::output).c_str(), nullptr);
-    cache_read_ = new BTextControl("cache_read", "Cache read $/1M:",
+    in_ = new BTextControl("in", B_TRANSLATE("Input $/1M:") , price(&haicode::ModelPricing::input).c_str(), nullptr);
+    out_ = new BTextControl("out", B_TRANSLATE("Output $/1M:") , price(&haicode::ModelPricing::output).c_str(), nullptr);
+    cache_read_ = new BTextControl("cache_read", B_TRANSLATE("Cache read $/1M:") ,
                                    price(&haicode::ModelPricing::cache_read).c_str(), nullptr);
-    cache_write_ = new BTextControl("cache_write", "Cache write $/1M:",
+    cache_write_ = new BTextControl("cache_write", B_TRANSLATE("Cache write $/1M:") ,
                                     price(&haicode::ModelPricing::cache_write).c_str(), nullptr);
 
     BFont small(*be_plain_font);
@@ -274,9 +279,9 @@ ModelDbEditWindow::ModelDbEditWindow(BMessenger target, const std::string& key,
         "(cache prices default to 0) and replaces any built-in tier ladder.");
     help->SetFont(&small);
 
-    auto* save = new BButton("save", "OK", new BMessage(kBtnSave));
+    auto* save = new BButton("save", B_TRANSLATE("OK") , new BMessage(kBtnSave));
     save->MakeDefault(true);
-    auto* cancel = new BButton("cancel", "Cancel", new BMessage(B_QUIT_REQUESTED));
+    auto* cancel = new BButton("cancel", B_TRANSLATE("Cancel") , new BMessage(B_QUIT_REQUESTED));
 
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
         .SetInsets(B_USE_WINDOW_INSETS)
@@ -326,7 +331,7 @@ ModelDbEditWindow::_Collect(BMessage& out)
         error = "Enter at least one value to override.";
 
     if (!error.empty()) {
-        BAlert* alert = new BAlert("Model entry", error.c_str(), "OK",
+        BAlert* alert = new BAlert( B_TRANSLATE("Model entry") , error.c_str(), B_TRANSLATE("OK") ,
                                    nullptr, nullptr, B_WIDTH_AS_USUAL,
                                    B_WARNING_ALERT);
         alert->Go();
@@ -376,14 +381,14 @@ ModelDbEditWindow::MessageReceived(BMessage* msg)
 
 ModelDatabaseWindow::ModelDatabaseWindow(const std::string& config_path,
                                          BMessenger app)
-    : BWindow(BRect(120, 100, 1080, 640), "Model Database",
+    : BWindow(BRect(120, 100, 1080, 640), B_TRANSLATE("Model Database"),
               B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS)
     , config_path_(config_path)
     , app_(app)
 {
-    filter_ = new BTextControl("filter", "Search:", "", nullptr);
+    filter_ = new BTextControl("filter", B_TRANSLATE("Search:") , "", nullptr);
     filter_->SetModificationMessage(new BMessage(kFilterChanged));
-    mine_only_ = new BCheckBox("mine_only", "Only my entries",
+    mine_only_ = new BCheckBox("mine_only", B_TRANSLATE("Only my entries") ,
                                new BMessage(kMineToggled));
 
     // Fixed-width font so the columns line up; set before any item is
@@ -415,15 +420,15 @@ ModelDatabaseWindow::ModelDatabaseWindow(const std::string& config_path,
     legend->SetFont(&small);
     legend->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
 
-    status_ = new BStringView("status", "");
+    status_ = new BStringView("status", B_TRANSLATE("") );
     status_->SetFont(&small);
     status_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
 
     auto* add = new BButton("add", "Add" B_UTF8_ELLIPSIS, new BMessage(kBtnAdd));
     edit_btn_ = new BButton("edit", "Edit" B_UTF8_ELLIPSIS, new BMessage(kBtnEdit));
-    revert_btn_ = new BButton("revert", "Revert to Built-in",
+    revert_btn_ = new BButton("revert", B_TRANSLATE("Revert to Built-in") ,
                               new BMessage(kBtnRevert));
-    auto* close = new BButton("close", "Close", new BMessage(B_QUIT_REQUESTED));
+    auto* close = new BButton("close", B_TRANSLATE("Close") , new BMessage(B_QUIT_REQUESTED));
 
     // BStringItem draws its text one label-spacing in from the item frame,
     // inside the scroll view's 2 px fancy border: indent the header to match.
@@ -568,8 +573,7 @@ ModelDatabaseWindow::_ApplyEntry(BMessage* msg)
         BString text;
         text << "You already have an entry for \"" << key.c_str()
              << "\". Replace it with the values you just entered?";
-        BAlert* alert = new BAlert("Model Database", text.String(),
-                                   "Cancel", "Replace", nullptr,
+        BAlert* alert = new BAlert( B_TRANSLATE("Model Database") , text.String(), B_TRANSLATE("Cancel") , B_TRANSLATE("Replace") , nullptr,
                                    B_WIDTH_AS_USUAL, B_WARNING_ALERT);
         alert->SetShortcut(0, B_ESCAPE);
         if (alert->Go() != 1) return;
@@ -596,8 +600,7 @@ ModelDatabaseWindow::_RevertSelected()
         text << "No built-in entry covers this model: it will be unknown "
                 "again (no context meter or auto-compaction, no cost "
                 "tracking, treated as text-only).";
-    BAlert* alert = new BAlert("Model Database", text.String(),
-                               "Cancel", "Revert", nullptr,
+    BAlert* alert = new BAlert( B_TRANSLATE("Model Database") , text.String(), B_TRANSLATE("Cancel") , B_TRANSLATE("Revert") , nullptr,
                                B_WIDTH_AS_USUAL, B_WARNING_ALERT);
     alert->SetShortcut(0, B_ESCAPE);
     if (alert->Go() != 1) return;

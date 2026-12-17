@@ -13,6 +13,11 @@
 
 #include <string>
 
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "PermissionWindow"
+
 namespace {
 
 constexpr int32 kDecisionDeny = 0;
@@ -54,14 +59,14 @@ PermissionWindow::PermissionWindow(const haicode::PermissionRequest& req,
                                    const std::string& session_label,
                                    const std::string& build_command,
                                    BMessenger notify_target)
-    : BWindow(BRect(150, 150, 640, 560), "Permission Request",
+    : BWindow(BRect(150, 150, 640, 560), B_TRANSLATE("Permission Request"),
               B_TITLED_WINDOW,
               B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , notify_target_(notify_target)
     , request_id_(req.id)
     , session_id_(req.session_id)
 {
-    BStringView* header = new BStringView("header", "Permission required");
+    BStringView* header = new BStringView("header", B_TRANSLATE("Permission required") );
     BFont bold(be_bold_font);
     bold.SetSize(14.0f);
     header->SetFont(&bold);
@@ -185,11 +190,10 @@ PermissionWindow::PermissionWindow(const haicode::PermissionRequest& req,
     BScrollView* input_scroll = new BScrollView("input_scroll", input_view,
                                                 0, false, true, B_FANCY_BORDER);
 
-    auto* deny = new BButton("deny", "Deny", new BMessage(kBtnDeny));
-    auto* allow_once = new BButton("allow_once", "Allow Once",
+    auto* deny = new BButton("deny", B_TRANSLATE("Deny") , new BMessage(kBtnDeny));
+    auto* allow_once = new BButton("allow_once", B_TRANSLATE("Allow Once") ,
                                    new BMessage(kBtnAllowOnce));
-    auto* allow_session = new BButton("allow_session",
-        "Allow This Target for This Session",
+    auto* allow_session = new BButton("allow_session", B_TRANSLATE("Allow This Target for This Session") ,
         new BMessage(kBtnAllowSession));
 
     // An exact session grant on the working directory itself would cover

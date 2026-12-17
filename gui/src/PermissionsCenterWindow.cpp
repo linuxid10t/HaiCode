@@ -26,6 +26,11 @@
 
 #include <chrono>
 
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "PermissionsCenterWindow"
+
 namespace {
 
 // Center-internal message ids
@@ -95,7 +100,7 @@ PermissionsCenterWindow::PermissionsCenterWindow(
         const std::string& project_policy_path,
         const std::string& project_dir,
         BMessenger notify_target)
-    : BWindow(BRect(120, 120, 780, 640), "Permissions",
+    : BWindow(BRect(120, 120, 780, 640), B_TRANSLATE("Permissions"),
               B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS)
     , gate_(gate)
     , broker_(broker)
@@ -113,21 +118,18 @@ PermissionsCenterWindow::PermissionsCenterWindow(
     session_menu_ = new BPopUpMenu("session");
     session_menu_->SetRadioMode(true);
     session_menu_->SetLabelFromMarked(true);
-    session_field_ = new BMenuField("session_field", "Session:", session_menu_);
+    session_field_ = new BMenuField("session_field", B_TRANSLATE("Session:") , session_menu_);
 
-    mode_view_ = new BStringView("mode", "Mode: -");
-    dir_view_ = new BStringView("dir", "Directory: -");
+    mode_view_ = new BStringView("mode", B_TRANSLATE("Mode: -") );
+    dir_view_ = new BStringView("dir", B_TRANSLATE("Directory: -") );
     mode_view_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
     dir_view_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
 
-    auto_writes_chk_ = new BCheckBox("auto_writes",
-        "Automatically allow writes",
+    auto_writes_chk_ = new BCheckBox("auto_writes", B_TRANSLATE("Automatically allow writes") ,
         new BMessage(MSG_PERM_TOGGLE_AUTO));
-    read_outside_chk_ = new BCheckBox("read_outside",
-        "Allow reads everywhere",
+    read_outside_chk_ = new BCheckBox("read_outside", B_TRANSLATE("Allow reads everywhere") ,
         new BMessage(MSG_PERM_TOGGLE_READ));
-    bypass_chk_ = new BCheckBox("bypass",
-        "Bypass permission prompts",
+    bypass_chk_ = new BCheckBox("bypass", B_TRANSLATE("Bypass permission prompts") ,
         new BMessage(MSG_PERM_TOGGLE_BYPASS));
     toggle_note_ = new BStringView("toggle_note",
         "These apply to this session only and are restored when it reopens.\n"
@@ -140,20 +142,19 @@ PermissionsCenterWindow::PermissionsCenterWindow(
     pending_list_ = new BListView("pending", B_SINGLE_SELECTION_LIST);
     auto* pending_scroll = new BScrollView("pending_scroll", pending_list_,
                                            0, false, true, B_FANCY_BORDER);
-    pending_allow_btn_ = new BButton("pending_allow", "Approve",
+    pending_allow_btn_ = new BButton("pending_allow", B_TRANSLATE("Approve") ,
                                      new BMessage(MSG_PERM_PENDING_ALLOW));
-    pending_deny_btn_ = new BButton("pending_deny", "Deny",
+    pending_deny_btn_ = new BButton("pending_deny", B_TRANSLATE("Deny") ,
                                     new BMessage(MSG_PERM_PENDING_DENY));
 
     grant_list_ = new BListView("grants", B_SINGLE_SELECTION_LIST);
     auto* grant_scroll = new BScrollView("grant_scroll", grant_list_,
                                          0, false, true, B_FANCY_BORDER);
-    revoke_btn_ = new BButton("revoke", "Revoke",
+    revoke_btn_ = new BButton("revoke", B_TRANSLATE("Revoke") ,
                               new BMessage(MSG_PERM_REVOKE));
-    revoke_all_btn_ = new BButton("revoke_all", "Revoke All",
+    revoke_all_btn_ = new BButton("revoke_all", B_TRANSLATE("Revoke All") ,
                                   new BMessage(MSG_PERM_REVOKE_ALL));
-    grant_note_ = new BStringView("grant_note",
-        "Temporary grants last until revoked or HaiCode exits.");
+    grant_note_ = new BStringView("grant_note", B_TRANSLATE("Temporary grants last until revoked or HaiCode exits.") );
     grant_note_->SetFont(&small);
     grant_note_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
 
@@ -169,7 +170,7 @@ PermissionsCenterWindow::PermissionsCenterWindow(
         .Add(bypass_chk_)
         .Add(toggle_note_)
         .AddStrut(B_USE_SMALL_SPACING)
-        .Add(new BStringView("pending_hdr", "Waiting for approval:"))
+        .Add(new BStringView("pending_hdr", B_TRANSLATE("Waiting for approval:") ))
         .Add(pending_scroll)
         .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING)
             .Add(pending_allow_btn_)
@@ -177,7 +178,7 @@ PermissionsCenterWindow::PermissionsCenterWindow(
             .AddGlue()
         .End()
         .AddStrut(B_USE_SMALL_SPACING)
-        .Add(new BStringView("grant_hdr", "Temporary grants (this session):"))
+        .Add(new BStringView("grant_hdr", B_TRANSLATE("Temporary grants (this session):") ))
         .Add(grant_scroll)
         .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING)
             .Add(revoke_btn_)
@@ -192,34 +193,34 @@ PermissionsCenterWindow::PermissionsCenterWindow(
     policy_source_menu_->SetRadioMode(true);
     policy_source_menu_->SetLabelFromMarked(true);
     {
-        auto* g = new BMenuItem("Global configuration",
+        auto* g = new BMenuItem( B_TRANSLATE("Global configuration") ,
                                 new BMessage(kPolicySourceSelected));
         g->Message()->AddBool("project", false);
-        auto* p = new BMenuItem("Loaded project configuration",
+        auto* p = new BMenuItem( B_TRANSLATE("Loaded project configuration") ,
                                 new BMessage(kPolicySourceSelected));
         p->Message()->AddBool("project", true);
         policy_source_menu_->AddItem(g);
         policy_source_menu_->AddItem(p);
         g->SetMarked(true);
     }
-    policy_source_field_ = new BMenuField("source_field", "Source:",
+    policy_source_field_ = new BMenuField("source_field", B_TRANSLATE("Source:") ,
                                           policy_source_menu_);
 
-    policy_path_view_ = new BStringView("policy_path", "");
+    policy_path_view_ = new BStringView("policy_path", B_TRANSLATE("") );
     policy_path_view_->SetFont(&small);
     policy_path_view_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
 
     rules_list_ = new BListView("rules", B_SINGLE_SELECTION_LIST);
     auto* rules_scroll = new BScrollView("rules_scroll", rules_list_,
                                          0, false, true, B_FANCY_BORDER);
-    rule_add_btn_ = new BButton("rule_add", "Add", new BMessage(kBtnRuleAdd));
-    rule_edit_btn_ = new BButton("rule_edit", "Edit", new BMessage(kBtnRuleEdit));
-    rule_remove_btn_ = new BButton("rule_remove", "Remove",
+    rule_add_btn_ = new BButton("rule_add", B_TRANSLATE("Add") , new BMessage(kBtnRuleAdd));
+    rule_edit_btn_ = new BButton("rule_edit", B_TRANSLATE("Edit") , new BMessage(kBtnRuleEdit));
+    rule_remove_btn_ = new BButton("rule_remove", B_TRANSLATE("Remove") ,
                                    new BMessage(kBtnRuleRemove));
-    rule_up_btn_ = new BButton("rule_up", "Move Up", new BMessage(kBtnRuleUp));
-    rule_down_btn_ = new BButton("rule_down", "Move Down",
+    rule_up_btn_ = new BButton("rule_up", B_TRANSLATE("Move Up") , new BMessage(kBtnRuleUp));
+    rule_down_btn_ = new BButton("rule_down", B_TRANSLATE("Move Down") ,
                                  new BMessage(kBtnRuleDown));
-    policy_save_btn_ = new BButton("policy_save", "Save",
+    policy_save_btn_ = new BButton("policy_save", B_TRANSLATE("Save") ,
                                    new BMessage(kBtnPolicySave));
 
     policy_note_ = new BStringView("policy_note",
@@ -230,8 +231,8 @@ PermissionsCenterWindow::PermissionsCenterWindow(
     policy_note_->SetFont(&small);
     policy_note_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
 
-    inspect_tool_ = new BTextControl("inspect_tool", "Tool:", "bash", nullptr);
-    inspect_input_ = new BTextControl("inspect_input", "Input JSON:",
+    inspect_tool_ = new BTextControl("inspect_tool", B_TRANSLATE("Tool:") , "bash", nullptr);
+    inspect_input_ = new BTextControl("inspect_input", B_TRANSLATE("Input JSON:") ,
                                       R"({"command": "/bin/true"})", nullptr);
     inspect_result_ = new BTextView("inspect_result");
     inspect_result_->MakeEditable(false);
@@ -239,7 +240,7 @@ PermissionsCenterWindow::PermissionsCenterWindow(
     inspect_result_->SetViewColor(ui_color(B_PANEL_BACKGROUND_COLOR));
     inspect_result_->SetLowColor(ui_color(B_PANEL_BACKGROUND_COLOR));
     inspect_result_->SetExplicitMinSize(BSize(B_SIZE_UNSET, 44));
-    auto* inspect_btn = new BButton("inspect", "Inspect",
+    auto* inspect_btn = new BButton("inspect", B_TRANSLATE("Inspect") ,
                                     new BMessage(kBtnInspect));
 
     auto* policy_tab = new BView("policy_tab", B_SUPPORTS_LAYOUT);
@@ -259,8 +260,7 @@ PermissionsCenterWindow::PermissionsCenterWindow(
         .End()
         .Add(policy_note_)
         .AddStrut(B_USE_SMALL_SPACING)
-        .Add(new BStringView("inspect_hdr",
-                             "Operation inspector (no execution, no prompt):"))
+        .Add(new BStringView("inspect_hdr", B_TRANSLATE("Operation inspector (no execution, no prompt):") ))
         .Add(inspect_tool_)
         .Add(inspect_input_)
         .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING)
@@ -292,9 +292,9 @@ PermissionsCenterWindow::PermissionsCenterWindow(
     tabs->AddTab(session_tab);
     tabs->AddTab(policy_tab);
     tabs->AddTab(activity_tab);
-    tabs->TabAt(0)->SetLabel("Session");
-    tabs->TabAt(1)->SetLabel("Policies");
-    tabs->TabAt(2)->SetLabel("Activity");
+    tabs->TabAt(0)->SetLabel(B_TRANSLATE("Session"));
+    tabs->TabAt(1)->SetLabel(B_TRANSLATE("Policies"));
+    tabs->TabAt(2)->SetLabel(B_TRANSLATE("Activity"));
 
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
         .SetInsets(B_USE_WINDOW_INSETS)
@@ -480,12 +480,11 @@ PermissionsCenterWindow::_OnToggle(uint32 what, bool on)
     if (selected_session_.empty()) return;
 
     if (what == MSG_PERM_TOGGLE_BYPASS && on) {
-        BAlert* confirm = new BAlert("Bypass permissions",
+        BAlert* confirm = new BAlert( B_TRANSLATE("Bypass permissions") ,
             "Allow every tool call in this session without asking?\n"
             "This is not a sandbox: mode and offline restrictions still "
             "apply, and file writes, shell commands, and network access "
-            "will all run unprompted.",
-            "Cancel", "Enable", nullptr, B_WIDTH_AS_USUAL,
+            "will all run unprompted.", B_TRANSLATE("Cancel") , B_TRANSLATE("Enable") , nullptr, B_WIDTH_AS_USUAL,
             B_WARNING_ALERT);
         confirm->SetShortcut(0, B_ESCAPE);
         if (confirm->Go() == 0) {

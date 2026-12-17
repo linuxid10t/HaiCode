@@ -50,12 +50,17 @@
 
 #include <unistd.h>
 
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "HaiCodeApp"
+
 void
 HaiCodeApp::AboutRequested()
 {
     std::string text = std::string("HaiCode ") + kHaiCodeVersion + "\n\n"
         + kHaiCodeCopyright + "\nMIT License";
-    (new BAlert("About HaiCode", text.c_str(), "OK"))->Go(nullptr);
+    (new BAlert( B_TRANSLATE("About HaiCode") , text.c_str(), "OK"))->Go(nullptr);
 }
 
 
@@ -129,7 +134,7 @@ HaiCodeApp::ReadyToRun()
     // constructor) before any setup; the saved-directory/CWD fallback is
     // already in place.
     if (!startup_arg_warning_.empty()) {
-        BAlert* alert = new BAlert("Project directory",
+        BAlert* alert = new BAlert( B_TRANSLATE("Project directory") ,
                                    startup_arg_warning_.c_str(), "OK");
         alert->Go();
         startup_arg_warning_.clear();
@@ -141,7 +146,7 @@ HaiCodeApp::ReadyToRun()
     BPath settings_path;
     if (find_directory(B_USER_SETTINGS_DIRECTORY, &settings_path, true) != B_OK) {
         fprintf(stderr, "[haiicode] cannot locate the settings directory\n");
-        BAlert* alert = new BAlert("Error",
+        BAlert* alert = new BAlert( B_TRANSLATE("Error") ,
             present_failure("config", "config.no_settings_dir", "").text().c_str(), "Quit");
         alert->Go();
         Quit();
@@ -154,7 +159,7 @@ HaiCodeApp::ReadyToRun()
     if (dir_error) {
         fprintf(stderr, "[haiicode] cannot create %s: %s\n", settings_path.Path(),
                 dir_error.message().c_str());
-        BAlert* alert = new BAlert("Error",
+        BAlert* alert = new BAlert( B_TRANSLATE("Error") ,
             present_failure("config", "config.settings_dir", "").text().c_str(), "Quit");
         alert->Go();
         Quit();
@@ -183,7 +188,7 @@ HaiCodeApp::ReadyToRun()
         db_->migrate();
     } catch (const std::exception& e) {
         fprintf(stderr, "[haiicode] cannot open %s: %s\n", db_path.Path(), e.what());
-        BAlert* alert = new BAlert("Error",
+        BAlert* alert = new BAlert( B_TRANSLATE("Error") ,
             present_failure("database", "db.open_failed", "").text().c_str(), "Quit");
         alert->Go();
         Quit();
@@ -489,7 +494,7 @@ HaiCodeApp::MessageReceived(BMessage* msg)
                 status_t result = be_roster->Launch(&ref);
                 if (result == B_OK || result == B_ALREADY_RUNNING) break;
             }
-            (new BAlert("Documentation", "Could not open README.md beside HaiCode.", "OK"))->Go(nullptr);
+            (new BAlert( B_TRANSLATE("Documentation") , B_TRANSLATE("Could not open README.md beside HaiCode.") , "OK"))->Go(nullptr);
             break;
         }
         case MSG_SAVE_FRAME: {
@@ -1003,8 +1008,7 @@ HaiCodeApp::_MaybePromptProjectTrust()
          << "\n\nwants to enable:\n\n"
          << last_trust_.summary.c_str()
          << "\nUntil the project is trusted, these settings are ignored.";
-    BAlert* alert = new BAlert("Project trust", text.String(),
-                               "Don't Trust", "Trust", nullptr,
+    BAlert* alert = new BAlert( B_TRANSLATE("Project trust") , text.String(), B_TRANSLATE("Don't Trust") , B_TRANSLATE("Trust") , nullptr,
                                B_WIDTH_AS_USUAL, B_WARNING_ALERT);
     alert->SetShortcut(0, B_ESCAPE);
     if (alert->Go() != 1)
@@ -1049,8 +1053,7 @@ HaiCodeApp::_ConfirmDisruptiveChange(const char* what)
          << "\n\nInterrupt them and apply anyway?";
     // Cancel is the safe choice: Escape and the default button leave the app,
     // the window, the DB, and the config files completely unchanged.
-    BAlert* alert = new BAlert("Running sessions", text.String(),
-                               "Cancel", "Interrupt and Apply", nullptr,
+    BAlert* alert = new BAlert( B_TRANSLATE("Running sessions") , text.String(), B_TRANSLATE("Cancel") , B_TRANSLATE("Interrupt and Apply") , nullptr,
                                B_WIDTH_AS_USUAL, B_WARNING_ALERT);
     alert->SetShortcut(0, B_ESCAPE);
     return alert->Go() == 1;

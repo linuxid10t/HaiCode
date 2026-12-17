@@ -15,18 +15,23 @@
 
 #include <string>
 
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "PlanReviewWindow"
+
 PlanReviewWindow::PlanReviewWindow(const std::string& plan_markdown,
                                    const std::string& plan_path,
                                    const std::string& session_id,
                                    BMessenger reply_target)
     : BWindow(BRect(150, 150, 950, 750),
-              "Plan Review",
+              B_TRANSLATE("Plan Review"),
               B_TITLED_WINDOW,
               B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , reply_target_(reply_target)
     , session_id_(session_id)
 {
-    BStringView* header = new BStringView("header", "Proposed Plan");
+    BStringView* header = new BStringView("header", B_TRANSLATE("Proposed Plan") );
     BFont bold_font(be_bold_font);
     bold_font.SetSize(16.0f);
     header->SetFont(&bold_font);
@@ -67,12 +72,12 @@ PlanReviewWindow::PlanReviewWindow(const std::string& plan_markdown,
 
     BMessage* approve_msg = new BMessage(MSG_PLAN_DECISION);
     approve_msg->AddBool("approved", true);
-    BButton* approve_btn = new BButton("approve", "Approve \xe2\x9c\x93", approve_msg);
+    BButton* approve_btn = new BButton("approve", B_TRANSLATE("Approve \xe2\x9c\x93") , approve_msg);
     approve_btn->MakeDefault(true);
 
     BMessage* discard_msg = new BMessage(MSG_PLAN_DECISION);
     discard_msg->AddBool("approved", false);
-    BButton* discard_btn = new BButton("discard", "Discard", discard_msg);
+    BButton* discard_btn = new BButton("discard", B_TRANSLATE("Discard") , discard_msg);
 
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
         .SetInsets(B_USE_WINDOW_INSETS)

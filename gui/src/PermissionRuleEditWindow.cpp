@@ -10,6 +10,11 @@
 #include <StringView.h>
 #include <TextControl.h>
 
+#include <Catalog.h>
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "PermissionRuleEditWindow"
+
 namespace {
 const uint32 kBtnSave = 'rSve';
 }
@@ -17,14 +22,14 @@ const uint32 kBtnSave = 'rSve';
 PermissionRuleEditWindow::PermissionRuleEditWindow(BMessenger target,
                                                    const haicode::PermissionRule& rule,
                                                    int index)
-    : BWindow(BRect(200, 200, 560, 360), "Permission Rule",
+    : BWindow(BRect(200, 200, 560, 360), B_TRANSLATE("Permission Rule"),
               B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , target_(target)
     , index_(index)
 {
-    auto* action_field = new BTextControl("action", "Action pattern:",
+    auto* action_field = new BTextControl("action", B_TRANSLATE("Action pattern:") ,
                                           rule.action.c_str(), nullptr);
-    auto* resource_field = new BTextControl("resource", "Resource pattern:",
+    auto* resource_field = new BTextControl("resource", B_TRANSLATE("Resource pattern:") ,
                                             rule.resource.c_str(), nullptr);
 
     auto* effect_menu = new BPopUpMenu("effect");
@@ -42,7 +47,7 @@ PermissionRuleEditWindow::PermissionRuleEditWindow(BMessenger target,
         effect_menu->AddItem(item);
         if (current == e.value) item->SetMarked(true);
     }
-    auto* effect_field = new BMenuField("effect_field", "Effect:", effect_menu);
+    auto* effect_field = new BMenuField("effect_field", B_TRANSLATE("Effect:") , effect_menu);
 
     auto* syntax = new BStringView("syntax",
         "Patterns use shell globbing (* and ?). Within one source, the LAST\n"
@@ -54,9 +59,9 @@ PermissionRuleEditWindow::PermissionRuleEditWindow(BMessenger target,
     small.SetSize(10.0f);
     syntax->SetFont(&small);
 
-    auto* save = new BButton("save", "OK", new BMessage(kBtnSave));
+    auto* save = new BButton("save", B_TRANSLATE("OK") , new BMessage(kBtnSave));
     save->MakeDefault(true);
-    auto* cancel = new BButton("cancel", "Cancel", new BMessage(B_QUIT_REQUESTED));
+    auto* cancel = new BButton("cancel", B_TRANSLATE("Cancel") , new BMessage(B_QUIT_REQUESTED));
 
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
         .SetInsets(B_USE_WINDOW_INSETS)
