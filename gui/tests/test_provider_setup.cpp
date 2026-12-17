@@ -4,6 +4,7 @@
 // must never be asked to set up again; a truly empty configuration must.
 
 #include "ProviderSetup.h"
+#include "SetupWindowState.h"
 
 #include <haicode/codex_auth.h>
 #include <haicode/util.h>
@@ -41,7 +42,28 @@ private:
     bool had_ = false;
 };
 
+static void check_setup_state() {
+    for (auto type : {"anthropic", "openrouter", "openai", "chatgpt", "ollama",
+                      "vllm", "lmstudio", "llamacpp"}) {
+        std::string name(type);
+        auto basic = setup::visible_fields(type, false);
+        auto full = setup::visible_fields(type, true);
+        CHECK(!basic.id && full.id, name);
+        CHECK(basic.oauth == (name == "chatgpt") && basic.oauth == full.oauth, name);
+        CHECK(full.key == !full.oauth && full.url == !full.oauth, name);
+        CHECK(basic.key == (name == "anthropic" || name == "openrouter" || name == "openai"), name);
+        CHECK(basic.url == (name != "anthropic" && name != "openrouter" && !basic.oauth), name);
+    }
+    using setup::selected_model;
+    CHECK(selected_model(false, "old", "").empty(), "empty menu");
+    CHECK(selected_model(false, "old", "live") == "live", "ignore hidden manual ID");
+    CHECK(selected_model(true, " \t", "live").empty(), "empty manual ID");
+    CHECK(selected_model(true, " custom ", "live") == "custom", "manual override");
+    CHECK(selected_model(true, "custom", "") == "custom", "manual without discovery");
+}
+
 int main() {
+    check_setup_state();
     EnvGuard anth("ANTHROPIC_API_KEY"), openai("OPENAI_API_KEY");
     anth.clear();
     openai.clear();

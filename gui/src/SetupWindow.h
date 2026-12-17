@@ -42,6 +42,13 @@ private:
     void _Finish();
     void _SetStatus(const std::string& text);
 
+    void _UpdateFields();
+    void _UpdateModel();
+    std::string _SelectedModel() const;
+    void _Fit();
+    class BCheckBox* advanced_ = nullptr;
+    class BCheckBox* manual_ = nullptr;
+    std::string current_type_;
     BMessenger app_;
     BTextControl* id_field_    = nullptr;
     BTextControl* key_field_   = nullptr;
@@ -50,15 +57,12 @@ private:
     BMenuField*   type_field_  = nullptr;
     BPopUpMenu*   model_popup_ = nullptr;
     BMenuField*   model_menu_  = nullptr;
-    BStringView*  url_hint_    = nullptr;
-    BStringView*  status_      = nullptr;
+    class BTextView* status_   = nullptr;
     BStringView*  oauth_status_ = nullptr;
     BButton*      oauth_btn_   = nullptr;
     BButton*      test_btn_    = nullptr;
     BButton*      finish_btn_  = nullptr;
 
-    bool oauth_visible_ = false;
-    bool key_visible_   = true;
     bool models_live_   = false;
     std::thread worker_;
     std::shared_ptr<haicode::Provider> draft_;

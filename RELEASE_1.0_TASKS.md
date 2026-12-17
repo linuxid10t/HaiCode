@@ -47,9 +47,9 @@ reboot: on this machine the stock `curl` CLI (8.22.0-3, one process per
 request) failed 15/60 and then 24/40 connects to a local HTTP server, in
 bursts, while raw-socket connects — blocking, non-blocking, sequential, and a
 full accept + HTTP exchange — were 0/60, 0/200, 0/200 over the same period, and
-`curl` to a remote host was 0/24. The fault is therefore in libcurl's loopback
-path on Haiku, not in HaiCode or the harness; only localhost providers
-(LM Studio, Ollama, llama.cpp) are exposed. `test_web_tools` is hit through
+`curl` to a remote host was 0/24. This reproduces the symptom outside HaiCode
+and its harness. Localhost providers (LM Studio, Ollama, llama.cpp) may also
+be affected. `test_web_tools` is hit through
 the same path: a refused connect yields an empty body, and `web_extract`
 reports `success:true` with "no extractable content (empty response)", so the
 suite shows it as a `max_chars`/`truncated` CHECK rather than a connection
@@ -60,8 +60,16 @@ one-shot helpers), and the body-cap server's post-abort `send()` raised
 SIGPIPE — signal **7** on Haiku — killing the whole run. Every accept now goes
 through `accept_bounded()`, `main` ignores SIGPIPE as `test_web_tools` already
 did, and the concurrent-streams case connects its two servers in sequence while
-releasing both bodies together. A green full run now takes a few attempts at
-most; keep recording the attempts.
+releasing both bodies together.
+
+**Setup rework verification (2026-12-17).** Release passed 53/54; only
+`test_http_client` failed. In the development build, `test_web_tools` passed
+on retry but `test_http_client` still failed. In a separate Python socket
+check, one of five loopback attempts reported `connect_ex()` success while
+`select()` saw no incoming connection within two seconds. This check used
+neither HaiCode nor libcurl. The symptoms are reproducible externally, but
+the exact cause remains open; this does not establish that every HTTP test
+failure has the same cause.
 
 | Phase | Task | Status |
 |---|---|---|

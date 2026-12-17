@@ -114,6 +114,13 @@ make -C build haicode-gui
 make -C build test_db
 ```
 
+**Known Haiku loopback issue:** `test_http_client` and `test_web_tools` can
+intermittently report connection failures or empty responses. Similar failures
+have occurred outside HaiCode with stock `curl` and Python sockets (a client
+`connect()` succeeding while the listener never sees the connection). The exact
+cause is unresolved. Run `ctest --test-dir build --rerun-failed --output-on-failure`
+once and investigate persistent failures rather than assuming they are external.
+
 The build type defaults to `RelWithDebInfo` when none is specified.
 
 `-j$(nproc)` sizes the job count to the CPUs actually available to the process
