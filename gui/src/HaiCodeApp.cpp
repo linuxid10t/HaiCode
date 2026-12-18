@@ -672,7 +672,12 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             break;
         }
         case MSG_SHOW_SETTINGS: {
-            SettingsWindow* win = new SettingsWindow(config_, BMessenger(this),
+            // The build command field shows what the project file holds, not
+            // the trust-stripped merge: an untrusted command must not reopen
+            // as an empty field that the next save then erases.
+            haicode::AppConfig shown = config_;
+            shown.build_command = haicode::project_build_command(project_dir_);
+            SettingsWindow* win = new SettingsWindow(shown, BMessenger(this),
                 project_dir_, global_layer_.values.start_new_session);
             win->Show();
             break;
@@ -1050,16 +1055,21 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             }
             // The build hook is project-scoped: it lives in the project's own
             // .haicode/config.json (erase-when-empty), never the global file.
-            save_config_at(haicode::project_config_path(project_dir_),
-                "the build command",
-                [project_build_command](nlohmann::json& j) {
-                    if (!project_build_command.empty())
-                        j["build_command"] = project_build_command;
-                    else
-                        j.erase("build_command");
-                });
+            // It is also trust-gated, so writing it changes the project's
+            // trust fingerprint: the library re-records trust when the
+            // command the user typed is the only gated change, and otherwise
+            // leaves the decision to the prompt below. An unchanged value
+            // writes nothing.
+            std::string build_err;
+            haicode::BuildCommandSave build_save =
+                haicode::save_project_build_command(project_dir_,
+                    project_build_command, "", build_err);
+            if (!build_err.empty())
+                show_error_alert("Config save failed",
+                                 present_config_error(build_err));
 
-            // Re-derive the merged config the engine/UI read.
+            // Re-derive the merged config the engine/UI read (also refreshes
+            // last_trust_ and every session's cached project config).
             _RefreshProviders(signed_in);
             reply_config_apply(*msg, true);
             main_window_->PostMessage(new BMessage(MSG_SETTINGS_SAVED));
@@ -1073,6 +1083,12 @@ HaiCodeApp::MessageReceived(BMessage* msg)
                 fetch.AddString("provider_id", refresh_id.c_str());
                 PostMessage(&fetch);
             }
+            // A changed command in a project with other untrusted gated
+            // settings: ask now, not at the next launch (without this the
+            // command was silently ignored). Last, after the Settings window
+            // has its reply, because the alert runs modally on this looper.
+            if (build_save.changed)
+                _MaybePromptProjectTrust();
             break;
         }
         default:

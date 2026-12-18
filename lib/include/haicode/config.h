@@ -244,6 +244,35 @@ bool store_trust_record(const std::string& trust_store_path,
                         const std::string& fingerprint,
                         std::string& error);
 
+// The build command written in <project_dir>/.haicode/config.json, read
+// WITHOUT the trust boundary ("" when absent or project_dir is empty). The
+// Settings field shows this, not the stripped merge: showing the stripped
+// value made the field reopen empty and the next save erase the command.
+std::string project_build_command(const std::string& project_dir);
+
+// Outcome of save_project_build_command.
+struct BuildCommandSave {
+    bool ok = true;             // false: the file was not written (error set)
+    bool changed = false;       // the file's build_command was changed
+    bool trust_renewed = false; // trust re-recorded for the new content
+    ProjectTrust trust;         // trust state after the save (when changed)
+};
+
+// Save the build command the user typed in Settings for project_dir.
+// `build_command` is a gated key, so writing it changes the project's
+// trust fingerprint. When the build command is the only gated change and
+// every other gated key was already trusted (or there is none), the new
+// fingerprint is recorded in the trust store right away: the user typed the
+// command. Otherwise trust stays as it is and `trust` reports
+// needed && !granted, so the caller should prompt. An unchanged value writes
+// nothing. An empty value removes the key. An empty project_dir is a no-op.
+// When the write succeeds but recording trust fails, ok stays true and
+// `error` is set.
+BuildCommandSave save_project_build_command(const std::string& project_dir,
+                                            const std::string& build_command,
+                                            const std::string& trust_store_path,
+                                            std::string& error);
+
 // Digest of the gated keys exactly as parsed into the layer. Two layers
 // describing the same gated content (regardless of formatting or unrelated
 // keys) produce the same fingerprint; any gated change does not.

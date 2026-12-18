@@ -133,7 +133,14 @@ The user-facing description is [Configuration](configuration.md). The code is
   matching `project_gated_fingerprint()` for the project's realpath. The
   fingerprint covers the gated content canonically, so reformatting doesn't
   change it. The pre-strip state comes back as `ProjectTrust` for the GUI's
-  prompt (`HaiCodeApp::_MaybePromptProjectTrust`, fail-closed).
+  prompt (`HaiCodeApp::_MaybePromptProjectTrust`, fail-closed). A build
+  command saved in Preferences goes through `save_project_build_command()`:
+  it writes nothing when the value is unchanged, and re-records trust for the
+  new fingerprint only when the build command is verifiably the only gated
+  change and every other gated key was already trusted (or there is none).
+  Otherwise the GUI prompts right after the save. The Settings field is
+  filled from `project_build_command()` (the file's raw value), never from
+  the stripped merge.
 - **Providers.** `base_url` is the complete API root including the version;
   the providers append only `/messages`, `/chat/completions`, or `/models`.
   The type is inferred from the id when omitted (`anthropic` → Anthropic,

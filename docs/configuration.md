@@ -261,7 +261,10 @@ in the conversation, `build ✓` or `build ✗`, shows each result.
 The build command belongs to the project open in the current session, and is
 saved in that project's settings file, so each project can have its own.
 Because it lives in the project's settings, it is one of the settings covered
-by [project trust](#project-trust).
+by [project trust](#project-trust). A command you type yourself counts as
+trusted. If the project's settings also hold rules or other settings you
+haven't trusted, HaiCode asks about the project as soon as you save. Until
+you trust it, the build command doesn't run.
 
 Some examples:
 

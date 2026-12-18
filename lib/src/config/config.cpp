@@ -1060,4 +1060,75 @@ ConfigLayer load_project_layer(const std::string& project_dir,
     return project;
 }
 
+// Fingerprint of every gated key EXCEPT the build command ("" when there is
+// none): what a build-command save must leave untouched to keep trust.
+static std::string gated_fingerprint_without_build(ConfigLayer layer) {
+    layer.values.build_command.clear();
+    layer.present.erase("build_command");
+    return has_gated_keys(layer) ? project_gated_fingerprint(layer) : "";
+}
+
+std::string project_build_command(const std::string& project_dir) {
+    if (project_dir.empty()) return "";
+    ConfigLayer raw = load_layer(project_config_path(project_dir));
+    return raw.has("build_command") ? raw.values.build_command : "";
+}
+
+BuildCommandSave save_project_build_command(const std::string& project_dir,
+                                            const std::string& command,
+                                            const std::string& trust_store_path,
+                                            std::string& error) {
+    BuildCommandSave out;
+    if (project_dir.empty())
+        return out;  // chat-only: no project file to write
+    const std::string path = project_config_path(project_dir);
+
+    ConfigLayer before = load_layer(path);
+    strip_project_providers(before);
+    const std::string old_command =
+        before.has("build_command") ? before.values.build_command : "";
+    if (old_command == command)
+        return out;  // unchanged: write nothing, trust nothing
+
+    ProjectTrust before_trust;
+    load_project_layer(project_dir, trust_store_path, &before_trust);
+    const std::string rest_before = gated_fingerprint_without_build(before);
+
+    if (!update_config_file(path, [&command](nlohmann::json& j) {
+            if (command.empty())
+                j.erase("build_command");
+            else
+                j["build_command"] = command;
+        }, error)) {
+        out.ok = false;
+        return out;
+    }
+    out.changed = true;
+
+    // Re-read what is on disk now and keep trust only when the build
+    // command is verifiably the ONLY gated change, and everything else gated
+    // was already trusted (or there is nothing else). The user typed this
+    // command, so it needs no prompt; anything else does.
+    ConfigLayer after = load_layer(path);
+    strip_project_providers(after);
+    ProjectTrust after_trust;
+    load_project_layer(project_dir, trust_store_path, &after_trust);
+    const std::string on_disk =
+        after.has("build_command") ? after.values.build_command : "";
+    if (after_trust.needed && !after_trust.granted && on_disk == command
+            && gated_fingerprint_without_build(after) == rest_before
+            && (rest_before.empty() || before_trust.granted)) {
+        std::string trust_err;
+        if (store_trust_record(trust_store_path, project_dir,
+                               after_trust.fingerprint, trust_err)) {
+            after_trust.granted = true;
+            out.trust_renewed = true;
+        } else {
+            error = trust_err;  // saved, but the hook stays off until trusted
+        }
+    }
+    out.trust = after_trust;
+    return out;
+}
+
 } // namespace haicode

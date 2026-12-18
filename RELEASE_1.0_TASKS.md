@@ -168,7 +168,15 @@ record the result here.
 10. ~~**Docs sweep** — the six stale statements listed under Phase 10.~~ Done.
 11. **Re-run the gate on the current tree** — 59 tests. No full run has been
     recorded since the five tests listed under "Status at a glance" were added.
-12. **Fix: a build command saved in Preferences is ignored** (found 2026-12-18
+12. ~~**Fix: a build command saved in Preferences is ignored**~~ **Fixed**
+    (2026-12-18; covered by `test_config_trust`, run on Linux against
+    stubbed Haiku headers, not yet on Haiku; the GUI part is untested).
+    `save_project_build_command()` re-records trust when the typed command is
+    the only gated change over already-trusted (or no) gated content, writes
+    nothing for an unchanged value, and otherwise leaves the project
+    untrusted; the Settings save then shows the trust prompt. The Settings
+    field reads the raw value through `project_build_command()`. Original
+    report (found 2026-12-18
     while rewriting `docs/configuration.md`; read from the code, not yet
     reproduced on Haiku). The Settings save writes `build_command` to the
     project's `.haicode/config.json` (`HaiCodeApp.cpp`, the `save_config_at`
