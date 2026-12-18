@@ -9,9 +9,12 @@ foreach(help_file IN LISTS help_files)
     configure_file("${help_file}" "docs/${help_name}" COPYONLY)
 endforeach()
 
-add_executable(haicode-gui ${GUI_SOURCES})
+list(FILTER GUI_SOURCES EXCLUDE REGEX "/main\\.cpp$")
+add_library(haicode-gui-core OBJECT ${GUI_SOURCES})
+add_executable(haicode-gui src/main.cpp)
+target_link_libraries(haicode-gui PRIVATE haicode-gui-core)
 
-target_include_directories(haicode-gui PRIVATE
+target_include_directories(haicode-gui-core PUBLIC
     ${CMAKE_SOURCE_DIR}/lib/include
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
@@ -30,7 +33,7 @@ endif()
 set(HAICODE_COPYRIGHT "Copyright (c) 2026 linuxid10t")
 configure_file(HaiCodeVersion.h.in HaiCodeVersion.h @ONLY)
 configure_file(version.rdef.in version.rdef @ONLY)
-target_include_directories(haicode-gui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(haicode-gui-core PUBLIC "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME gui_version COMMAND haicode-gui --version)
 set_tests_properties(gui_version PROPERTIES PASS_REGULAR_EXPRESSION "HaiCode ${PROJECT_VERSION}")
 
@@ -56,13 +59,18 @@ add_custom_command(
     COMMENT "Attaching resources to haicode-gui"
     VERBATIM)
 
-target_link_libraries(haicode-gui PRIVATE
+target_link_libraries(haicode-gui-core PUBLIC
     haicode
     ${BE_LIB}
     ${ROOT_LIB}
     ${LOCALESTUB_LIB}
     $<$<BOOL:${TRACKER_LIB}>:${TRACKER_LIB}>
 )
+
+add_executable(test_compaction_status tests/test_compaction_status.cpp)
+target_link_libraries(test_compaction_status PRIVATE haicode-gui-core)
+add_test(NAME compaction_status COMMAND test_compaction_status)
+set_tests_properties(compaction_status PROPERTIES TIMEOUT 30)
 
 add_executable(test_saved_frame tests/test_saved_frame.cpp)
 target_include_directories(test_saved_frame PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

@@ -361,9 +361,9 @@ private:
     // as their own turns when the current one ends; 0 once idle.
     int            queued_prompts_        = 0;
     bool           models_load_failed_    = false;  // last model fetch errored; dropdown click re-fetches
-    bool           compacting_            = false;
-    int            compaction_progress_   = -1;  // 0-99 while compacting; -1 = unknown
-    std::string    streaming_state_ = "idle";  // idle|thinking|streaming|tool|compacting|stopping
+    std::map<std::string, int> compaction_progress_;  // in-flight by session; -1 = unknown
+    std::set<std::string> rendered_checkpoint_ids_;
+    std::string    streaming_state_ = "idle";  // idle|thinking|streaming|tool|stopping
     std::string    current_tool_name_;
     std::string    build_call_id_;
 

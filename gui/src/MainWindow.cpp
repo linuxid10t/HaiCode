@@ -1989,6 +1989,7 @@ MainWindow::_NewSession()
     }
 
     chat_view_->Clear();
+    rendered_checkpoint_ids_.clear();
     chat_view_->AppendSystem(B_TRANSLATE("New session started."));
     _RestoreDraft(sid);
     interrupt_btn_->SetEnabled(false);
@@ -2455,6 +2456,7 @@ MainWindow::_LoadHistory(const std::string& session_id)
         in_flight = engine_->load_with_in_flight(session_id, load);
     else
         load();
+    rendered_checkpoint_ids_.clear();
     size_t cp_idx = 0;
     // Tool name by call id, remembered from tool_calls rows so a screenshot
     // tool_result can be surfaced as a visible transcript line on replay.
@@ -2532,6 +2534,7 @@ MainWindow::_LoadHistory(const std::string& session_id)
             chat_view_->AppendCompactionSummary(
                 "[context compacted \xe2\x80\x94 earlier messages summarized]",
                 checkpoints[cp_idx].summary);
+            rendered_checkpoint_ids_.insert(checkpoints[cp_idx].id);
             ++cp_idx;
         }
     }
@@ -2998,6 +3001,7 @@ void
 MainWindow::_ForgetSession(const std::string& sid)
 {
     session_drafts_.erase(sid);
+    compaction_progress_.erase(sid);
     pending_perm_queue_.erase(sid);
     open_perm_sessions_.erase(sid);
     perm_pending_sessions_.erase(sid);
@@ -3564,37 +3568,47 @@ MainWindow::_HandleBuildHookResult(BMessage* msg)
 void
 MainWindow::_HandleCompaction(BMessage* msg)
 {
+    const char* session_id = nullptr;
     const char* phase = nullptr;
-    if (msg->FindString("phase", &phase) != B_OK) return;
-    std::string ph = phase ? phase : "";
+    if (msg->FindString("session_id", &session_id) != B_OK || !session_id[0]
+        || msg->FindString("phase", &phase) != B_OK)
+        return;
+    std::string sid = session_id;
+    std::string ph = phase;
 
-    if (ph == "start") {
-        compacting_ = true;
-        compaction_progress_ = -1;
-        streaming_state_ = "compacting";
-    } else if (ph == "progress") {
-        // Progress can arrive on the heels of "start"; don't clobber state.
-        int32 pct = 0;
-        if (msg->FindInt32("percent", &pct) == B_OK)
-            compaction_progress_ = (int)pct;
-        if (!compacting_) {
-            compacting_ = true;
-            streaming_state_ = "compacting";
+    if (ph == "start" || ph == "progress") {
+        auto it = compaction_progress_.find(sid);
+        if (it == compaction_progress_.end()) {
+            // A start/progress already in the queue can outlive session deletion.
+            if (!store_.get(sid)) return;
+            it = compaction_progress_.emplace(sid, -1).first;
+        }
+        if (ph == "start") {
+            it->second = -1;
+        } else {
+            int32 pct;
+            if (msg->FindInt32("percent", &pct) == B_OK)
+                it->second = pct;
         }
     } else if (ph == "end") {
-        compacting_ = false;
-        compaction_progress_ = -1;
-        streaming_state_ = engine_running_ ? "thinking" : "idle";
+        compaction_progress_.erase(sid);
+        if (sid != active_session_id_ || !store_.get(sid)) return;
+
         const char* status = nullptr;
         msg->FindString("status", &status);
         std::string st = status ? status : "";
         if (st == "complete") {
-            const char* summary = nullptr;
-            msg->FindString("summary", &summary);
-            std::string sum = summary ? summary : "";
-            chat_view_->AppendCompactionSummary(
-                "[context compacted \xe2\x80\x94 earlier messages summarized]",
-                sum);
+            const char* checkpoint = nullptr;
+            msg->FindString("checkpoint_id", &checkpoint);
+            // History may have replayed this checkpoint before delivery.
+            if (!checkpoint || !checkpoint[0]
+                || rendered_checkpoint_ids_.insert(checkpoint).second) {
+                const char* summary = nullptr;
+                msg->FindString("summary", &summary);
+                chat_view_->AppendCompactionSummary(
+                    "[context compacted \xe2\x80\x94 earlier messages summarized]",
+                    summary ? summary : "");
+            }
             // Refresh the context meter with the engine's post-compaction
             // estimate; the next StepEnded replaces it with exact usage.
             int32 ctx = 0;
@@ -3605,7 +3619,7 @@ MainWindow::_HandleCompaction(BMessage* msg)
                 B_TRANSLATE("Compaction failed \xe2\x80\x94 full context retained."));
         }
     }
-    _UpdateStatusStrip();
+    if (sid == active_session_id_) _UpdateStatusStrip();
 }
 
 void
@@ -4045,13 +4059,15 @@ MainWindow::_UpdateStatusStrip()
 
     // State glyph + label (glyphs resolved from the strip font at
     // construction — see ResolveStatusGlyphs)
+    const auto progress = compaction_progress_.find(active_session_id_);
+    const bool compacting = progress != compaction_progress_.end();
     std::string glyph, label;
-    if (compacting_) {
+    if (compacting) {
         glyph = status_glyphs_.compacting;
         label = "compacting context\xe2\x80\xa6";
-        if (compaction_progress_ >= 0) {
+        if (progress->second >= 0) {
             char pct[16];
-            snprintf(pct, sizeof(pct), " %d%%", compaction_progress_);
+            snprintf(pct, sizeof(pct), " %d%%", progress->second);
             label += pct;
         }
     } else if (!engine_running_) {
@@ -4137,7 +4153,7 @@ MainWindow::_UpdateStatusStrip()
     strip_view_->SetGlyphRange(badge.size() + 1, (int32)glyph.size());
 
     if (compact_btn_)
-        compact_btn_->SetEnabled(!compacting_ && !engine_running_
+        compact_btn_->SetEnabled(!compacting && !engine_running_
                                  && !active_session_id_.empty());
 }
 
