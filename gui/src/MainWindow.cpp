@@ -1395,10 +1395,15 @@ MainWindow::MessageReceived(BMessage* msg)
                 dir_panel_->SetButtonLabel(B_DEFAULT_BUTTON, B_TRANSLATE("Select"));
                 dir_panel_->Window()->SetTitle(B_TRANSLATE("Select Working Directory"));
             }
-            BEntry entry(project_dir_.c_str());
-            entry_ref ref;
-            if (entry.GetRef(&ref) == B_OK)
-                dir_panel_->SetPanelDirectory(&ref);
+            if (!dir_panel_->IsShowing()) {
+                BEntry entry(project_dir_.c_str());
+                entry_ref ref;
+                if (entry.GetRef(&ref) == B_OK)
+                    dir_panel_->SetPanelDirectory(&ref);
+                BMessage picked(B_REFS_RECEIVED);
+                picked.AddString("session_id", active_session_id_.c_str());
+                dir_panel_->SetMessage(&picked);
+            }
             dir_panel_->Show();
             break;
         }
@@ -1423,23 +1428,19 @@ MainWindow::MessageReceived(BMessage* msg)
                 BEntry entry(&ref, true);
                 BPath path;
                 if (entry.GetPath(&path) == B_OK && entry.IsDirectory()) {
-                    // Propose only: the app warns about running sessions and
-                    // vetoes by silence. Window state, the session's DB
-                    // directory row, and config files must stay untouched
-                    // until the change is accepted.
+                    const char* sid = active_session_id_.c_str();
+                    msg->FindString("session_id", &sid);
                     BMessage propose(MSG_DIR_PROPOSED);
                     propose.AddString("path", path.Path());
+                    propose.AddString("session_id", sid);
                     be_app->PostMessage(&propose);
                 }
             }
             break;
         }
-        case MSG_DIR_APPLY: {
-            const char* path = nullptr;
-            if (msg->FindString("path", &path) == B_OK && path)
-                _ApplyDirectory(path);
+        case MSG_DIR_APPLY:
+            _ApplyDirectory(*msg);
             break;
-        }
         case MSG_SELECT_SESSION: {
             // Prefer the live selection: BListView's selection message may not
             // carry an index, and programmatic Select() echoes land here too.
@@ -1973,9 +1974,12 @@ MainWindow::_NewSession()
         chat = engine_->get_mode(active_session_id_) == haicode::SessionMode::Chat;
     std::optional<haicode::SessionMode> initial_mode;
     if (chat.has_value()) {
+        // The new session's default mode comes from the directory it is
+        // created in, not from whichever project the app loaded last.
+        std::string dm = engine_->config_for(project_dir_)->merged.default_mode;
         initial_mode = *chat ? haicode::SessionMode::Chat
-            : engine_->config().default_mode == "build" ? haicode::SessionMode::Build
-                                                       : haicode::SessionMode::Plan;
+            : dm == "build" ? haicode::SessionMode::Build
+                           : haicode::SessionMode::Plan;
     }
     std::string sid = engine_->create_session(project_dir_, "", model, provider, initial_mode);
     if (sid.empty()) return;
@@ -2128,16 +2132,20 @@ bool
 MainWindow::_VisionAvailable()
 {
     if (!engine_) return true;
-    const haicode::AppConfig& cfg = engine_->config();
+    // Hold the pointer, never a reference into the temporary. Resolved from
+    // the active session's directory so one project's fallback pair is never
+    // borrowed for another project's session.
+    auto cfg = engine_->config_for(project_dir_);
+    const haicode::AppConfig& conf = cfg->merged;
     if (haicode::model_supports_vision(default_model_,
                                        engine_->model_overrides()->vision))
         return true;
     // Relaxed fallback gate mirroring the engine: an explicitly configured
     // fallback is trusted as long as its provider is registered (no
     // prefix-table check — local vision models aren't in the table).
-    if (!cfg.vision_fallback_model.empty()) {
-        std::string fpid = cfg.vision_fallback_provider.empty()
-                         ? default_provider_ : cfg.vision_fallback_provider;
+    if (!conf.vision_fallback_model.empty()) {
+        std::string fpid = conf.vision_fallback_provider.empty()
+                         ? default_provider_ : conf.vision_fallback_provider;
         return engine_->providers().get(fpid) != nullptr;
     }
     return false;
@@ -2335,14 +2343,49 @@ MainWindow::_SubmitPrompt()
 }
 
 void
-MainWindow::_ApplyDirectory(const std::string& path)
+MainWindow::_ApplyDirectory(const BMessage& message)
 {
-    project_dir_ = path;
-    dir_btn_->SetLabel(dir_basename(project_dir_).c_str());
-    chat_view_->SetBaseDirectory(project_dir_);
-    _RefreshSkills();  // project skill dir is relative
-    if (!active_session_id_.empty()) {
-        store_.update_directory(active_session_id_, project_dir_);
+    const char* path = nullptr;
+    const char* sid = nullptr;
+    if (!engine_ || message.FindString("path", &path) != B_OK
+            || message.FindString("session_id", &sid) != B_OK) return;
+
+    if (*sid) {
+        try {
+            auto session = store_.get(sid);
+            if (!session || session->directory == path) return;
+            if (engine_->is_running(sid)) {
+                bool confirmed = false;
+                message.FindBool("interrupt_confirmed", &confirmed);
+                if (!confirmed) {
+                    BMessage propose(MSG_DIR_PROPOSED);
+                    propose.AddString("path", path);
+                    propose.AddString("session_id", sid);
+                    be_app->PostMessage(&propose);
+                    return;
+                }
+                engine_->interrupt(sid);
+            }
+            // A turn still unwinding keeps the directory and config it started with.
+            if (!engine_->update_session_directory(sid, path)) return;
+        } catch (const haicode::DbError& e) {
+            fprintf(stderr, "haicode: directory change failed: %s\n", e.what());
+            show_error_alert("Directory change failed", present_failure("database", "db.error", ""));
+            return;
+        }
+    } else {
+        if (!active_session_id_.empty() || project_dir_ == path) return;
+        engine_->invalidate_project_config(path);
+    }
+
+    if (active_session_id_ == sid) {
+        project_dir_ = path;
+        dir_btn_->SetLabel(dir_basename(project_dir_).c_str());
+        chat_view_->SetBaseDirectory(project_dir_);
+        _ApplyThinkingDisplay();
+        _RefreshSkills();
+    }
+    if (*sid) {
         _RefreshSessionList();
         for (int32 i = 0; i < (int32)session_ids_.size(); ++i) {
             if (session_ids_[i] == active_session_id_) {
@@ -2352,7 +2395,8 @@ MainWindow::_ApplyDirectory(const std::string& path)
         }
     }
     BMessage notify(MSG_DIR_CHANGED);
-    notify.AddString("path", project_dir_.c_str());
+    notify.AddString("path", path);
+    notify.AddString("session_id", sid);
     be_app->PostMessage(&notify);
 }
 
@@ -2914,8 +2958,15 @@ MainWindow::_ShowNextPermissionRequest(const std::string& session_id)
     else if (session_id.size() > 8)
         label = session_id.substr(session_id.size() - 8);
 
+    // The warning names the build hook that will run for THIS session, which
+    // is the one configured in the session's own project directory.
     std::string build_command;
-    if (engine_) build_command = engine_->config().build_command;
+    if (engine_) {
+        if (auto si = store_.get(session_id); si && !si->directory.empty())
+            build_command = engine_->config_for(si->directory)->merged.build_command;
+        else
+            build_command = engine_->config_for(project_dir_)->merged.build_command;
+    }
 
     PermissionWindow* perm_win = new PermissionWindow(
         req, label, build_command, BMessenger(this));
@@ -4155,8 +4206,10 @@ MainWindow::_ApplyThinkingDisplay()
 {
     if (!chat_view_ || !engine_) return;
     // Map the config string onto the ChatView display mode; empty or
-    // unrecognized values fall back to "off" (the default).
-    const std::string& td = engine_->config().thinking_display;
+    // unrecognized values fall back to "off" (the default). Copy the value
+    // out of the shared config — binding a reference here would dangle once
+    // the temporary shared_ptr released its copy.
+    const std::string td = engine_->config_for(project_dir_)->merged.thinking_display;
     ThinkingDisplay d = ThinkingDisplay::AlwaysCollapsed;
     if (td == "on")
         d = ThinkingDisplay::AlwaysExpanded;

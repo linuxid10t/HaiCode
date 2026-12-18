@@ -868,7 +868,23 @@ SessionEngine::SessionEngine(SessionStore& store,
     , config_(config)
     , model_db_(std::make_shared<const ModelOverrides>(
           model_overrides_from(config)))
-{}
+{
+    // Legacy mode until set_global_layer(): every directory resolves to the
+    // constructor config, and no session carries project rules.
+    auto legacy = std::make_shared<SessionConfig>();
+    legacy->merged = config_;
+    legacy_config_ = std::move(legacy);
+    // The gate pulls each session's project rules at check time (outside its
+    // own mutex), so a running session picks up a Deny on its next tool call
+    // with nothing to re-install.
+    project_lookup_ = std::make_shared<ProjectLookupState>();
+    project_lookup_->engine = this;
+    permissions_.set_project_rules_lookup([lookup = project_lookup_](const std::string& sid) {
+        std::lock_guard<std::mutex> lock(lookup->mu);
+        return lookup->engine ? lookup->engine->project_rules_for_session(sid)
+                              : std::vector<PermissionRule>{};
+    });
+}
 
 std::shared_ptr<const ModelOverrides> SessionEngine::model_overrides() const {
     std::lock_guard<std::mutex> lock(model_db_mu_);
@@ -881,8 +897,87 @@ void SessionEngine::set_model_overrides(ModelOverrides overrides) {
     model_db_ = std::move(next);
 }
 
+void SessionEngine::set_global_layer(const ConfigLayer& global_layer) {
+    std::lock_guard<std::mutex> lock(config_cache_mu_);
+    global_layer_ = global_layer;
+    config_cache_.clear();
+}
+
+void SessionEngine::set_trust_store_path_for_testing(const std::string& path) {
+    std::lock_guard<std::mutex> lock(config_cache_mu_);
+    trust_store_path_for_testing_ = path;
+    config_cache_.clear();
+}
+
+static std::string project_cache_key(const std::string& dir) {
+    char* resolved = realpath(dir.c_str(), nullptr);
+    std::string key = resolved ? std::string(resolved) : dir;
+    free(resolved);
+    return key;
+}
+
+void SessionEngine::invalidate_project_config(const std::string& dir) {
+    std::lock_guard<std::mutex> lock(config_cache_mu_);
+    config_cache_.erase(project_cache_key(dir));
+}
+
+std::shared_ptr<const SessionConfig> SessionEngine::config_for(
+    const std::string& dir) const {
+    std::lock_guard<std::mutex> lock(config_cache_mu_);
+    if (!global_layer_)
+        return legacy_config_;
+    auto key = project_cache_key(dir);
+    auto it = config_cache_.find(key);
+    if (it != config_cache_.end())
+        return it->second;
+    auto sc = std::make_shared<const SessionConfig>(
+        load_session_config(*global_layer_, key, trust_store_path_for_testing_));
+    config_cache_.emplace(std::move(key), sc);
+    return sc;
+}
+
+bool SessionEngine::update_session_directory(const std::string& session_id,
+                                              const std::string& dir) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (shutting_down_ || retiring_sessions_.count(session_id)) return false;
+    auto session = store_.get(session_id);
+    if (!session || session->directory == dir) return false;
+    auto running = session_running_.find(session_id);
+    if (running != session_running_.end() && running->second) {
+        auto flag = interrupt_flags_.find(session_id);
+        if (flag == interrupt_flags_.end() || !flag->second->load()) return false;
+    }
+    store_.update_directory(session_id, dir);
+    // Keep the move, cache refresh and grant revocation atomic with respect
+    // to starting another turn. The gate releases its mutex before lookup.
+    invalidate_project_config(dir);
+    permissions_.revoke_temporary_allows(session_id);
+    last_request_shape_.erase(session_id);
+    return true;
+}
+
+std::vector<PermissionRule> SessionEngine::project_rules_for_session(
+    const std::string& session_id) const {
+    return session_config_for(session_id)->project_rules;
+}
+
+std::string SessionEngine::session_directory(const std::string& session_id) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = turn_dirs_.find(session_id);
+    if (it != turn_dirs_.end()) return it->second;
+    if (auto si = store_.get(session_id)) return si->directory;
+    return {};
+}
+
+std::shared_ptr<const SessionConfig> SessionEngine::session_config_for(
+    const std::string& session_id) const {
+    return config_for(session_directory(session_id));
+}
+
 SessionEngine::~SessionEngine() {
     shutdown();
+    std::lock_guard<std::mutex> lock(project_lookup_->mu);
+    project_lookup_->engine = nullptr;
 }
 
 void SessionEngine::shutdown() {
@@ -980,8 +1075,12 @@ std::string SessionEngine::create_session(const std::string& project_dir,
                                            const std::string& model_id,
                                            const std::string& provider_id,
                                            std::optional<SessionMode> initial_mode) {
-    std::string eff_model = model_id.empty() ? config_.model : model_id;
-    std::string eff_agent = agent_id.empty() ? config_.agent : agent_id;
+    // The new session's defaults (model, agent, mode, skills) come from the
+    // project it is created in, not the one the app happens to have loaded.
+    auto cfg = config_for(project_dir);
+    const AppConfig& conf = cfg->merged;
+    std::string eff_model = model_id.empty() ? conf.model : model_id;
+    std::string eff_agent = agent_id.empty() ? conf.agent : agent_id;
 
     // Determine provider: use explicit arg, then fall back to registered providers
     std::string eff_provider = provider_id;
@@ -1005,8 +1104,8 @@ std::string SessionEngine::create_session(const std::string& project_dir,
     model_json["mode"]        = initial_mode
         ? (*initial_mode == SessionMode::Plan ? "plan"
            : *initial_mode == SessionMode::Chat ? "chat" : "build")
-        : config_.default_mode;
-    model_json["skills"]      = config_.default_skills;
+        : conf.default_mode;
+    model_json["skills"]      = conf.default_skills;
 
     try {
         auto session = store_.create(project_dir, eff_agent, model_json.dump());
@@ -1583,6 +1682,7 @@ bool SessionEngine::delete_session(const std::string& session_id,
         session_providers_.erase(session_id);
         fallback_providers_.erase(session_id);
         session_stream_tokens_.erase(session_id);
+        turn_dirs_.erase(session_id);
         last_compaction_step_.erase(session_id);
         last_request_shape_.erase(session_id);
         pending_mode_notice_.erase(session_id);
@@ -1665,18 +1765,20 @@ SessionMode SessionEngine::get_mode(const std::string& session_id) {
         auto it = session_modes_.find(session_id);
         if (it != session_modes_.end()) return it->second;
     }
-    // Not in memory (no prompt submitted yet this run): read from DB.
+    // Not in memory (no prompt submitted yet this run): read from DB. The
+    // fallback default comes from the session's own project config.
+    std::string default_mode = session_config_for(session_id)->merged.default_mode;
     if (auto si = store_.get(session_id)) {
         try {
             auto mj = nlohmann::json::parse(si->model_json, nullptr, false);
-            std::string ms = mj.value("mode", config_.default_mode);
+            std::string ms = mj.value("mode", default_mode);
             if (ms == "plan") return SessionMode::Plan;
             if (ms == "chat") return SessionMode::Chat;
             return SessionMode::Build;
         } catch (...) {}
     }
-    if (config_.default_mode == "plan") return SessionMode::Plan;
-    if (config_.default_mode == "chat") return SessionMode::Chat;
+    if (default_mode == "plan") return SessionMode::Plan;
+    if (default_mode == "chat") return SessionMode::Chat;
     return SessionMode::Build;
 }
 
@@ -1741,6 +1843,10 @@ void SessionEngine::run_turn_barried(const std::string& session_id,
         fflush(stderr);
         publish_failure(session_id, "internal error: unknown exception");
     }
+    std::lock_guard<std::mutex> lock(mu_);
+    turn_dirs_.erase(session_id);
+    session_providers_.erase(session_id);
+    session_stream_tokens_.erase(session_id);
 }
 
 void SessionEngine::drain_queue_and_finish(const std::string& session_id) {
@@ -1846,7 +1952,7 @@ bool SessionEngine::store_prompt_row(const std::string& session_id,
     // Immediate heuristic autonaming: if the session still has no title,
     // derive one from this first user message so the sidebar is descriptive
     // without waiting for an LLM round-trip.
-    if (config_.autoname_sessions) {
+    if (session_config_for(session_id)->merged.autoname_sessions) {
         try {
             auto sess = store_.get(session_id);
             if (sess && sess->title.empty()) {
@@ -1907,8 +2013,20 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
     if (!session_opt) return;
 
     auto session = *session_opt;
+    // Freeze this turn's project configuration to the session's directory as
+    // of turn start. The pointer is kept for the whole turn, so the directory
+    // the tools run in and the config they read (build command, agents.md,
+    // instructions) always belong to the SAME project — a directory change
+    // that lands mid-turn reaches the session's next turn, never half of
+    // this one.
+    auto cfg = config_for(session.directory);
+    const AppConfig& conf = cfg->merged;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        turn_dirs_[session_id] = session.directory;
+    }
     auto model_json = nlohmann::json::parse(session.model_json, nullptr, false);
-    std::string model_id = model_json.value("id", config_.model);
+    std::string model_id = model_json.value("id", conf.model);
     std::string provider_id = model_json.value("provider_id", "anthropic");
 
     // Resolve session mode. The in-memory cache (set_mode) wins; otherwise we
@@ -1921,7 +2039,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         if (it != session_modes_.end()) {
             mode = it->second;
         } else {
-            std::string mode_str = model_json.value("mode", config_.default_mode);
+            std::string mode_str = model_json.value("mode", conf.default_mode);
             mode = (mode_str == "plan") ? SessionMode::Plan
                  : (mode_str == "chat") ? SessionMode::Chat
                                         : SessionMode::Build;
@@ -1958,8 +2076,8 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
     std::string prompt_tmpl = kDefaultSystemPrompt;
     constexpr int DEFAULT_MAX_STEPS = 50;
     int max_steps = DEFAULT_MAX_STEPS;
-    auto ait = config_.agents.find(session.agent);
-    if (ait != config_.agents.end()) {
+    auto ait = conf.agents.find(session.agent);
+    if (ait != conf.agents.end()) {
         if (ait->second.system_prompt)
             prompt_tmpl = *ait->second.system_prompt;
         if (ait->second.max_steps && *ait->second.max_steps > 0)
@@ -1992,9 +2110,9 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
     // Build the static instruction block once. Appended to the system prompt
     // every step so it survives the {{STEPS_LEFT}} re-render.
     std::string instructions_block;
-    if (!config_.instructions.empty()) {
+    if (!conf.instructions.empty()) {
         instructions_block = "\n\n# Additional instructions\n\n";
-        for (auto& s : config_.instructions) {
+        for (auto& s : conf.instructions) {
             if (s.empty()) continue;
             instructions_block += "- ";
             instructions_block += s;
@@ -2006,9 +2124,9 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
     // Placed before instructions_block so per-config instructions can add to
     // or override what the project file says.
     std::string agents_md_block;
-    if (!config_.agents_md.empty()) {
+    if (!conf.agents_md.empty()) {
         agents_md_block = "\n\n# Project instructions (agents.md)\n\n"
-                        + config_.agents_md;
+                        + conf.agents_md;
     } else {
         agents_md_block = "\n\n# Project instructions\n\n"
             "No agents.md found for this project. If the user asks you to set "
@@ -2070,7 +2188,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
     fprintf(stderr, "[engine] session=%s dir='%s' agent=%s mode=%s max_steps=%d (renewable, ceiling=%d) instructions=%zu\n",
             session_id.c_str(), session.directory.c_str(), session.agent.c_str(),
             mode_label(mode).c_str(),
-            max_steps, kStepCeilingMultiplier * max_steps, config_.instructions.size());
+            max_steps, kStepCeilingMultiplier * max_steps, conf.instructions.size());
     // The full prompt embeds project agents.md content; dump it only when
     // explicitly debugging prompt assembly. HAICODE_DEBUG_PROMPT is the
     // current name; the pre-rename HPCODE_DEBUG_PROMPT is accepted for one
@@ -2246,7 +2364,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         bool primary_supports_vision =
             model_supports_vision(model_id, model_overrides()->vision);
         if (!primary_supports_vision)
-            backfill_attachment_descriptions(session_id, messages, interrupt_flag, run_token);
+            backfill_attachment_descriptions(conf, session_id, messages, interrupt_flag, run_token);
         if (interrupt_flag && interrupt_flag->load()) break;
 
         auto tool_defs = tools_.definitions();
@@ -2262,7 +2380,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         // model switch re-evaluates on the next step.
         std::erase_if(tool_defs, [&](const ToolDefinition& td) {
             return td.name == "screenshot"
-                && !primary_supports_vision && !vision_fallback_ready();
+                && !primary_supports_vision && !vision_fallback_ready(conf);
         });
         // Everything but the messages that shapes this step's request. Kept
         // per session so a manual compact_now can rebuild the request the
@@ -2303,15 +2421,15 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         // reset to 0 at the start of every turn, so step 0 of each turn falls
         // back to the chars/4 estimate (system + tools + messages); from
         // step 1 onward the real usage takes over.
-        if (config_.auto_compact) {
+        if (conf.auto_compact) {
             int window = haicode::get_context_window(provider_id, model_id,
                                                      model_overrides()->contexts,
                                                      provider.get());
             if (window > 0) {
                 int threshold = usable_input_tokens(window,
                                                     req.max_tokens.value_or(kDefaultMaxTokens),
-                                                    config_.compaction_buffer,
-                                                    config_.auto_compact_threshold);
+                                                    conf.compaction_buffer,
+                                                    conf.auto_compact_threshold);
                 int current_tokens = prev_total_input;
                 if (current_tokens == 0) {
                     current_tokens = estimate_request_tokens(system, "",
@@ -2333,7 +2451,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                     // Pass this step's request: the summary is generated
                     // inline on top of it, so the prompt cache covers the
                     // history instead of a full re-prefill.
-                    if (compact_history(session_id, *provider, model_id,
+                    if (compact_history(conf, session_id, *provider, model_id,
                                         provider_id, interrupt_flag,
                                         current_tokens, threshold, run_token,
                                         &req)) {
@@ -2562,7 +2680,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                 && !(interrupt_flag && interrupt_flag->load())) {
             fprintf(stderr, "[engine] context overflow: %s — compacting and "
                     "retrying once\n", step_error.c_str());
-            if (compact_history(session_id, *provider, model_id, provider_id,
+            if (compact_history(conf, session_id, *provider, model_id, provider_id,
                                 interrupt_flag, prev_total_input, 0, run_token)) {
                 messages = load_context_messages(session_id);
                 req = build_request();
@@ -2772,7 +2890,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
             ctx.call_id = call.id;
             ctx.tool_name = call.name;
             ctx.working_dir = session.directory;
-            ctx.config = &config_;
+            ctx.config = &conf;
             ctx.mode = mode;
             ctx.interrupt = interrupt_flag;
 
@@ -2785,15 +2903,17 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                 result = {false, "", "not run: " + stopped_reason};
 
             // After a successful write or edit, run the configured build command
-            // so compile errors reach the model in the same tool result.
-            if (result.success && !config_.build_command.empty()
+            // so compile errors reach the model in the same tool result. Both
+            // the command and the directory come from this turn's frozen
+            // config/session, so they always describe the same project.
+            if (result.success && !conf.build_command.empty()
                     && (call.name == "write" || call.name == "edit")) {
                 nlohmann::json started;
                 started["session_id"] = session_id;
                 started["call_id"] = call.id;
                 bus_.publish(events::EventType::BuildHookStarted, started);
                 constexpr int kBuildHookTimeoutSec = 300;
-                auto [bec, build_out] = detail::run_build_hook(config_.build_command,
+                auto [bec, build_out] = detail::run_build_hook(conf.build_command,
                     session.directory, kBuildHookTimeoutSec, interrupt_flag);
                 nlohmann::json bev;
                 bev["session_id"] = session_id;
@@ -3087,7 +3207,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
     // from `user_count % 5 == 1`. Runs on its own tracked maintenance worker
     // so a slow request never keeps the session's foreground state busy and
     // never delays a queued prompt. Skipped when the run was interrupted.
-    if (config_.autoname_sessions && config_.autoname_llm_refine
+    if (conf.autoname_sessions && conf.autoname_llm_refine
             && !(interrupt_flag && interrupt_flag->load())) {
         int user_count = 0;
         for (const auto& m : store_.load_messages(session_id)) {
@@ -3098,12 +3218,6 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         }
     }
 
-    // Clear the active provider entry now that the loop has exited.
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        session_providers_.erase(session_id);
-        session_stream_tokens_.erase(session_id);
-    }
 }
 
 void SessionEngine::reply_to_ask(const std::string& session_id,
@@ -3141,7 +3255,8 @@ std::vector<SessionMessage> SessionEngine::load_context_messages(
     return apply_checkpoint(msgs, *cp);
 }
 
-bool SessionEngine::compact_history(const std::string& session_id,
+bool SessionEngine::compact_history(const AppConfig& conf,
+                                     const std::string& session_id,
                                      Provider& provider,
                                      const std::string& model_id,
                                      const std::string& provider_id,
@@ -3170,8 +3285,8 @@ bool SessionEngine::compact_history(const std::string& session_id,
     // Inline summaries cover the whole conversation, retained tail included,
     // so that tail is kept shorter: it is context the summary duplicates.
     const int recent_budget = cached_request
-        ? config_.compaction_recent_context / 2
-        : config_.compaction_recent_context;
+        ? conf.compaction_recent_context / 2
+        : conf.compaction_recent_context;
     int through_seq = split_history(messages, recent_budget, prev_through_seq);
     if (through_seq < 0) { clear_guard(); return false; }
 
@@ -3221,7 +3336,7 @@ bool SessionEngine::compact_history(const std::string& session_id,
         session_id, through_seq, recent_context,
         prev_cp_opt ? prev_cp_opt->id : "");
 
-    const int summary_cap = config_.compaction_summary_max_tokens;
+    const int summary_cap = conf.compaction_summary_max_tokens;
 
     // Progress: map the summarizer's streamed output onto a percent of the
     // output cap, rescaled into [lo, hi] so a chunked two-pass merge can give
@@ -3333,7 +3448,7 @@ bool SessionEngine::compact_history(const std::string& session_id,
         int base = static_cast<int>(chars / 4) + 8192;  // + system/tools overhead
         window = base + base / 5;
     }
-    int room = window - std::max(summary_cap, config_.compaction_buffer);
+    int room = window - std::max(summary_cap, conf.compaction_buffer);
 
     auto fit_serialized = [&](const std::string& prev,
                               const std::string& serialized) {
@@ -3639,20 +3754,19 @@ void SessionEngine::spawn_title_refinement(
     title_jobs_.push_back(std::move(job));
 }
 
-bool SessionEngine::vision_fallback_ready()
+bool SessionEngine::vision_fallback_ready(const AppConfig& conf)
 {
-    if (config_.vision_fallback_model.empty())
+    if (conf.vision_fallback_model.empty())
         return false;
     // Resolve the fallback provider: explicit config wins; empty means "same
     // provider as the session".
-    std::string pid = config_.vision_fallback_provider;
-    if (pid.empty()) pid = config_.provider;
+    std::string pid = conf.vision_fallback_provider;
+    if (pid.empty()) pid = conf.provider;
     if (!providers_.get(pid)) {
-        static bool warned = false;
-        if (!warned) {
+        static std::atomic<bool> warned{false};
+        if (!warned.exchange(true)) {
             fprintf(stderr, "[engine] vision fallback provider not registered: %s\n",
                     pid.c_str());
-            warned = true;
         }
         return false;
     }
@@ -3730,15 +3844,16 @@ std::string SessionEngine::describe_image(Provider& provider,
 }
 
 void SessionEngine::backfill_attachment_descriptions(
+    const AppConfig& conf,
     const std::string& session_id,
     std::vector<SessionMessage>& messages,
     const std::atomic<bool>* interrupted,
     const std::string& stream_token)
 {
-    if (!vision_fallback_ready()) return;
+    if (!vision_fallback_ready(conf)) return;
 
-    std::string pid = config_.vision_fallback_provider;
-    if (pid.empty()) pid = config_.provider;
+    std::string pid = conf.vision_fallback_provider;
+    if (pid.empty()) pid = conf.provider;
     auto provider = providers_.get(pid);
     if (!provider) return;
     {
@@ -3769,7 +3884,7 @@ void SessionEngine::backfill_attachment_descriptions(
                 std::string desc;
                 try {
                     desc = describe_image(*provider, pid, session_id,
-                        config_.vision_fallback_model,
+                        conf.vision_fallback_model,
                         att, interrupted, stream_token);
                 } catch (const std::exception&) {
                     fprintf(stderr, "[engine] vision fallback describe threw\n");
@@ -3825,7 +3940,8 @@ void SessionEngine::compact_now(const std::string& session_id) {
     if (!session_opt) return;
     auto session = *session_opt;
     auto model_json = nlohmann::json::parse(session.model_json, nullptr, false);
-    std::string model_id = model_json.value("id", config_.model);
+    auto cfg = config_for(session.directory);
+    std::string model_id = model_json.value("id", cfg->merged.model);
     std::string provider_id = model_json.value("provider_id", "anthropic");
 
     auto provider = providers_.get(provider_id);
@@ -3875,7 +3991,7 @@ void SessionEngine::compact_now(const std::string& session_id) {
     session_providers_[session_id] = provider;
     session_running_[session_id] = true;
     runner_threads_[session_id] = std::thread(
-        [this, session_id, provider, model_id, provider_id, flag,
+        [this, session_id, provider, model_id, provider_id, flag, cfg,
          shape = std::move(shape)]() {
             // Exception barrier, same contract as runner_main: a throw out
             // of compact_history must surface as CompactionEnded, never
@@ -3897,7 +4013,7 @@ void SessionEngine::compact_now(const std::string& session_id) {
                                                 load_context_messages(session_id));
                 // Sentinel threshold of 0 — compact_history only echoes it in the
                 // CompactionStarted payload, not in the decision logic.
-                bool committed = compact_history(session_id, *provider, model_id,
+                bool committed = compact_history(cfg->merged, session_id, *provider, model_id,
                                                  provider_id, flag, 0, 0, run_token,
                                                  cached ? &*cached : nullptr);
                 if (!committed) {

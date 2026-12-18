@@ -1,6 +1,7 @@
 #pragma once
 #include "types.h"
 #include "pricing.h"
+#include <memory>
 #include <string>
 #include <map>
 #include <vector>
@@ -254,6 +255,25 @@ void strip_untrusted(ConfigLayer& project);
 AppConfig load_with_layers(const ConfigLayer& global_layer,
                            const std::string& project_dir,
                            ProjectTrust* trust_state = nullptr);
+
+// One project directory's view of the configuration, resolved per SESSION
+// (each session's own directory) rather than once per app. `merged` is what
+// load_with_layers returns; `project_rules` keeps that project's permission
+// rules on their own, AFTER the trust boundary stripped an untrusted layer,
+// so the gate can append them to the global rules for exactly the sessions
+// working in this directory. `trust` is the pre-strip trust state.
+struct SessionConfig {
+    AppConfig merged;
+    std::vector<PermissionRule> project_rules;
+    ProjectTrust trust;
+};
+
+// load_with_layers, split so the project's own permission rules survive
+// un-merged. Same trust boundary, same agents.md handling. `trust_store_path`
+// is where trust records are read from (empty = global_config_path()).
+SessionConfig load_session_config(const ConfigLayer& global_layer,
+                                  const std::string& project_dir,
+                                  const std::string& trust_store_path = "");
 
 // Resolve <project_dir>/<base_name> case-insensitively (AGENTS.md vs
 // agents.md — BFS is case-sensitive and repos ship both spellings). Returns

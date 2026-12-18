@@ -126,9 +126,25 @@ void PermissionGate::add_allow(const std::string& session_id,
 }
 
 PermissionSnapshot PermissionGate::snapshot(const std::string& session_id) const {
+    // Resolve the session's project rules BEFORE taking the gate's mutex: the
+    // lookup reads the engine's per-directory config cache, which must never
+    // be consulted under this lock (lock order: engine cache -> gate).
+    std::vector<PermissionRule> project;
+    {
+        ProjectRulesLookup lookup;
+        {
+            std::lock_guard<std::mutex> lock(*mu_);
+            lookup = project_rules_lookup_;
+        }
+        if (lookup && !session_id.empty())
+            project = lookup(session_id);
+    }
     std::lock_guard<std::mutex> lock(*mu_);
     PermissionSnapshot result;
     result.configured = rules_;
+    // Global rules first, then this session's project rules: the same order
+    // the merged config used, so last-match-wins keeps its meaning.
+    result.configured.insert(result.configured.end(), project.begin(), project.end());
     auto copy = [&](const auto& map, auto& out) {
         auto it = map.find(session_id);
         if (it != map.end()) out = it->second;
@@ -137,6 +153,11 @@ PermissionSnapshot PermissionGate::snapshot(const std::string& session_id) const
     copy(session_allows_, result.temporary_patterns);
     copy(exact_allows_, result.temporary_exact);
     return result;
+}
+
+void PermissionGate::set_project_rules_lookup(ProjectRulesLookup lookup) {
+    std::lock_guard<std::mutex> lock(*mu_);
+    project_rules_lookup_ = std::move(lookup);
 }
 
 void PermissionGate::add_exact_allow(const std::string& session_id,

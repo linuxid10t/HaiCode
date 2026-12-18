@@ -1969,10 +1969,32 @@ static bool instr_empty_file_treated_absent() {
 
 // ============================================================
 
+static bool perm_project_lookup_outside_gate_lock() {
+    using namespace haicode;
+    PermissionGate gate;
+    gate.set_rules({{"write", "*", PermissionEffect::Ask}});
+    int lookups = 0;
+    gate.set_project_rules_lookup([&](const std::string& sid) {
+        ++lookups;
+        auto global = gate.snapshot("");
+        if (sid == "project" && global.configured.size() == 1)
+            return std::vector<PermissionRule>{{"write", "*", PermissionEffect::Deny}};
+        return std::vector<PermissionRule>{};
+    });
+    CHECK(gate.snapshot("").configured.size() == 1 && lookups == 0,
+        "empty scope is global only and never calls the resolver");
+    auto rules = gate.snapshot("project").configured;
+    CHECK(rules.size() == 2 && lookups == 1, "resolver can inspect global rules");
+    CHECK(rules.front().effect == PermissionEffect::Ask
+        && rules.back().effect == PermissionEffect::Deny, "project rules trail global rules");
+    CHECK(gate.snapshot("other").configured.size() == 1, "project rules are scoped");
+    return true;
+}
+
 int main() {
     std::cout << "=== Config + PermissionGate Tests ===\n\n";
 
-    bool ok = true;
+    bool ok = perm_project_lookup_outside_gate_lock();
 
     std::cout << "-- load_file --\n";
     ok &= cfg_basic_fields();

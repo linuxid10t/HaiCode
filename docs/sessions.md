@@ -14,6 +14,18 @@ highest authority in the permission gate — see
 New sessions start with an empty title and are named automatically; see
 [Session autonaming](#session-autonaming).
 
+## Changing the working directory
+
+The directory picker moves only the session that opened it. If that session is
+running, HaiCode asks before interrupting it and discarding its queued prompts.
+Cancel leaves the session unchanged. Other sessions keep running without
+interruption. An accepted move clears temporary permission grants for the moved
+session, but keeps its permission toggles.
+
+A turn still winding down uses its original directory and project configuration.
+The next turn uses the new project. Settings and provider changes that replace
+the provider registry still ask before interrupting all running sessions.
+
 ## Auto-compaction (checkpoint-based)
 
 Long sessions grow toward the model's context window. When the input-token usage

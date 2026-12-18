@@ -262,7 +262,13 @@ public:
     // ask callback is used again). The broker must outlive the engine.
     void set_permission_broker(PermissionRequestBroker* broker);
 
-    const AppConfig& config() const { return config_; }
+    const AppConfig& config() const {
+        // Construction-time view of the APP's directory at launch. Session
+        // work never reads this — it resolves config_for(session.directory)
+        // per turn. Kept for callers that only need global-scope values
+        // (providers, model defaults) or the pre-set_global_layer() state.
+        return config_;
+    }
 
     // Live model-database overrides (context windows, vision, pricing).
     // Seeded from the config at construction; set_model_overrides() swaps
@@ -272,6 +278,39 @@ public:
     // keep their construction-time values.
     std::shared_ptr<const ModelOverrides> model_overrides() const;
     void set_model_overrides(ModelOverrides overrides);
+
+    // ---- Per-session project configuration ---------------------------------
+    //
+    // Project config belongs to each SESSION's directory, not to the app: a
+    // session in /projA must never see /projB's build command, agents.md or
+    // permission rules just because /projB was opened or selected. The engine
+    // keeps the GLOBAL layer here and resolves the project layer per
+    // directory through the trust boundary, caching by realpath(dir).
+    //
+    // LEGACY MODE: until set_global_layer() is called (tests, library users),
+    // config_for() returns the construction-time AppConfig for EVERY
+    // directory and no session has project rules — exactly the behaviour
+    // before per-directory lookup existed. Do not "simplify" this away: the
+    // existing test suites build their engines from an in-memory AppConfig.
+    //
+    // A running turn freezes the pointer it resolved at turn start, so its
+    // directory and its config always match; a directory change lands on the
+    // session's NEXT turn. set_global_layer() invalidates the cache, so a
+    // permission Deny added while a session runs reaches its next tool call
+    // (the gate pulls project rules per check), while prompt-shaping content
+    // (agents.md, instructions, build command) changes only at turn
+    // boundaries.
+    void set_global_layer(const ConfigLayer& global_layer);
+    std::shared_ptr<const SessionConfig> config_for(const std::string& dir) const;
+    void invalidate_project_config(const std::string& dir);
+    std::string session_directory(const std::string& session_id) const;
+    // Call after confirming and interrupting foreground work, if any.
+    bool update_session_directory(const std::string& session_id, const std::string& dir);
+
+    // Tests only: read trust records from this file instead of the user's
+    // real settings, so a suite can trust a scratch project without writing
+    // to the user's config. Clears the cache; empty restores the default.
+    void set_trust_store_path_for_testing(const std::string& path);
 
     // Read-only access to the provider registry (used by the UI to look up
     // discovered context windows for the context meter).
@@ -324,7 +363,8 @@ private:
     // attempt (plus one corrective retry) errors or never validates, the
     // standalone serialized summarizer runs as before. Overflow recovery
     // passes nothing: its request no longer fits.
-    bool compact_history(const std::string& session_id,
+    bool compact_history(const AppConfig& conf,
+                         const std::string& session_id,
                          Provider& provider,
                          const std::string& model_id,
                          const std::string& provider_id,
@@ -349,7 +389,7 @@ private:
                           const std::string& stream_token = "");
 
     // Vision fallback: explicit user-selected model and registered provider.
-    bool vision_fallback_ready();
+    bool vision_fallback_ready(const AppConfig& conf);
 
     // Persists one request's cost/usage (SessionStore::update_cost) and
     // publishes CostUpdated with the session's new persisted totals, so a
@@ -373,7 +413,8 @@ private:
 
     // Backfill recent images once; persist complete/failed attempt status,
     // but leave cancellation retryable. Expired images need no description.
-    void backfill_attachment_descriptions(const std::string& session_id,
+    void backfill_attachment_descriptions(const AppConfig& conf,
+                                          const std::string& session_id,
                                           std::vector<SessionMessage>& messages,
                                           const std::atomic<bool>* interrupted,
                                           const std::string& stream_token);
@@ -492,7 +533,7 @@ private:
     std::vector<std::unique_ptr<TitleJob>> title_jobs_;
     std::map<std::string, int> interrupts_in_progress_;
     std::condition_variable run_cv_;
-    std::mutex mu_;
+    mutable std::mutex mu_;
     // Guards in_flight_. Lock order: in_flight_mu_ before the store's
     // connection mutex (the persist path and load_with_in_flight both take
     // them in that order); never taken while holding mu_, and nothing is
@@ -538,6 +579,42 @@ private:
     // sessions no longer serialize on a global mutex — each runner is
     // independently tracked in runner_threads_ and joined by the dtor.
     bool shutting_down_ = false;
+
+    // ---- Per-directory project configuration (see config_for) --------------
+    // The global layer, set by set_global_layer(). Until then (legacy mode)
+    // config_for() returns `legacy_config_` for every directory. Guarded by
+    // config_cache_mu_; the map is the realpath-keyed SessionConfig cache and
+    // is cleared by set_global_layer(). The gate's project-rules lookup reads
+    // this cache OUTSIDE the gate's own mutex, so lock order is always
+    // config_cache_mu_ -> gate, never the reverse, and never under mu_.
+    // legacy_config_ is written once in the constructor and never again, so
+    // it may be read without the lock.
+    mutable std::mutex config_cache_mu_;
+    std::optional<ConfigLayer> global_layer_;
+    std::shared_ptr<const SessionConfig> legacy_config_;
+    mutable std::map<std::string, std::shared_ptr<const SessionConfig>> config_cache_;
+    std::string trust_store_path_for_testing_;  // guarded by config_cache_mu_
+    // Directory each RUNNING session resolved its config from at turn start.
+    // The gate's lookup uses it so permission checks during a turn see the
+    // same project the turn's config came from, even if the session's stored
+    // directory moved mid-turn. Guarded by mu_; absent for idle sessions,
+    // which fall back to their stored directory.
+    std::map<std::string, std::string> turn_dirs_;
+    // Resolve the project rules the gate should apply for a session: its
+    // turn-start directory while running, else its stored directory.
+    std::vector<PermissionRule> project_rules_for_session(
+        const std::string& session_id) const;
+    // The same resolution, returning the whole SessionConfig. Used by
+    // maintenance paths (compaction, title refinement, vision fallback) so
+    // they read the config of the project their session actually works in.
+    std::shared_ptr<const SessionConfig> session_config_for(
+        const std::string& session_id) const;
+    struct ProjectLookupState {
+        std::mutex mu;
+        SessionEngine* engine = nullptr;
+    };
+    // A copied gate callback may outlive the engine during replacement.
+    std::shared_ptr<ProjectLookupState> project_lookup_;
 };
 
 // Parse a "## Tasks" checklist from plan markdown into seed-ready Todo items.

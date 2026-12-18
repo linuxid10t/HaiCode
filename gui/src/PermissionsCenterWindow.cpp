@@ -656,9 +656,14 @@ PermissionsCenterWindow::_RunInspector()
     haicode::ToolContext ctx;
     ctx.session_id = selected_session_;
     ctx.tool_name = tool;
+    // Use the same directory as the gate's project-policy lookup, including
+    // when a session is still winding down after a move.
     ctx.working_dir = project_dir_;
-    if (auto* engine = engine_of_())
+    if (auto* engine = engine_of_()) {
+        if (!selected_session_.empty())
+            ctx.working_dir = engine->session_directory(selected_session_);
         ctx.mode = engine->get_mode(selected_session_);
+    }
 
     auto d = tools_.evaluate(tool, input.is_discarded()
             ? nlohmann::json::object() : input, ctx, gate_);

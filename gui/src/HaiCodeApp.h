@@ -81,6 +81,10 @@ private:
     // Re-merge global_layer_ + the project layer into config_ and push the
     // refreshed permission rules to the gate.
     void _SyncMergedConfig();
+    // Recompute ONLY the app's merged UI view (config_) for the current
+    // project_dir_. No engine, gate, process-wide, or trust side effects —
+    // used by a session switch, which must not touch running sessions.
+    void _RefreshUiConfig();
     // If the open project carries gated config keys (permissions, build
     // command, agents, search API keys) without a matching trust record,
     // prompt; "Trust" stores the record and re-merges so they take effect.
@@ -130,11 +134,16 @@ private:
     bool _ApplyProviders(const BMessage* msg);
     void _RefreshProviders();
     // Warn-and-ask before a change that would interrupt every running
-    // session (settings save, provider update, directory switch). Lists ALL
-    // running sessions, including background ones. Returns true only for the
-    // explicit "Interrupt and apply" choice; Cancel leaves app, window, DB,
-    // and config files untouched.
+    // session (settings save, provider update). Lists ALL running sessions,
+    // including background ones. Returns true only for the explicit
+    // "Interrupt and apply" choice; Cancel leaves app, window, DB, and the
+    // config files completely untouched. Whole-app changes ONLY — a
+    // directory switch affects one session and goes through
+    // _ConfirmSessionInterrupt instead.
     bool _ConfirmDisruptiveChange(const char* what);
+    // Confirm interrupting the picker’s session. The window applies the move
+    // and interrupts that session only; declining does not mutate anything.
+    bool _ConfirmSessionInterrupt(const std::string& session_id, const char* what);
 
     // Retiring/join/delete work for session deletion runs on tracked worker
     // threads (never the looper — joins can wait on network teardown) and

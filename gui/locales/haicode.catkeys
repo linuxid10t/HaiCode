@@ -1,4 +1,4 @@
-1	English	application/x-vnd.haicode	592377089
+1	English	application/x-vnd.haicode	91969715
 Export Session…	MainWindow		Export Session…
 Model:	SetupWindow		Model:
 Check free disk space and that the settings directory is writable.	ErrorPresenter		Check free disk space and that the settings directory is writable.
@@ -248,6 +248,7 @@ Export	MainWindow		Export
 File	MainWindow		File
 Directory: -	PermissionsCenterWindow		Directory: -
 Finish	SetupWindow		Finish
+Running session	HaiCodeApp		Running session
 Set up a provider	SetupWindow		Set up a provider
 Filter sessions by title, directory, or id	MainWindow		Filter sessions by title, directory, or id
 Vision fallback provider:	SettingsWindow		Vision fallback provider:

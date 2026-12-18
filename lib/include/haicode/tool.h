@@ -101,6 +101,18 @@ public:
         const nlohmann::json& input)>;
 
     void set_rules(const std::vector<PermissionRule>& rules);
+    // Per-session PROJECT rules, pulled at check time rather than pushed in
+    // on every change: `lookup` maps a session id to the permission rules of
+    // the project directory that session is working in (after the trust
+    // boundary), and the gate's configured layer becomes the global rules
+    // (set_rules) followed by that list — the same order a merged config had,
+    // so the LAST matching rule still wins. The lookup is consulted OUTSIDE
+    // the gate's mutex and may read the engine's per-directory cache. An
+    // empty session id, or a lookup returning nothing, yields the global
+    // rules alone. Passing nullptr detaches.
+    using ProjectRulesLookup =
+        std::function<std::vector<PermissionRule>(const std::string& session_id)>;
+    void set_project_rules_lookup(ProjectRulesLookup lookup);
     // Un-keyed forms operate on the "" scope (tests / legacy callers).
     void set_session_rules(const std::vector<PermissionRule>& rules);
     void set_session_rules(const std::string& session_id,
@@ -141,6 +153,9 @@ private:
     // by value); the pointed-to mutex itself is never relocated.
     mutable std::unique_ptr<std::mutex> mu_ = std::make_unique<std::mutex>();
     std::vector<PermissionRule> rules_;               // config rules, global
+    // Pull-time resolver for each session's project rules (see
+    // set_project_rules_lookup); called outside *mu_.
+    ProjectRulesLookup project_rules_lookup_;
     // Toggle-derived rules per session, replaced wholesale per session.
     std::map<std::string, std::vector<PermissionRule>> session_rules_;
     // Allow-Always grants per session, kept separate so replacing a session's

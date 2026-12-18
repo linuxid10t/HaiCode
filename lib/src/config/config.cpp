@@ -99,14 +99,19 @@ std::string project_instructions_write_target(const std::string& project_dir) {
     return project_dir + "/" + kAgentsMdFilename;
 }
 
-AppConfig load_with_layers(const ConfigLayer& global_layer,
-                           const std::string& project_dir,
-                           ProjectTrust* trust_state) {
-    // Project config, with the trust boundary applied.
-    ConfigLayer project_layer = load_project_layer(project_dir, "",
-                                                   trust_state);
+SessionConfig load_session_config(const ConfigLayer& global_layer,
+                                  const std::string& project_dir,
+                                  const std::string& trust_store_path) {
+    SessionConfig out;
+    if (project_dir.empty()) {
+        out.merged = global_layer.values;
+        return out;
+    }
+    auto project_layer = load_project_layer(project_dir, trust_store_path, &out.trust);
+    out.merged = merge(global_layer, project_layer);
+    out.project_rules = std::move(project_layer.values.permissions);
 
-    AppConfig result = merge(global_layer, project_layer);
+    AppConfig& result = out.merged;
 
     // Project-only: read agents.md, falling back to claude.md — both looked
     // up case-insensitively (find_project_instructions_file). If both exist,
@@ -139,7 +144,16 @@ AppConfig load_with_layers(const ConfigLayer& global_layer,
         result.agents_md = content;
         fprintf(stderr, "[config] loaded project instructions from %s\n", source.c_str());
     }
-    return result;
+    return out;
+}
+
+AppConfig load_with_layers(const ConfigLayer& global_layer,
+                           const std::string& project_dir,
+                           ProjectTrust* trust_state) {
+    SessionConfig sc = load_session_config(global_layer, project_dir);
+    if (trust_state)
+        *trust_state = sc.trust;
+    return sc.merged;
 }
 
 ConfigLayer load_layer(const std::string& path) {

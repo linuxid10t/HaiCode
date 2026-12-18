@@ -230,7 +230,11 @@ HaiCodeApp::ReadyToRun()
     haicode::register_builtin_tools(*tools_);
 
     // --- 8. Apply permission rules from config ---
-    perm_gate_->set_rules(config_.permissions);
+    // GLOBAL rules only. Project rules are pulled per session by the gate
+    // (set_project_rules_lookup, installed by the engine's constructor) from
+    // the directory each session works in — installing the merged set here
+    // would hand every session the launch project's rules.
+    perm_gate_->set_rules(global_layer_.values.permissions);
 
     // --- 9. Permission approval broker ---
     // The broker owns approval wait state; GUI messages carry request ids,
@@ -276,6 +280,7 @@ HaiCodeApp::ReadyToRun()
     // --- 10. Create SessionEngine ---
     engine_ = std::make_unique<haicode::SessionEngine>(
         *store_, *providers_, *tools_, *perm_gate_, *bus_, config_);
+    engine_->set_global_layer(global_layer_);
     engine_->set_permission_broker(perm_broker_.get());
 
     // --- 11. Create MainWindow ---
@@ -481,19 +486,22 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             break;
         }
         case MSG_DIR_PROPOSED: {
-            // Window-side selection arrived. Nothing has mutated yet; the
-            // app owns acceptance. On confirm, the window applies its half
-            // (label, skills, DB row) and replies MSG_DIR_CHANGED, whose
-            // handler does the app-side reload + recreate. On cancel the
-            // silence IS the veto — no state moved anywhere.
             const char* path = nullptr;
-            if (msg->FindString("path", &path) != B_OK || !path) break;
-            if (!_ConfirmDisruptiveChange("Changing the project directory")) break;
-            if (main_window_) {
-                BMessage apply(MSG_DIR_APPLY);
-                apply.AddString("path", path);
-                main_window_->PostMessage(&apply);
+            const char* sid = nullptr;
+            if (!main_window_ || msg->FindString("path", &path) != B_OK
+                    || msg->FindString("session_id", &sid) != B_OK) break;
+            if (*sid) {
+                auto session = store_->get(sid);
+                if (!session || session->directory == path) break;
             }
+            bool running = *sid && engine_ && engine_->is_running(sid);
+            if (running && !_ConfirmSessionInterrupt(sid, "Changing the project directory"))
+                break;
+            BMessage apply(MSG_DIR_APPLY);
+            apply.AddString("path", path);
+            apply.AddString("session_id", sid);
+            apply.AddBool("interrupt_confirmed", running);
+            main_window_->PostMessage(&apply);
             break;
         }
         case MSG_SHOW_HELP: {
@@ -542,12 +550,14 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             std::string dir = path;
             save_config_at(haicode::global_config_path(), "the project directory",
                 [dir](nlohmann::json& j) { j["last_directory"] = dir; });
-            // Reload project-specific config (picks up agents.md/claude.md in the new dir).
-            project_dir_ = path;
-            global_layer_ = haicode::load_layer(haicode::global_config_path());
-            _SyncMergedConfig();
-            _MaybePromptProjectTrust();
-            _RecreateEngine();
+            const char* sid = nullptr;
+            msg->FindString("session_id", &sid);
+            if (!sid || !*sid || last_session_id_ == sid) {
+                project_dir_ = dir;
+                _RefreshUiConfig();
+                _MaybePromptProjectTrust();
+            }
+            _NotifyPermissionUiChanged();
             break;
         }
         case MSG_ACTIVE_SESSION: {
@@ -566,6 +576,22 @@ HaiCodeApp::MessageReceived(BMessage* msg)
                         [id = last_session_id_](nlohmann::json& j) { j["last_session_id"] = id; });
                 }
                 _SyncSessionFlags(sid);
+                // The app's project directory follows the selected session so
+                // Settings' build-command field and the Permissions center's
+                // project tab target the right tree. ONLY the UI's view is
+                // recomputed: the engine resolves every session's config from
+                // its own directory, and a project config CAN set models /
+                // vision / pricing / max_output — routing a mere selection
+                // through _SyncMergedConfig would reprice background sessions
+                // in other projects. No trust prompt either: an untrusted
+                // layer is already stripped, so the stripped view is safe.
+                if (store_) {
+                    if (auto si = store_->get(sid); si && !si->directory.empty()
+                            && si->directory != project_dir_) {
+                        project_dir_ = si->directory;
+                        _RefreshUiConfig();
+                    }
+                }
                 _NotifyPermissionUiChanged();
             }
             break;
@@ -994,19 +1020,37 @@ HaiCodeApp::MessageReceived(BMessage* msg)
 }
 
 void
-HaiCodeApp::_SyncMergedConfig()
+HaiCodeApp::_RefreshUiConfig()
 {
+    // The app's own merged view: what the UI shows for the directory the
+    // user is currently on (Settings fields, the Permissions center's project
+    // tab, the trust prompt). The ENGINE does not read this — each session
+    // resolves its project config from its own directory. Deliberately no
+    // process-wide pushes (output-cap table, model overrides, gate rules):
+    // a session SWITCH must never re-key what running sessions see.
     config_ = haicode::load_with_layers(global_layer_, project_dir_,
                                         &last_trust_);
+}
+
+void
+HaiCodeApp::_SyncMergedConfig()
+{
+    _RefreshUiConfig();
     // Model-database entries: output caps are clamped inside the providers
     // (process-wide table); the rest is a live engine snapshot.
     haicode::set_max_output_overrides(config_.model_max_output);
-    if (engine_)
+    if (engine_) {
         engine_->set_model_overrides(haicode::model_overrides_from(config_));
-    // The project layer may add or remove permission rules; the gate keeps
-    // the previously configured set otherwise.
+        // Push the GLOBAL layer live: every session's per-directory config is
+        // re-resolved from it (the cache is cleared), so a Settings save, a
+        // trust accept, or a Model Database / policy save reaches running
+        // sessions on their next step or tool call — no engine restart.
+        engine_->set_global_layer(global_layer_);
+    }
+    // Configured rules are the GLOBAL ones only; a session's project rules
+    // are appended by the gate's per-session lookup.
     if (perm_gate_)
-        perm_gate_->set_rules(config_.permissions);
+        perm_gate_->set_rules(global_layer_.values.permissions);
 }
 
 void
@@ -1034,9 +1078,8 @@ HaiCodeApp::_MaybePromptProjectTrust()
         show_error_alert("Trust failed", present_config_error(err));
         return;
     }
-    // Record matches the current gated content: re-merge so the gated keys
-    // (permissions, build command, ...) take effect.
-    _SyncMergedConfig();
+    _RefreshUiConfig();
+    if (engine_) engine_->invalidate_project_config(project_dir_);
 }
 
 bool
@@ -1070,6 +1113,24 @@ HaiCodeApp::_ConfirmDisruptiveChange(const char* what)
     // the window, the DB, and the config files completely unchanged.
     BAlert* alert = new BAlert( B_TRANSLATE("Running sessions") , text.String(), B_TRANSLATE("Cancel") , B_TRANSLATE("Interrupt and Apply") , nullptr,
                                B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+    alert->SetShortcut(0, B_ESCAPE);
+    return alert->Go() == 1;
+}
+
+bool
+HaiCodeApp::_ConfirmSessionInterrupt(const std::string& session_id, const char* what)
+{
+    auto si = store_->get(session_id);
+    std::string title = (si && !si->title.empty()) ? si->title : session_id;
+    BString text;
+    text << what << " stops this running session:\n\n"
+         << "• " << title.c_str() << "\n\n"
+         << "Any queued prompts for this session will be discarded.\n\n"
+         << "Interrupt it and apply anyway?";
+    BAlert* alert = new BAlert(B_TRANSLATE("Running session"), text.String(),
+        B_TRANSLATE("Cancel"), B_TRANSLATE("Interrupt and Apply"), nullptr,
+        B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+    alert->SetDefaultButton(alert->ButtonAt(0));
     alert->SetShortcut(0, B_ESCAPE);
     return alert->Go() == 1;
 }
@@ -1378,6 +1439,8 @@ HaiCodeApp::_RecreateEngine(std::unique_ptr<haicode::ProviderRegistry> next_prov
     if (next_providers) providers_ = std::move(next_providers);
     engine_ = std::make_unique<haicode::SessionEngine>(
         *store_, *providers_, *tools_, *perm_gate_, *bus_, config_);
+    engine_->set_global_layer(global_layer_);
+    engine_->set_permission_broker(perm_broker_.get());
     if (main_window_) {
         main_window_->Lock();
         main_window_->SetEngine(*engine_);

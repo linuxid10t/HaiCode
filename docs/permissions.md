@@ -24,9 +24,11 @@ wins:
 4. **Configured rules** — `permissions` arrays in the global
    (`~/config/settings/haicode/config.json`) and project
    (`<project>/.haicode/config.json`) config files, editable in the Permissions
-   center's Policies tab. Within one source the last matching rule wins; an
-   `Ask` rule falls through to prompting. Project-file rules only count once the
-   project is trusted (see [Project trust](configuration.md#project-trust)).
+   center's Policies tab. The gate checks global rules first, then the rules
+   from that session’s project; the last matching rule wins. An `Ask` routes
+   to prompting. Project rules apply only when that project is trusted (see
+   [Project trust](configuration.md#project-trust)). A running turn checks
+   the latest loaded rules for the directory it started in.
 
 ## Mode sits above every layer
 

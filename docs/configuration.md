@@ -1,12 +1,17 @@
 # Configuration
 
-Two config files, merged at startup:
+HaiCode loads two configuration layers:
 
 - **Global:** `B_USER_SETTINGS_DIRECTORY/haicode/config.json`
   (`~/config/settings/haicode/config.json`) — provider keys, default model,
   default mode, model database, `last_directory`, `trusted_projects`.
-- **Project:** `<project_dir>/.haicode/config.json` — overlays the global file
-  when that project is open.
+- **Project:** `<project_dir>/.haicode/config.json` — overlays global settings
+  for sessions in that directory, subject to [project trust](#project-trust).
+
+Each turn keeps its starting directory and configuration (including project
+instructions and the build command). A refresh affects the next turn. Tool
+permission checks use the latest loaded rules for the turn’s starting project.
+Provider registration and model-database overrides are still app-wide.
 
 Parsing and merging live in `lib/src/config/config.cpp`; the trust boundary is
 documented in [`lib/include/haicode/config.h`](../lib/include/haicode/config.h).
