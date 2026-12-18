@@ -9,7 +9,7 @@ The normal build does not install anything. To stage without packaging, use
 
 Runtime requires Haiku, SQLite, libcurl, libcrypto 3, bash, diff, find, grep.
 Git is optional. The compiler, CMake, headers, resource tools and JSON headers
-are build dependencies only; see the project README.
+are build dependencies only; see `docs/development.md`.
 
 For HaikuPorts, verify the tag URL in `haicode.recipe.in` and supply the exact
 downloaded release archive to CMake as

@@ -1031,6 +1031,9 @@ the real tag-tarball checksum and the clean-system install with first launch
 remain open, and the four README links to `RELEASE_1.0_TASKS.md`,
 `CLAUDE.md`, `MODEL_NUMBERS.md`, and `packaging/haiku/README.md` dangle inside
 the package because those files are not shipped (follow-up, not a 1.0 task).
+*Update 2026-12-18:* the rewritten README links only to `docs/*.md` and
+`LICENSE`, which ship. Those four links now live in `docs/development.md`,
+where they still dangle inside the package.
 
 **2026-12-18.** Clean-system install with first launch: **done**, as reported
 by the maintainer. The package build and the Haiku revision used were not
@@ -1264,6 +1267,13 @@ cover a `$(nproc)` substitution.
    lines were added for `test_provider_swap` too, which already had a table row.
    `test_models_dev` and `test_tool_output` were already documented.
 3. Closed: Task 19 above still gave the 100 KB web budget.
+4. Closed: the README read as a developer document. It was rewritten from
+   scratch as a user guide (installing, connecting a model, modes, approvals,
+   sessions, your data). Build dependencies, build and test steps, hybrid
+   systems, the loopback note, and the repository map moved to
+   `docs/development.md`. The README no longer carries a release-status line;
+   release status lives only in this doc. Its stale claim that saving settings
+   interrupts every running session went with the rewrite.
 
 ---
 

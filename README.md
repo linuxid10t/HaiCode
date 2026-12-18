@@ -1,223 +1,219 @@
 # HaiCode
 
-A native coding-agent app for **Haiku R1** — a native GUI (BeAPI) frontend backed
-by a C++20 agentic loop. Talks to Anthropic and OpenAI-compatible providers, runs
-tools with per-action permissions, and persists every session to SQLite.
+HaiCode is a coding assistant made for Haiku. You tell it what you want in
+plain language, and it works on your project with you. It reads your code,
+explains it, plans changes, edits files, runs your build, and checks the
+results. Before it does anything that could change your system, it asks you.
 
-> Status: 1.0 release candidate. The 1.0 feature work is complete and the
-> full test suite passes, and the package installs and launches on a clean
-> system. The remaining release step is tagging the release and recording its
-> archive checksum in the recipe (see [release tasks](RELEASE_1.0_TASKS.md)).
-> Built and tested on Haiku R1~beta6 / development tip.
+It is a native Haiku application. It looks and behaves like the rest of your
+desktop, and it keeps every conversation so you can pick up where you left off.
 
-## Features
+## What you can do with it
 
-- **Agentic loop** — a renewable 50-step tool budget per turn (configurable per
-  agent, with a hard ceiling), and atomic interruption between steps.
-- **Twenty-two built-in tools** — `bash`, `read`, `write`, `edit`, `glob`, `grep`,
-  `ls`, `find`, `symbols`, `diff`, `git`, `process`, `external_terminal`,
-  `todo_write`, `ask_user`, `propose_plan`, `discard_plan`, `write_agents_md`,
-  `screenshot`, `web_search`, `web_extract`, `date_time` — with safe argument handling
-  and bounded output; tools that spawn commands share one cancellable subprocess runner.
-- **Complete tool exchanges** — denied, interrupted, or plan-stopped batches
-  persist an explicit failed result for each skipped call, so provider context
-  never drifts from the stored transcript. See
-  [Sessions](docs/sessions.md#tool-exchange-integrity).
-- **Prompts while running** — submit another prompt mid-turn; it queues per
-  session and runs FIFO when the current tool exchange completes. `/retry` re-runs
-  the last turn. See [Sessions](docs/sessions.md#prompts-while-running).
-- **Native GUI** — `haicode-gui`, a Haiku BeAPI frontend with a streaming markdown
-  transcript, session sidebar, plan review, permissions center, and model database.
-  Failures show as a categorized summary with a next step (authentication,
-  connection, context window, database, budget…) — never the raw provider error,
-  which can echo request data. Labels go through `B_TRANSLATE` with per-class
-  contexts; catalogs are collected and linked by the build.
-- **Guided first run** — with no usable provider configured, a skippable setup
-  window picks the provider type (default base URL prefilled), takes the key, tests
-  the connection with a model-list request (never a paid generation), and lists the
-  discovered models or per-type suggestions, with a manual model id always accepted.
-  It reopens from Settings → Providers → Run setup. Environment credentials,
-  keyless local endpoints, and a signed-in ChatGPT provider count as configured.
-- **Multi-provider** — any number of Anthropic and OpenAI-compatible endpoints
-  (proxies, Ollama, vLLM, OpenRouter, LM Studio, llama.cpp) plus a ChatGPT/Codex
-  sign-in, with message-format translation between them.
-- **Permissions** — layered rules per session with a structured approval flow, a
-  Permissions center, and an inspector that explains why any operation was allowed
-  or denied. Details in [Permissions](docs/permissions.md).
-- **SQLite session history** — every prompt, assistant message, tool call, and tool
-  result is stored and reloadable, with checkpoint-based auto-compaction so long
-  sessions keep running. File → Export Session writes a session as Markdown or
-  versioned JSON (attachments as placeholders, never their bytes); the backup and
-  restore procedure for `sessions.db` is documented too. Details in
-  [Sessions](docs/sessions.md).
-- **Project + global config** — global config in
-  `B_USER_SETTINGS_DIRECTORY/haicode/config.json`, project config in
-  `<project>/.haicode/config.json`, with a trust boundary for checked-in configs.
-  Details in [Configuration](docs/configuration.md).
+- **Ask about your code.** "How does saving work?", "Where is this message
+  handled?", "Review the changes on this branch."
+- **Plan before anything changes.** HaiCode looks through the project and
+  proposes a step-by-step plan. You read it, then approve it or throw it away.
+- **Let it do the work.** Once you approve a plan, HaiCode edits the files, runs
+  your build, reads the errors, and fixes them. A todo list shows how far it has
+  got.
+- **Just talk.** Chat mode is an ordinary conversation with web search. It
+  cannot touch your files at all.
 
-## Prerequisites
+## What you need
 
-### Required Haiku packages
+- Haiku R1/beta6 or a newer nightly. The ready-made package is for 64-bit
+  (x86_64) systems.
+- Access to an AI model, in one of two ways:
+  - **An online service:** an API key from Anthropic (Claude), OpenAI, or
+    OpenRouter. Signing in with a ChatGPT account also works, but that option is
+    experimental: it relies on an unofficial connection that may stop working.
+  - **A model you run yourself,** on your computer or your network: Ollama,
+    LM Studio, llama.cpp, vLLM, or any other server that speaks the OpenAI
+    format. Your code stays on your network, and there is nothing to pay per
+    use.
 
-| Package | What it provides | Used by |
-|---------|------------------|---------|
-| `haiku_devel` | BeAPI headers (`os/`, incl. `Tracker`), `libbe`, `libroot`, `libtracker` | `lib`, `gui` |
-| `nlohmann_json` | `nlohmann/json.hpp` (header-only) | `lib`, `gui` (config, provider payloads, events) |
-| `sqlite_devel` | `sqlite3.h` + `libsqlite3` | `lib` (session persistence) |
-| `curl_devel` | `curl/curl.h` + `libcurl` | `lib` (LLM HTTP) |
-| `openssl3_devel` | `openssl/sha.h` + `libcrypto` | `lib` (ChatGPT OAuth PKCE flow) |
-| `cmake` | build configuration | all |
-| `make` | build runner | all |
+Online services charge for what you use. HaiCode shows an estimated cost for
+each session as you go.
 
-The compiler itself (`gcc`/`g++`, gcc13) ships with the base Haiku install, so no
-separate package is needed for it. `haiku_devel` is the single source of the BeAPI
-headers and the `be`, `root`, and `tracker` libraries — there is no separate
-`tracker_devel`.
+## Installing
 
-Install everything in one line:
-
-```bash
-pkgman install haiku_devel nlohmann_json sqlite_devel curl_devel openssl3_devel cmake make
-```
-
-### Optional
-
-| Package | Why |
-|---------|-----|
-| `git` | the built-in `git` tool wraps it; only needed if you want in-app git operations |
-| `noto_emoji` | real emoji state glyphs (💡💬🔧) in the status strip, drawn monochrome through a directly-loaded NotoEmoji. Without it the strip uses BMP symbols (✓ ✢ ▶ ⚙ ✎). Emoji inside model output in the transcript renders as boxes either way — native Haiku views don't draw astral-plane characters through the normal font stack. |
-
-### API credentials
-
-You'll also need API credentials. The default providers read from the environment,
-but you can configure any number of Anthropic and OpenAI-compatible endpoints in
-`config.json`:
-
-```bash
-export ANTHROPIC_API_KEY=sk-...     # for the default Anthropic provider
-export OPENAI_API_KEY=sk-...        # for the default OpenAI provider
-```
-
-## Build
-
-```bash
-# Configure (only needed once)
-cmake -B build -S .
-
-# Build everything (one job per available CPU)
-make -C build -j$(nproc)
-
-# Run the test suite
-ctest --test-dir build --output-on-failure
-
-# Or build targets individually
-make -C build haicode-gui
-make -C build test_db
-```
-
-**Known Haiku loopback issue:** `test_http_client` and `test_web_tools` can
-intermittently report connection failures or empty responses. Similar failures
-have occurred outside HaiCode with stock `curl` and Python sockets (a client
-`connect()` succeeding while the listener never sees the connection). The exact
-cause is unresolved. Run `ctest --test-dir build --rerun-failed --output-on-failure`
-once and investigate persistent failures rather than assuming they are external.
-
-The build type defaults to `RelWithDebInfo` when none is specified.
-
-`-j$(nproc)` sizes the job count to the CPUs actually available to the process
-instead of a hardcoded number. `nproc` ships with the base-image `coreutils`
-package; on an image without it, `sysinfo -cpu | grep -c 'CPU #'` gives the same
-number from the kernel (`make -C build -j$(sysinfo -cpu | grep -c 'CPU #')`).
-Avoid a bare `-j` — with no value GNU Make starts an unbounded number of jobs.
-
-### Hybrid (x86_gcc2) systems
-
-On a hybrid Haiku image (gcc2 primary + GCC4+ secondary), HaiCode must be built
-with the **secondary-arch** toolchain — it requires C++20, which gcc2 (GCC 2.95.3)
-cannot provide. The configure step detects this and aborts with a clear message if
-you invoke it under the wrong compiler:
+Download the HaiCode package (`haicode-1.0.0-1-x86_64.hpkg`) from the
+project's releases page, then install it from Terminal:
 
 ```
-CMake Error: This compiler does not support C++20. ...
+pkgman install ~/Downloads/haicode-1.0.0-1-x86_64.hpkg
 ```
 
-Activate the secondary arch first:
+HaiCode then appears in the Deskbar menu under **Applications**.
 
-```bash
-setarch x86         # 32-bit (subdir: /boot/system/lib/x86)
-# or, for x86_64: ensure /boot/system/bin/x86_64 is on PATH
-cmake -B build -S .
-make -C build -j$(nproc)
+Two optional packages make HaiCode more useful:
+
+- `git` lets HaiCode read your project's history and review changes.
+- `noto_emoji` gives the status bar proper icons instead of plain symbols.
+
+```
+pkgman install git noto_emoji
 ```
 
-CMake reads the compiler's target macros to derive the arch and prepends the
-matching `/lib/<arch>` subdirectory to the library search path, so the
-correct-ABI `libsqlite3.so`, `libcurl.so`, etc. are linked automatically. On a pure
-single-arch system (no `<arch>` subdirs) the flat paths are used — no special action
-is needed.
+To build HaiCode from source instead, see
+[docs/development.md](docs/development.md).
 
-## Run
+## Getting started
 
-For installation and `.hpkg` builds see [Packaging](packaging/haiku/README.md).
-Edit → Copy / Select All targets the text view you last clicked (the focused
-one if none), so the transcript can be selected without first dragging a
-selection. Select All in an empty view, such as a fresh prompt, targets the
-transcript. Help opens the local
-README or About dialog. On normal quit the main window saves its frame in the
-global configuration; startup fits it to the current screen.
+### 1. Connect a model
 
-```bash
-./build/gui/haicode-gui --version           # prints the version without opening a window
-./build/gui/haicode-gui [/path/to/project]   # GUI (BeAPI)
-./build/lib/test_db                          # Database smoke test
-```
+The first time you open HaiCode, a welcome window helps you connect a model:
 
-If no project directory is given, the GUI opens the last-used project from global
-config.
+1. Choose where your model runs: Anthropic, OpenAI-compatible, OpenRouter,
+   ChatGPT, Ollama, LM Studio, llama.cpp, or vLLM.
+2. Enter your API key. Servers you run yourself usually don't need one, and
+   their usual address is already filled in.
+3. Click **Test connection**. HaiCode asks the server which models it offers.
+   This doesn't cost anything.
+4. Choose a model, or type its name yourself, and click **Finish**.
 
-**Single instance.** The app signature (`application/x-vnd.haicode`) carries
-`B_SINGLE_LAUNCH`: launching HaiCode again while it is running does not start a
-second process — the existing instance is activated and, if the new launch named a
-project directory (command line, Tracker "Open With", or drag-onto-icon), that
-directory is forwarded to the running window and becomes the active project.
+You can skip this and come back to it later through **Settings → Preferences →
+Providers → Run setup…**. You can add as many providers as you like and switch
+between them at any time with the **Provider** and **Model** menus at the top
+of the window.
 
-**Disruptive changes ask first.** Saving settings, changing providers, or switching
-the project directory replaces the engine, which stops every running session. When
-any session is running, HaiCode asks first: it lists them all (including background
-sessions) and offers *Cancel* (the default — nothing changes) or *Interrupt and
-Apply*. An accepted change stops all runs deliberately.
+If you have already set the `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`
+environment variable, HaiCode uses it and doesn't show the welcome window.
 
-## Modes
+### 2. Open a project
 
-Every session runs in one of three modes, and mode outranks every permission grant:
+Click the folder button at the top of the window (it shows the current folder's
+name) and choose your project's folder. HaiCode remembers the last folder you
+used. Each session keeps its own folder, so different sessions can work on
+different projects.
 
-| Mode | What it can do |
-|------|----------------|
-| **Build** | Full tool access, gated by permission rules — the default working mode. |
-| **Plan** | Read, search, review (read-only `git`), and `propose_plan`. Cannot write or run `bash`. |
-| **Chat** | Conversation and web research only — zero local access. |
+Only one copy of HaiCode runs at a time. Opening it again brings the existing
+window to the front.
 
-New sessions start in `default_mode` (`"plan"` unless you change it in
-[configuration](docs/configuration.md#other-keys)).
+### 3. Choose a mode
 
-## Documentation
+Each conversation, called a *session*, runs in one of three modes. Change it
+with the mode menu to the left of the prompt box.
 
-| Document | Covers |
-|---|---|
-| [docs/permissions.md](docs/permissions.md) | Rule layers and precedence, built-in exemptions, bash/git pattern semantics, the approval dialog and Permissions center |
-| [docs/configuration.md](docs/configuration.md) | Config files and merge rules, project trust, providers, model database, skills, web tools, build hook, key reference |
-| [docs/sessions.md](docs/sessions.md) | Auto-compaction, prompt queueing, `/retry`, image handling, deletion, cleanup, storage housekeeping, autonaming |
-| [docs/architecture.md](docs/architecture.md) | `lib/` and `gui/` layout, key headers, SQLite schema, where the deep detail lives |
-| [`CLAUDE.md`](CLAUDE.md) | Agent-facing guide to this repository: build/test commands, the test suite, per-tool behavior, implementation constraints |
-| [`MODEL_NUMBERS.md`](MODEL_NUMBERS.md) | Sourced model context windows, output caps, and pricing |
+| Mode  | What HaiCode can do |
+|-------|---------------------|
+| Plan  | Read and search your project, look at its history, and propose a plan. It cannot change anything. New sessions start in this mode. |
+| Build | Everything: edit files, run commands and builds. Anything risky still asks you first. |
+| Chat  | Conversation and web search only. It has no access to your files. |
 
-## Architecture
+To have new sessions start in Build mode, change **New Session Work Mode** in
+**Settings → Preferences**.
 
-Two layers: `lib/` (`libhaicode` — engine, providers, tools, persistence) and
-`gui/` (`haicode-gui` — BeAPI frontend; engine threads post events to the window
-via `BMessenger`). Key headers live in `lib/include/haicode/`. The full layout is in
-[docs/architecture.md](docs/architecture.md).
+### 4. Ask
+
+Type in the prompt box and click **Send ▶**. The reply appears in the
+conversation above as it is written. As HaiCode works, each step it takes,
+such as reading a file or running a command, appears as a line you can click
+to see the details.
+
+- **+** attaches files or images to your message.
+- You can send another message while HaiCode is busy. It runs when the current
+  one is finished.
+- **Interrupt** stops the current reply.
+- Type `/retry` to discard the last reply and try again.
+
+## Plans
+
+In Plan mode, HaiCode looks around your project and then shows its plan in a
+review window. Click **Approve ✓** and the session switches to Build mode and
+starts working through the plan, ticking items off in the **Todos** tab as it
+goes. Click **Discard** to stay in Plan mode and keep talking it over.
+
+## Staying in control
+
+HaiCode can read and search files inside your project, and search the web,
+without asking. Before it writes a file, runs a command, or reads anything
+outside the project, a window shows exactly what it wants to do:
+
+- **Deny** refuses. This is the default, so pressing Enter or closing the
+  window refuses too.
+- **Allow Once** allows just this one action.
+- **Allow This Target for This Session** stops asking about this exact action
+  until the session ends.
+
+The **Permissions** menu just above the prompt box, on the right, changes how
+often you're asked:
+
+- **Standard** asks every time.
+- **Auto-write** lets HaiCode change files without asking, but still asks
+  before it runs a command.
+- **YOLO** allows everything without asking. Use it only on a project you can
+  afford to lose. HaiCode asks you to confirm before switching it on.
+- **Allow reads everywhere** lets HaiCode read files outside the project
+  without asking.
+
+For lasting rules, such as "always allow `make`" or "never touch this folder",
+use **Settings → Permissions…**. See [docs/permissions.md](docs/permissions.md).
+
+Some projects come with their own HaiCode settings, such as a build command or
+permission rules. When you open one, HaiCode shows you what those settings
+would allow and ignores them until you click **Trust**.
+
+## Sessions
+
+Every session is saved as you go. The sidebar lists your sessions grouped by
+day or by project, and the search box finds one by its title or folder.
+Sessions name themselves from what you asked.
+
+- **File → New Session** starts a fresh conversation.
+- **File → Export Session…** saves a session as a Markdown or JSON file.
+- Right-click a session to delete it. **File → Cleanup** removes many at once.
+
+Models can only keep a certain amount of conversation in mind. When a long
+session gets close to that limit, HaiCode condenses the older part into a
+summary so you can keep going. You can also do this yourself with the
+**Compact** button. Your full history stays saved either way.
+
+See [docs/sessions.md](docs/sessions.md) for more.
+
+## Tips
+
+- **Tell HaiCode about your project.** Put an `agents.md` file in your project
+  folder with anything it should always know: how to build, your coding style,
+  what to stay away from. HaiCode reads it in every session.
+- **Build after every change.** Set a build command in **Settings →
+  Preferences** and HaiCode runs it after each file it changes, so it sees
+  compiler errors straight away.
+- **Skills** are instructions you write once, as small Markdown files, and
+  reuse. Switch them on in the **Skills** tab, or use one for a single message
+  by starting it with `/` and the skill's name. See
+  [docs/configuration.md](docs/configuration.md#skills).
+- **Models you run yourself** sometimes don't say how much conversation they
+  can hold. If the context reading in the status line under the toolbar shows
+  no limit, enter it in **Settings → Model Database…** so HaiCode knows when
+  to condense.
+- **File → Offline Mode** switches off web search and web page fetching.
+- The **Inference** tab in the sidebar adjusts settings such as temperature and
+  the maximum number of steps for the current session.
+
+## Your data
+
+- What you type, the files HaiCode reads, and the output of the commands it
+  runs are sent to the model provider you chose. With a model you run
+  yourself, they stay on your network.
+- Your API keys and settings are stored in `~/config/settings/haicode/`,
+  readable only by you. Your sessions are stored there too, in `sessions.db`.
+  To back them up, see
+  [docs/sessions.md](docs/sessions.md#backing-up-and-restoring-sessionsdb).
+- Once a day, HaiCode downloads a list of model prices and limits from
+  models.dev. You can switch this off; see
+  [docs/configuration.md](docs/configuration.md#modelsdev-catalog).
+
+## More help
+
+- [Permissions](docs/permissions.md): approvals, rules, and the Permissions
+  window.
+- [Configuration](docs/configuration.md): providers, the model database,
+  skills, web search, the build command, and every setting.
+- [Sessions](docs/sessions.md): queued messages, images, condensing long
+  sessions, deleting, exporting, and backups.
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+HaiCode is free software under the MIT license. See [LICENSE](LICENSE).
