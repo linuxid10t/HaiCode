@@ -96,6 +96,58 @@ documentation and builds a local `.hpkg`. The HaikuPorts recipe, release
 checksum, and lint steps are in
 [`packaging/haiku/README.md`](../packaging/haiku/README.md).
 
+## Configuration internals
+
+The user-facing description is [Configuration](configuration.md). The code is
+`lib/src/config/config.cpp`; the trust boundary is documented in
+`lib/include/haicode/config.h`.
+
+- **Two layers, presence-based merge.** `load_layer(path)` parses one file
+  into a `ConfigLayer` (values plus a `present` set of the keys and subkeys
+  the file supplied), and `merge(base, overlay)` applies an overlay key only
+  when it is present. An absent project key never resets a global one, an
+  explicit value equal to the default still overrides (booleans can be turned
+  back on), and provider entries merge field by field. Collections
+  (`permissions`, `instructions`, `skills`) append; per-key maps (`models`,
+  `vision`, `max_output`, `pricing`, `web_search.api_keys`) overlay per key.
+  `startup_session`, `models_dev_refresh`, `tool_output`, and `providers` are
+  global-only and never read from a project layer.
+- **Per-session snapshots.** `SessionEngine::config_for()` caches each
+  project's merged config by realpath; a turn keeps the directory and config
+  it started with, and a refresh (`set_global_layer`) invalidates the cache
+  for the next turn. Provider registration and model-database overrides are
+  app-wide.
+- **Writes.** Every config write goes through `update_config_file()`: read the
+  existing document, refuse to touch one that doesn't parse, apply the
+  mutation while preserving unknown keys, and write through
+  `util::atomic_write_file` (mkstemp, fsync, rename) as 0600. Secret files
+  written by older releases are tightened to 0600 at startup. Settings saves
+  go through `sync_global_scope()`, which replaces exactly
+  `global_scope_keys()`; the build command is written to the open project's
+  file. `permissions` is owned by the Permissions center's policy editor,
+  which replaces only that array and detects concurrent semantic edits with a
+  content fingerprint.
+- **Project trust.** `load_project_layer()` never merges project `providers`
+  and strips `permissions`, `build_command`, `agents`, and
+  `web_search.api_keys` unless the global `trusted_projects` map holds a
+  matching `project_gated_fingerprint()` for the project's realpath. The
+  fingerprint covers the gated content canonically, so reformatting doesn't
+  change it. The pre-strip state comes back as `ProjectTrust` for the GUI's
+  prompt (`HaiCodeApp::_MaybePromptProjectTrust`, fail-closed).
+- **Providers.** `base_url` is the complete API root including the version;
+  the providers append only `/messages`, `/chat/completions`, or `/models`.
+  The type is inferred from the id when omitted (`anthropic` → Anthropic,
+  anything else → OpenAI-compatible). The `ANTHROPIC_API_KEY` /
+  `OPENAI_API_KEY` fallback applies only to the ids `anthropic` and `openai`.
+- **Model database and models.dev.** User entries and the built-in tables form
+  one prefix database (longest key wins, user wins ties). The models.dev
+  catalog is a bottom layer matched by exact id only, consulted when neither
+  upper layer matched, with lab-only prices; its reduced cache lives at
+  `~/config/settings/haicode/models-dev.json`, refreshes when older than 24
+  hours, and backs off 1 → 5 → 30 → 60 minutes after a failure. Tiered
+  catalog prices (`cost.tiers`) are ignored. The built-in numbers and their
+  sources are in [`MODEL_NUMBERS.md`](../MODEL_NUMBERS.md).
+
 ## Repository map
 
 | Where | What |

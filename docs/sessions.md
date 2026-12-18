@@ -113,7 +113,7 @@ placeholders or available descriptions. Persisted image bytes remain unchanged,
 and expired images are never backfilled.
 
 Text-only models receive descriptions from your configured vision fallback
-(`vision_fallback`, see [Configuration](configuration.md#other-keys)), or
+(`vision_fallback`, see [Configuration](configuration.md#images-and-vision)), or
 placeholders when no description is available — even after compaction. Failed
 description attempts are remembered across steps and reopening; interrupt cancels
 fallback requests too, and cancelled attempts can be retried.

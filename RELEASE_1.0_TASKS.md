@@ -168,6 +168,25 @@ record the result here.
 10. ~~**Docs sweep** — the six stale statements listed under Phase 10.~~ Done.
 11. **Re-run the gate on the current tree** — 59 tests. No full run has been
     recorded since the five tests listed under "Status at a glance" were added.
+12. **Fix: a build command saved in Preferences is ignored** (found 2026-12-18
+    while rewriting `docs/configuration.md`; read from the code, not yet
+    reproduced on Haiku). The Settings save writes `build_command` to the
+    project's `.haicode/config.json` (`HaiCodeApp.cpp`, the `save_config_at`
+    call after `sync_global_scope`). That key is trust-gated, so the write
+    changes the project's gated fingerprint and the project counts as
+    untrusted from then on. `_SyncMergedConfig()` recomputes `last_trust_`, but
+    `_MaybePromptProjectTrust()` runs only at startup and on a directory
+    change, so no prompt appears and every session strips the command: the
+    hook never runs. This happens the first time a build command is set on any
+    project, and on every change in a trusted one. It can also lose the
+    command: `SettingsWindow` is built from the merged (stripped) `config_`,
+    so the field reopens empty, and the next Preferences save erases the key
+    from the project file. One possible fix: after the save, if the project
+    was trusted (or needed no trust) before it and the build command is the
+    only gated change, store a trust record for the new fingerprint (the user
+    typed it). Otherwise, show the trust prompt. Either way, fill the Settings
+    field from the project file, not the stripped merge.
+    `docs/configuration.md` describes the intended behavior.
 
 Baseline at `32155ce`: Haiku x86_64 configure and build succeeded; CTest
 passed 45/45 in 58.84 seconds. Task 25 is closed with notice-only behavior:
@@ -1278,6 +1297,13 @@ cover a `$(nproc)` substitution.
    `docs/development.md`. The README no longer carries a release-status line;
    release status lives only in this doc. Its stale claim that saving settings
    interrupts every running session went with the rewrite.
+5. Closed: `docs/configuration.md` was written for developers (merge
+   semantics, write paths, source locations). It was rewritten for users: where
+   settings live, providers, the Model Database and models.dev, vision
+   fallback, project trust, `agents.md`, the build command, skills, web search,
+   the Preferences options, and a settings reference table. The internals moved
+   to "Configuration internals" in `docs/development.md`. The rewrite also
+   found the build-command trust bug (remaining-work item 12).
 
 ---
 
