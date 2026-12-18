@@ -1,5 +1,6 @@
 #include <haicode/config.h>
 #include <haicode/default_prompt.h>
+#include <haicode/tool_output.h>
 #include <haicode/util.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -364,6 +365,30 @@ ConfigLayer load_layer(const std::string& path) {
             cfg.models_dev_refresh = j["models_dev_refresh"].get<bool>();
             layer.present.insert("models_dev_refresh");
         }
+        // Tool output limits: {"tool_output": {"max_lines": 2000,
+        // "max_bytes": 51200}}, clamped on parse. Parsed from every layer so
+        // the global file's value is seen, but merge() never copies it from
+        // a project overlay (global-only).
+        if (j.contains("tool_output") && j["tool_output"].is_object()) {
+            const auto& to = j["tool_output"];
+            if (to.contains("max_lines") && to["max_lines"].is_number_integer()) {
+                int v = to["max_lines"].get<int>();
+                if (v > 0) {
+                    cfg.tool_output_max_lines = std::clamp(v, kToolOutputMinLines,
+                                                           kToolOutputMaxLines);
+                    layer.present.insert("tool_output/max_lines");
+                }
+            }
+            if (to.contains("max_bytes") && to["max_bytes"].is_number_integer()) {
+                int64_t v = to["max_bytes"].get<int64_t>();
+                if (v > 0) {
+                    int64_t c = std::clamp<int64_t>(v, kToolOutputMinBytes,
+                                                    kToolOutputMaxBytes);
+                    cfg.tool_output_max_bytes = static_cast<int>(c);
+                    layer.present.insert("tool_output/max_bytes");
+                }
+            }
+        }
         if (j.contains("auto_compact_threshold") && j["auto_compact_threshold"].is_number()) {
             double t = j["auto_compact_threshold"].get<double>();
             if (t > 0.0 && t < 1.0) {
@@ -441,9 +466,10 @@ AppConfig ConfigLoader::load_file(const std::string& path) {
 AppConfig merge(const ConfigLayer& base, const ConfigLayer& overlay) {
     AppConfig result = base.values;
     const AppConfig& ov = overlay.values;
-    // startup_session and models_dev_refresh belong to the global layer only
-    // (the latter: a project config must not switch a third-party network
-    // call on or off), so neither is ever copied from the overlay.
+    // startup_session, models_dev_refresh, and tool_output belong to the
+    // global layer only (the latter two: a project config must not switch a
+    // third-party network call on or off, or change how much of every tool
+    // result every session re-sends), so none is ever copied from the overlay.
 
     if (overlay.has("model"))            result.model            = ov.model;
     if (overlay.has("provider"))         result.provider         = ov.provider;
@@ -555,7 +581,7 @@ const std::vector<std::string>& global_scope_keys() {
         "compaction_buffer", "compaction_recent_context",
         "compaction_summary_max_tokens",
         "autoname_sessions", "autoname_llm_refine",
-        "models_dev_refresh",
+        "models_dev_refresh", "tool_output",
     };
     return keys;
 }
@@ -632,6 +658,14 @@ nlohmann::json global_scope_json(const AppConfig& cfg) {
         j["compaction_summary_max_tokens"] = cfg.compaction_summary_max_tokens;
     if (!cfg.autoname_sessions) j["autoname_sessions"] = false;
     if (!cfg.autoname_llm_refine) j["autoname_llm_refine"] = false;
+    // Written only when either limit differs from its default; a partial
+    // difference still writes both so the file stays self-describing.
+    if (cfg.tool_output_max_lines != 2000 || cfg.tool_output_max_bytes != 50 * 1024) {
+        j["tool_output"] = {
+            {"max_lines", cfg.tool_output_max_lines},
+            {"max_bytes", cfg.tool_output_max_bytes},
+        };
+    }
     return j;
 }
 

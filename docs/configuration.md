@@ -248,6 +248,7 @@ seconds.
 | `thinking_display` | global | `"off"` | `off`, `on`, or `on_while_thinking` for reasoning blocks in the chat view. |
 | `vision_fallback` | global | — | `{"provider": "…", "model": "…"}` — a vision-capable model used to describe images for text-only primaries. |
 | `models_dev_refresh` | global | `true` | Background refresh of the models.dev catalog (see [models.dev catalog](#modelsdev-catalog)). Set `false` to never contact models.dev; an existing cache still loads. Written to the file only when `false`. A project config cannot change it. |
+| `tool_output` | global | `{"max_lines": 2000, "max_bytes": 51200}` | Per-result limits for text tool output (`bash`, `grep`, `glob`, `ls`, `find`, `git`, `diff`, `symbols`, `process`). A result over either limit is cut from the middle — the model sees the start, a note naming the removed lines and a saved file, and the end — and the full output is saved under `~/config/data/haicode/tool-output/<session>/` for the `read` tool (no permission prompt for the session's own folder). `read` pages at `max_lines` and never exceeds `max_bytes`. Clamped to 100–20,000 lines and 4,096–1,048,576 bytes. Written only when it differs from the defaults. A project config cannot change it. Changing it affects only results produced afterwards; stored results are never re-cut. |
 | `trusted_projects` | global (app-owned) | — | Fingerprint map written by the trust prompt. |
 | `last_directory` | global (app-owned) | — | Project opened when the GUI starts with no argument. |
 

@@ -123,6 +123,15 @@ struct AppConfig {
     // network call on or off (merge() never copies it from the overlay).
     // Missing key = on; the file carries it only when false.
     bool   models_dev_refresh   = true;
+
+    // Per-result tool output limits (see tool_output.h): a text tool result
+    // over max_lines lines or max_bytes bytes is cut from the middle with
+    // the full output saved to a file the model can read. Clamped on parse
+    // to 100–20,000 lines and 4 KiB–1 MiB. GLOBAL-ONLY — merge() never
+    // copies either from a project overlay. New results are cut once and
+    // stored, so a change affects only later results.
+    int    tool_output_max_lines = 2000;
+    int    tool_output_max_bytes = 50 * 1024;
 };
 
 class ConfigLoader {

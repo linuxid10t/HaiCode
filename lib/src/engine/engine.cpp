@@ -8,7 +8,9 @@
 #include <haicode/compaction.h>
 #include <haicode/skills.h>
 #include <haicode/codex_params.h>
+#include <haicode/tool_output.h>
 #include <nlohmann/json.hpp>
+#include <cctype>
 #include <chrono>
 #include <thread>
 #include <condition_variable>
@@ -39,12 +41,16 @@ std::pair<int, std::string> detail::run_build_hook(const std::string& command,
     // Thin wrapper over the shared cancellable runner (lib/src/util/subprocess.cpp):
     // preserves this function's 124/130 exit-code contract while gaining the
     // runner's fd hygiene, output-cap draining, and prompt-return-on-orphan
-    // semantics.
+    // semantics. Collects up to kToolCollectCap so the saved file is
+    // complete; the caller applies the shared middle cut to the result.
     util::SubprocessResult r = util::run_subprocess(command, directory,
-                                                    timeout_sec, interrupted);
+                                                    timeout_sec, interrupted,
+                                                    {}, kToolCollectCap);
     if (r.timed_out) return {124, r.output};
     if (r.interrupted) return {130, r.output};
-    if (r.truncated) return {r.exit_code, r.output + "\n[output truncated]"};
+    if (r.truncated)
+        return {r.exit_code, r.output
+            + "\n[collection stopped at 1 MiB — this output is incomplete]"};
     return {r.exit_code, r.output};
 }
 
@@ -762,8 +768,14 @@ std::vector<nlohmann::json> ContextBuilder::assemble_messages(
                 content["tool_use_id"] = data.value("call_id", "");
                 content["is_error"] = !data.value("success", true);
                 // Verbatim in every turn (append-only — see the top of this
-                // function). Tools already cap their output at 100 KB.
-                std::string output = data.value("output", "");
+                // function). `model_output` is the one exception: the legacy
+                // backfill (backfill_tool_output) records the cut text there
+                // once, for a row stored before the per-result limits existed,
+                // and from then on THIS value renders identically on every
+                // request. `output` itself is never rewritten, so transcript
+                // and exports keep the original.
+                std::string output = data.value("model_output", "");
+                if (output.empty()) output = data.value("output", "");
                 // Images returned by tools (e.g. screenshot) are persisted in
                 // an "attachments" array. Anthropic tool_result content
                 // accepts mixed text + image blocks; OpenAI's
@@ -1678,12 +1690,21 @@ bool SessionEngine::delete_session(const std::string& session_id,
         return false;
     }
 
+    // 4b. The rows are gone, so the session's saved tool output has nothing
+    //     left to serve. A failure here is logged only — the delete itself
+    //     succeeded and must not be reported as failed; the orphan sweep in
+    //     the GUI's housekeeping collects leftovers.
+    if (std::string rm_err = remove_tool_output_dir(session_id); !rm_err.empty()) {
+        fprintf(stderr, "[engine] tool-output folder not removed for %s: %s\n",
+                session_id.c_str(), rm_err.c_str());
+        fflush(stderr);
+    }
+
     // 5. Clear every in-memory trace, then free the interrupt flag (its
     //    worker is joined). Other sessions' entries are untouched.
     {
         std::lock_guard<std::mutex> lock(mu_);
-        session_running_.erase(session_id);
-        session_modes_.erase(session_id);
+        session_running_.erase(session_id);        session_modes_.erase(session_id);
         session_providers_.erase(session_id);
         fallback_providers_.erase(session_id);
         session_stream_tokens_.erase(session_id);
@@ -2205,6 +2226,15 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         fprintf(stderr, "[engine] system prompt:\n%s\n---\n", system.c_str());
     }
     fflush(stderr);
+
+    // Once per turn, before the first request: shrink any pre-limits
+    // tool_result rows still in context (see backfill_tool_output). Runs
+    // before the interrupt flag is consulted so an interrupted turn still
+    // makes progress on old rows; the store writes are idempotent.
+    {
+        auto context_rows = load_context_messages(session_id);
+        backfill_tool_output(conf, session_id, context_rows);
+    }
 
     // Agentic loop. The step budget is renewable: each todo completion above
     // the turn's high-water mark refills steps_left to max_steps, so a large
@@ -2926,6 +2956,25 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                 bev["success"] = (bec == 0);
                 bev["exit_code"] = bec;
                 bus_.publish(events::EventType::BuildHookResult, bev);
+
+                // The hook's output joins the result AFTER the registry's
+                // shared cut ran, so it gets the same treatment here: the
+                // full text is saved, and the model sees its start and end —
+                // the end is where the compiler reports the errors.
+                const ToolOutputLimits limits = tool_output_limits(&conf);
+                if (tool_output_exceeds(build_out, limits)) {
+                    std::string saved_path, save_error, saved_note;
+                    std::string stem = "build_" + call.id;
+                    for (char& c : stem)
+                        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-'))
+                            c = '_';
+                    if (save_tool_output(session_id, stem, build_out, saved_path, save_error))
+                        saved_note = "full build output saved to " + saved_path
+                                   + " \u2014 use read with offset/limit or grep";
+                    else
+                        saved_note = "full build output not saved: " + save_error;
+                    build_out = truncate_tool_output(build_out, limits, saved_note).shown;
+                }
 
                 if (bec == 124) {
                     result.output += "\n\n[build_hook] Build timed out after "
@@ -3846,6 +3895,51 @@ std::string SessionEngine::describe_image(Provider& provider,
         return "";
     }
     return text;
+}
+
+void SessionEngine::backfill_tool_output(const AppConfig& conf,
+                                         const std::string& session_id,
+                                         std::vector<SessionMessage>& messages) {
+    const ToolOutputLimits limits = tool_output_limits(&conf);
+    try {
+        for (auto& msg : messages) {
+            if (msg.type != "tool_result") continue;
+            auto data = nlohmann::json::parse(msg.data_json, nullptr, false);
+            if (!data.is_object()) continue;
+            // Already backfilled: stable from then on.
+            if (data.contains("model_output")) continue;
+            // Screenshot rows carry attachments that ride beside the text;
+            // leave those alone (the text is a short summary anyway).
+            if (data.contains("attachments")) continue;
+            if (!data.contains("output") || !data["output"].is_string()) continue;
+            std::string output = data["output"].get<std::string>();
+            if (!tool_output_exceeds(output, limits)) continue;
+
+            // Save the ORIGINAL first; only a successful save is recorded, so
+            // a failed one leaves the row unchanged and is retried next turn.
+            std::string path, save_error;
+            if (!save_tool_output(session_id, "legacy_" + msg.id, output,
+                                  path, save_error)) {
+                fprintf(stderr, "[engine] tool-output backfill: save failed for "
+                                "session %s seq %d: %s\n",
+                        session_id.c_str(), msg.seq, save_error.c_str());
+                fflush(stderr);
+                continue;
+            }
+            std::string saved_note = "full output saved to " + path
+                                   + " \u2014 use read with offset/limit or grep";
+            std::string model_output =
+                truncate_tool_output(output, limits, saved_note).shown;
+            data["model_output"] = model_output;
+            data["full_output_path"] = path;
+            std::string updated = data.dump();
+            store_.update_message_data(session_id, msg.seq, updated);
+            msg.data_json = std::move(updated);
+        }
+    } catch (const DbError& e) {
+        fprintf(stderr, "[engine] tool-output backfill: %s\n", e.what());
+        fflush(stderr);
+    }
 }
 
 void SessionEngine::backfill_attachment_descriptions(

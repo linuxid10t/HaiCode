@@ -1,6 +1,8 @@
 #include <haicode/tool.h>
 #include <haicode/util.h>
+#include <haicode/tool_output.h>
 #include <atomic>
+#include <cctype>
 #include <climits>
 #include <fnmatch.h>
 #include <cstdlib>
@@ -655,8 +657,10 @@ ToolResult ToolRegistry::execute(const std::string& name,
                                   const ToolContext& ctx,
                                   PermissionGate& gate) {
     ToolResult r;
+    std::shared_ptr<Tool> tool;
     try {
         r = execute_impl(name, input, ctx, gate);
+        tool = get(name);
     } catch (const std::exception& e) {
         r.success = false;
         r.error   = "tool '" + name + "' failed: " + e.what();
@@ -666,9 +670,35 @@ ToolResult ToolRegistry::execute(const std::string& name,
     }
     // Tool output is external content (web pages, command output) and may
     // contain invalid UTF-8 — sanitize so downstream JSON serialization can't
-    // throw.
+    // throw. Runs before the cut so the line/byte counts are over valid text.
     if (!r.output.empty()) r.output = util::sanitize_utf8(r.output);
     if (!r.error.empty())  r.error  = util::sanitize_utf8(r.error);
+    // Text tools over the configured limits: save the full output, then cut
+    // from the middle so the start and the end both reach the model. Applied
+    // to failed results too — a failing command's output is what lets the
+    // model recover. Stored as-is on the tool_result row, so the row renders
+    // the same bytes on every later request (append-only history).
+    if (tool && tool->truncates_output() && !r.output.empty()) {
+        const ToolOutputLimits limits = tool_output_limits(ctx.config);
+        if (tool_output_exceeds(r.output, limits)) {
+            std::string path, save_error;
+            std::string saved_note;
+            // Call ids are provider-chosen; keep the file name to safe chars
+            // so every result has a saveable stem.
+            std::string stem = "tool_";
+            for (char c : ctx.call_id)
+                stem += (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-')
+                            ? c : '_';
+            if (save_tool_output(ctx.session_id, stem, r.output, path, save_error)) {
+                saved_note = "full output saved to " + path
+                           + " \u2014 use read with offset/limit or grep";
+            } else {
+                saved_note = "full output not saved: " + save_error;
+            }
+            auto cut = truncate_tool_output(r.output, limits, saved_note);
+            r.output = std::move(cut.shown);
+        }
+    }
     return r;
 }
 
@@ -741,10 +771,11 @@ AuthorizationDecision ToolRegistry::evaluate(const std::string& name,
                 return builtin("Glob within trusted system root");
         }
     }
-    // Overridable exemptions: working-dir containment, read-only git, web
-    // and interaction tools, screenshot, read-only process inspection. Held
-    // as a fallback and returned only when no explicit rule layer matched,
-    // so a configured Deny/Ask on any of these takes effect.
+    // Overridable exemptions: working-dir containment, saved tool output,
+    // read-only git, web and interaction tools, screenshot, read-only
+    // process inspection. Held as a fallback and returned only when no
+    // explicit rule layer matched, so a configured Deny/Ask on any of these
+    // takes effect.
     AuthorizationDecision exemption;
     bool has_exemption = false;
     if (!ctx.working_dir.empty()) {
@@ -767,6 +798,18 @@ AuthorizationDecision ToolRegistry::evaluate(const std::string& name,
                 exemption = builtin("Read-only Git invocation");
                 has_exemption = true;
             }
+        }
+    }
+    // A result cut by the shared step points the model at its saved file;
+    // reading that file back must not prompt. Only THIS session's folder:
+    // another session's saved output stays behind the gate. Symlink-aware
+    // (path_resolves_within), so a link escaping the folder is still gated.
+    if ((name == "read" || name == "grep") && !ctx.session_id.empty()) {
+        std::string own = tool_output_session_dir(ctx.session_id);
+        if (!own.empty()
+                && path_resolves_within(tool->resource(input, ctx), own)) {
+            exemption = builtin("Read within this session's saved tool output");
+            has_exemption = true;
         }
     }
     if (name == "web_search" || name == "web_extract") {

@@ -1,5 +1,6 @@
 #include <haicode/config.h>
 #include <haicode/tool.h>
+#include <haicode/tool_output.h>
 #include <haicode/haicode.h>
 #include <iostream>
 #include <fstream>
@@ -626,6 +627,94 @@ static bool registry_read_system_headers_bypasses_gate() {
     CHECK(g.success, "grep of system header should bypass deny-all gate");
     CHECK(!g.denied, "denied flag should not be set for system header grep");
     std::cout << "[OK] registry read/grep system headers bypass gate (" << header << ")\n";
+    return true;
+}
+
+// Saved tool output (the file a cut note points the model at) is readable
+// without a prompt — but only from THIS session's folder, and an explicit
+// Deny rule still wins. Overridable exemption, like the project-directory one.
+static bool registry_saved_tool_output_exemption() {
+    const std::string stamp = std::to_string(haicode::util::now_ms());
+    // Scratch root: the real user data directory may be read-only.
+    char root_buf[256];
+    std::snprintf(root_buf, sizeof(root_buf), "/tmp/hc_perm_tool_output_XXXXXX");
+    TEST_REQUIRE(mkdtemp(root_buf) != nullptr, "mkdtemp tool-output root");
+    haicode::set_tool_output_dir_for_testing(root_buf);
+    const std::string own = "ses_own_" + stamp;
+    const std::string other = "ses_other_" + stamp;
+    std::string own_path, err;
+    TEST_REQUIRE(haicode::save_tool_output(own, "tool_c1",
+        std::string(3000, 'a') + "\n", own_path, err), "seed own: " + err);
+    std::string other_path;
+    TEST_REQUIRE(haicode::save_tool_output(other, "tool_c2", "secret\n", other_path, err),
+                 "seed other: " + err);
+
+    haicode::ToolRegistry reg;
+    haicode::register_builtin_tools(reg);
+    // Overridable exemption: with a "read *" DENY RULE the rule wins (that
+    // is the point), so the bypass is shown against the no-rule deny
+    // CALLBACK gate — everything unmatched resolves to Deny unless a
+    // built-in exemption applies.
+    auto gate = make_callback_deny_gate();
+    // A working dir that is NOT an ancestor of the saved-output folder, so
+    // only the exemption under test can let the read through.
+    const std::string workdir = std::string(root_buf) + "_work";
+    TEST_REQUIRE(::mkdir(workdir.c_str(), 0700) == 0, "mkdir workdir");
+    haicode::ToolContext ctx;
+    ctx.working_dir = workdir;
+    ctx.session_id = own;
+
+    // Own folder: read and grep both bypass the deny-all callback.
+    auto r = reg.execute("read", {{"path", own_path}}, ctx, gate);
+    CHECK(r.success && !r.denied, "read of own saved output bypasses the gate");
+    auto d = reg.evaluate("read", {{"path", own_path}}, ctx, gate);
+    CHECK(d.effect == haicode::PermissionEffect::Allow && d.source == "builtin",
+          "exemption reports the builtin source");
+    auto g = reg.execute("grep", {{"pattern", "a"}, {"path", own_path}}, ctx, gate);
+    CHECK(g.success && !g.denied, "grep of own saved output bypasses the gate");
+
+    // Also in Plan mode (read/grep are Plan-allowed).
+    auto plan_ctx = ctx;
+    plan_ctx.mode = haicode::SessionMode::Plan;
+    auto p = reg.execute("read", {{"path", own_path}}, plan_ctx, gate);
+    CHECK(p.success && !p.denied, "own saved output is readable in Plan mode");
+
+    // Another session's folder stays gated.
+    ctx.session_id = other;
+    auto o = reg.execute("read", {{"path", own_path}}, ctx, gate);
+    CHECK(o.denied, "another session's saved output is gated");
+    // Without a session id there is no "own" folder at all.
+    ctx.session_id = "";
+    auto n = reg.execute("read", {{"path", own_path}}, ctx, gate);
+    CHECK(n.denied, "no session → no exemption");
+
+    // An explicit Deny rule overrides the exemption (make_deny_all_gate's
+    // rule layer matches "read *" and wins over the fallback).
+    ctx.session_id = own;
+    auto rule_gate = make_deny_all_gate();
+    rule_gate.set_session_rules(own, {{"read", "*", haicode::PermissionEffect::Deny}});
+    auto dr = reg.execute("read", {{"path", own_path}}, ctx, rule_gate);
+    CHECK(dr.denied, "an explicit Deny rule beats the exemption");
+
+    // A symlink inside the folder that escapes it is gated (realpath).
+    std::string outside = "/tmp/hc_tool_out_escape_" + stamp;
+    TEST_REQUIRE(::mkdir(outside.c_str(), 0700) == 0, "mkdir escape target");
+    write_file(outside + "/secret.txt", "top secret\n");
+    std::string link = haicode::tool_output_session_dir(own) + "/escape.txt";
+    ::unlink(link.c_str());
+    TEST_REQUIRE(::symlink((outside + "/secret.txt").c_str(), link.c_str()) == 0, "symlink");
+    auto e = reg.execute("read", {{"path", link}}, ctx, gate);
+    CHECK(e.denied, "a symlink escaping the session folder is gated");
+
+    ::unlink(link.c_str());
+    std::string cmd = "rm -rf '" + outside + "'";
+    (void)std::system(cmd.c_str());
+    (void)haicode::remove_tool_output_dir(own);
+    (void)haicode::remove_tool_output_dir(other);
+    haicode::set_tool_output_dir_for_testing("");
+    cmd = "rm -rf '" + std::string(root_buf) + "' '" + workdir + "'";
+    (void)std::system(cmd.c_str());
+    std::cout << "[OK] saved tool output: own folder bypasses (Build and Plan), others gated, Deny wins, symlink escape gated\n";
     return true;
 }
 
@@ -2061,6 +2150,7 @@ int main() {
     std::cout << "\n-- ToolRegistry + gate integration --\n";
     ok &= registry_read_inside_workdir_bypasses_gate();
     ok &= registry_read_system_headers_bypasses_gate();
+    ok &= registry_saved_tool_output_exemption();
     ok &= registry_glob_system_headers_bypasses_gate();
     ok &= registry_read_outside_still_denied();
     ok &= registry_read_everywhere_allows_glob_and_grep_outside_workdir();

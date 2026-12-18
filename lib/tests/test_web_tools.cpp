@@ -227,7 +227,7 @@ static bool web_search_snippet_cap_keeps_utf8_boundary() {
     return true;
 }
 
-// Over-cap request: max_chars is clamped to the shared 100 KB budget. The
+// Over-cap request: max_chars is clamped to the shared 50 KiB budget. The
 // serialized JSON then crosses MAX_OUTPUT itself, so the observable is the
 // capped output plus the marker (the JSON is deliberately cut there).
 static bool web_extract_over_cap_max_chars_clamped() {
@@ -245,16 +245,16 @@ static bool web_extract_over_cap_max_chars_clamped() {
     close(fd);
 
     CHECK(r.success, "over-cap fetch should succeed: " + r.error);
-    static const size_t kBudget = 100 * 1024;
+    static const size_t kBudget = 50 * 1024;
     const std::string marker = "\n[output truncated]";
     CHECK(r.output.size() == kBudget + marker.size(),
-          "over-cap max_chars must clamp the result to the 100 KB budget, got "
+          "over-cap max_chars must clamp the result to the 50 KiB budget, got "
           + std::to_string(r.output.size()));
     CHECK(r.output.size() >= marker.size()
               && r.output.compare(r.output.size() - marker.size(),
                                   marker.size(), marker) == 0,
           "output must end with the truncation marker");
-    std::cout << "[OK] web_extract over-cap max_chars clamped to 100 KB\n";
+    std::cout << "[OK] web_extract over-cap max_chars clamped to 50 KiB\n";
     return true;
 }
 

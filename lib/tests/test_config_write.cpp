@@ -4,6 +4,7 @@
 // the mutate lambda touches only its keys, and the result lands via
 // util::atomic_write_file (mkstemp + fsync + rename).
 #include <haicode/config.h>
+#include <haicode/tool_output.h>
 #include "test_check.h"
 
 #include <dirent.h>
@@ -344,6 +345,68 @@ static bool startup_session_is_global_only() {
     return true;
 }
 
+// "tool_output": {"max_lines", "max_bytes"} — parsed with clamps, global-
+// only (a project layer can never set it), written only when it differs
+// from the defaults, and round-trips through sync_global_scope.
+static bool tool_output_limits_key() {
+    reset_dir();
+    const std::string gp = std::string(kDir) + "/global.json";
+    const std::string pp = std::string(kDir) + "/project.json";
+
+    // Parse + clamp.
+    write_file(gp, R"({"tool_output":{"max_lines":500,"max_bytes":8192}})");
+    auto g = haicode::load_layer(gp);
+    CHECK(g.values.tool_output_max_lines == 500, "max_lines parsed");
+    CHECK(g.values.tool_output_max_bytes == 8192, "max_bytes parsed");
+    CHECK(g.has("tool_output/max_lines") && g.has("tool_output/max_bytes"), "presence recorded");
+    write_file(gp, R"({"tool_output":{"max_lines":5,"max_bytes":999999999}})");
+    g = haicode::load_layer(gp);
+    CHECK(g.values.tool_output_max_lines == haicode::kToolOutputMinLines, "lines clamped low");
+    CHECK(g.values.tool_output_max_bytes == static_cast<int>(haicode::kToolOutputMaxBytes),
+          "bytes clamped high");
+    write_file(gp, R"({"tool_output":{"max_lines":"x","max_bytes":-1}})");
+    g = haicode::load_layer(gp);
+    CHECK(g.values.tool_output_max_lines == 2000 && g.values.tool_output_max_bytes == 50 * 1024,
+          "invalid values leave the defaults");
+
+    // Global-only: the project layer's value never reaches the merge.
+    write_file(gp, R"({"tool_output":{"max_lines":300,"max_bytes":4096}})");
+    write_file(pp, R"({"tool_output":{"max_lines":15000,"max_bytes":1048576}})");
+    auto proj = haicode::load_layer(pp);
+    CHECK(proj.values.tool_output_max_lines == 15000, "project layer parses its own value");
+    auto merged = haicode::merge(haicode::load_layer(gp), proj);
+    CHECK(merged.tool_output_max_lines == 300 && merged.tool_output_max_bytes == 4096,
+          "a project config cannot set tool_output");
+
+    // Serialization: defaults omit the key; any difference writes both.
+    nlohmann::json j = haicode::global_scope_json(haicode::AppConfig{});
+    CHECK(!j.contains("tool_output"), "defaults omit tool_output");
+    haicode::AppConfig cfg;
+    cfg.tool_output_max_bytes = 8192;
+    j = haicode::global_scope_json(cfg);
+    CHECK(j.contains("tool_output") && j["tool_output"]["max_lines"] == 2000
+              && j["tool_output"]["max_bytes"] == 8192,
+          "a partial difference writes both values");
+
+    // sync_global_scope round-trip: write, reload, erase back to defaults.
+    write_file(gp, R"({"future":1})");
+    cfg = haicode::AppConfig{};
+    cfg.tool_output_max_lines = 3000;
+    cfg.tool_output_max_bytes = 65536;
+    std::string err;
+    CHECK(haicode::sync_global_scope(cfg, gp, err), "sync: " + err);
+    auto back = haicode::load_layer(gp).values;
+    CHECK(back.tool_output_max_lines == 3000 && back.tool_output_max_bytes == 65536,
+          "values round-trip through the global file");
+    j = nlohmann::json::parse(read_file(gp), nullptr, false);
+    CHECK(j.contains("tool_output") && j["future"] == 1, "unknown keys preserved");
+    CHECK(haicode::sync_global_scope(haicode::AppConfig{}, gp, err), "default sync: " + err);
+    j = nlohmann::json::parse(read_file(gp), nullptr, false);
+    CHECK(!j.contains("tool_output"), "defaults erase the key again");
+    std::cout << "[OK] tool_output: parsed, clamped, global-only, round-trips\n";
+    return true;
+}
+
 int main() {
     bool ok = true;
     ok &= missing_file_created();
@@ -356,6 +419,7 @@ int main() {
     ok &= settings_save_does_not_leak_project_state();
     ok &= thinking_display_defaults_to_off();
     ok &= startup_session_is_global_only();
+    ok &= tool_output_limits_key();
     if (ok) {
         std::cout << "\nAll config-write tests passed!\n";
         return 0;

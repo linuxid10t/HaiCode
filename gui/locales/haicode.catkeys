@@ -1,4 +1,4 @@
-1	English	application/x-vnd.haicode	4002564171
+1	English	application/x-vnd.haicode	3999730163
 Export Session…	MainWindow		Export Session…
 Model:	SetupWindow		Model:
 Check free disk space and that the settings directory is writable.	ErrorPresenter		Check free disk space and that the settings directory is writable.
@@ -96,6 +96,7 @@ Pick a listed model, or check the base URL under Settings, Providers.	ErrorPrese
 No provider is configured.	ErrorPresenter		No provider is configured.
 The provider returned a server error.	ErrorPresenter		The provider returned a server error.
 Export Session	MainWindow		Export Session
+Tool output max lines:	SettingsWindow		Tool output max lines:
 Revoke	PermissionsCenterWindow		Revoke
 Model ID:	SetupWindow		Model ID:
 Temporary grants (this session):	PermissionsCenterWindow		Temporary grants (this session):
@@ -171,6 +172,7 @@ Permissions:	MainWindow		Permissions:
 Sign in with ChatGPT…	SetupWindow		Sign in with ChatGPT…
 Switch to Build Mode	MainWindow		Switch to Build Mode
 Project directory	HaiCodeApp		Project directory
+Tool output max bytes:	SettingsWindow		Tool output max bytes:
 The provider rejected the request.	ErrorPresenter		The provider rejected the request.
 Resume last session	SettingsWindow		Resume last session
 Advanced settings	SetupWindow		Advanced settings

@@ -6,15 +6,20 @@
 #include <haicode/subprocess.h>
 #include <haicode/haicode.h>
 #include <haicode/tool.h>
+#include <haicode/tool_output.h>
 #include <haicode/util.h>
+#include "test_check.h"
 
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
+#include <fstream>
 #include <functional>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <sys/wait.h>
@@ -153,8 +158,9 @@ static bool test_no_fd_leak() {
 }
 
 // The whole stack through the tool registry: BashTool must report success
-// with the truncation marker (regression: read_pipe's pclose SIGPIPE turned
-// this into exit -1 / failure).
+// with the shared middle cut (regression: read_pipe's pclose SIGPIPE turned
+// this into exit -1 / failure). 200 KB is under the 1 MiB collection cap,
+// so the cut comes from the per-result limit and names the saved file.
 static bool test_bash_tool_truncation_via_registry() {
     haicode::ToolRegistry registry;
     haicode::register_builtin_tools(registry);
@@ -170,9 +176,11 @@ static bool test_bash_tool_truncation_via_registry() {
             "dd if=/dev/zero bs=1024 count=200 2>/dev/null"}},
         ctx, gate);
     CHECK(result.success, "over-output bash must still succeed: " + result.error);
-    CHECK(result.output.find("[output truncated]") != std::string::npos,
-          "output must carry the truncation marker");
-    std::cout << "[OK] BashTool via registry: success + truncation marker\n";
+    CHECK(result.output.find(" cut (") != std::string::npos
+              && result.output.find("full output") != std::string::npos,
+          "output must carry the cut note");
+    CHECK(result.output.size() <= 50 * 1024, "shown output is under the byte limit");
+    std::cout << "[OK] BashTool via registry: success + middle cut\n";
     return true;
 }
 
@@ -197,8 +205,124 @@ static bool test_bash_tool_timeout() {
     return true;
 }
 
+// 5,000 lines through the registry: over the default 2,000-line limit, so
+// the model gets the start, the cut note, and the end — and the saved file
+// holds every line. The session folder lives under the real user data
+// directory, so the session id is unique per run and removed afterwards.
+static bool test_bash_output_cut_and_saved() {
+    haicode::ToolRegistry registry;
+    haicode::register_builtin_tools(registry);
+    haicode::PermissionGate gate;
+    gate.set_rules({{"*", "*", haicode::PermissionEffect::Allow}});
+    const std::string sid = "sescut_" + std::to_string(haicode::util::now_ms());
+    haicode::ToolContext ctx;
+    ctx.working_dir = "/tmp";
+    ctx.tool_name = "bash";
+    ctx.session_id = sid;
+    ctx.call_id = "call_1";
+
+    std::string cmd = "i=1; while [ $i -le 5000 ]; do echo line $i; i=$((i+1)); done";
+    haicode::ToolResult result = registry.execute(
+        "bash", nlohmann::json{{"command", cmd}, {"timeout", 60}}, ctx, gate);
+    CHECK(result.success, "5,000-line bash must succeed: " + result.error);
+    const std::string& out = result.output;
+    const std::string last = "line 5000\n";
+    CHECK(out.find("line 1\n") == 0, "starts with the first line");
+    CHECK(out.size() >= last.size()
+              && out.compare(out.size() - last.size(), last.size(), last) == 0,
+          "ends with the last line");
+    CHECK(out.find("[lines ") != std::string::npos && out.find(" of 5000 cut (") != std::string::npos,
+          "cut note names the removed range and total");
+    CHECK(out.size() <= 50 * 1024, "shown output is under the default byte limit");
+    // Kept lines plus the one-line note stay within the limit.
+    CHECK(haicode::count_lines(out) <= 2000, "shown output is under the default line limit");
+
+    // The note carries the saved path; the file holds the complete output.
+    size_t p = out.find("full output saved to ");
+    CHECK(p != std::string::npos, "note names the saved file");
+    std::string path = out.substr(p + strlen("full output saved to "));
+    path = path.substr(0, path.find(' '));
+    std::ifstream f(path, std::ios::binary);
+    CHECK(f.is_open(), "saved file exists: " + path);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    CHECK(haicode::count_lines(ss.str()) == 5000, "saved file holds all 5,000 lines");
+    CHECK(ss.str().find("line 2500\n") != std::string::npos, "saved file holds the cut middle");
+    CHECK(path == haicode::tool_output_session_dir(sid) + "/tool_call_1.txt",
+          "saved under the session's own folder: " + path);
+    std::string rm = haicode::remove_tool_output_dir(sid);
+    CHECK(rm.empty(), "cleanup: " + rm);
+    std::cout << "[OK] bash 5,000 lines: start + note + end shown, complete file saved\n";
+    return true;
+}
+
+// Without a session there is nowhere durable to save, so the result is still
+// cut (the model is not handed 5,000 lines) and the note says why.
+static bool test_bash_output_cut_without_session() {
+    haicode::ToolRegistry registry;
+    haicode::register_builtin_tools(registry);
+    haicode::PermissionGate gate;
+    gate.set_rules({{"*", "*", haicode::PermissionEffect::Allow}});
+    haicode::ToolContext ctx;
+    ctx.working_dir = "/tmp";
+    ctx.tool_name = "bash";
+
+    std::string cmd = "i=1; while [ $i -le 5000 ]; do echo line $i; i=$((i+1)); done";
+    haicode::ToolResult result = registry.execute(
+        "bash", nlohmann::json{{"command", cmd}, {"timeout", 60}}, ctx, gate);
+    CHECK(result.success, "success: " + result.error);
+    CHECK(haicode::count_lines(result.output) <= 2000, "cut without a session too");
+    CHECK(result.output.find("full output not saved:") != std::string::npos,
+          "note explains the save failure");
+    CHECK(result.output.find("line 5000\n") != std::string::npos, "end kept");
+    std::cout << "[OK] bash cut without a session names the save failure\n";
+    return true;
+}
+
+// JSON tools are never cut: web_extract's output is a JSON document the
+// model parses, and a middle cut would corrupt it.
+static bool test_json_tool_never_cut() {
+    haicode::ToolRegistry registry;
+    haicode::register_builtin_tools(registry);
+    haicode::PermissionGate gate;
+    gate.set_rules({{"*", "*", haicode::PermissionEffect::Allow}});
+    haicode::ToolContext ctx;
+    ctx.working_dir = "/tmp";
+    ctx.tool_name = "todo_write";
+    ctx.session_id = "sesjson_" + std::to_string(haicode::util::now_ms());
+    // 3,000 todos: a large JSON result far over the 2,000-line limit.
+    nlohmann::json todos = nlohmann::json::array();
+    for (int i = 0; i < 3000; ++i)
+        todos.push_back({{"content", "item " + std::to_string(i)},
+                         {"activeForm", "doing " + std::to_string(i)},
+                         {"status", "pending"}});
+    haicode::ToolResult result = registry.execute(
+        "todo_write", {{"todos", todos}}, ctx, gate);
+    CHECK(result.success, "todo_write succeeds: " + result.error);
+    nlohmann::json parsed = nlohmann::json::parse(result.output, nullptr, false);
+    CHECK(!parsed.is_discarded() && parsed.value("count", 0) == 3000,
+          "JSON output intact (never cut)");
+    CHECK(result.output.find("[lines ") == std::string::npos, "no cut note on JSON output");
+    CHECK(!registry.get("todo_write")->truncates_output(), "todo_write is not opted in");
+    CHECK(!registry.get("read")->truncates_output(), "read is not opted in");
+    CHECK(!registry.get("write")->truncates_output(), "write is not opted in");
+    CHECK(!registry.get("web_extract")->truncates_output(), "web_extract is not opted in");
+    CHECK(!registry.get("screenshot")->truncates_output(), "screenshot is not opted in");
+    for (const char* n : {"bash", "grep", "glob", "ls", "find", "git", "diff", "symbols", "process"})
+        CHECK(registry.get(n)->truncates_output(), std::string(n) + " is opted in");
+    std::cout << "[OK] JSON tools are never cut; opt-ins as specified\n";
+    return true;
+}
+
 int main() {
     std::cout << "=== run_subprocess: cancellable subprocess runner ===\n\n";
+    // Saved tool output goes under a scratch root: the real user data
+    // directory may be read-only on this image.
+    char root_buf[256];
+    std::snprintf(root_buf, sizeof(root_buf), "/tmp/hc_subproc_tool_output_XXXXXX");
+    CHECK_EXIT(mkdtemp(root_buf) != nullptr, "mkdtemp");
+    haicode::set_tool_output_dir_for_testing(root_buf);
+
     bool ok = true;
     ok &= test_interrupt_preset();
     ok &= test_interrupt_midrun();
@@ -210,6 +334,14 @@ int main() {
     ok &= test_no_fd_leak();
     ok &= test_bash_tool_truncation_via_registry();
     ok &= test_bash_tool_timeout();
+    ok &= test_bash_output_cut_and_saved();
+    ok &= test_bash_output_cut_without_session();
+    ok &= test_json_tool_never_cut();
+    haicode::set_tool_output_dir_for_testing("");
+    {
+        std::string cleanup = "rm -rf '" + std::string(root_buf) + "'";
+        (void)std::system(cleanup.c_str());
+    }
     std::cout << (ok ? "\nAll subprocess tests passed!\n"
                      : "\nSome tests FAILED.\n");
     return ok ? 0 : 1;

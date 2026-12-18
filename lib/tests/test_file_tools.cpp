@@ -203,6 +203,107 @@ static bool read_empty_file() {
     return true;
 }
 
+// ---- read: paging (per-result limits) ----
+
+static std::string numbered_file(const std::string& p, int n, const std::string& body = "x") {
+    std::string s;
+    for (int i = 1; i <= n; ++i) s += "L" + std::to_string(i) + " " + body + "\n";
+    write_file(p, s);
+    return s;
+}
+
+// No `limit`: reads one page of max_lines lines and says where to continue.
+static bool read_default_limit_pages() {
+    const std::string p = "/tmp/tft_read_paged.txt";
+    numbered_file(p, 2500);
+    auto r = tool("read")->execute({{"path", p}}, ctx());
+    CHECK(r.success, r.error);
+    CHECK(r.output.find("1\tL1 ") == 0, "starts at line 1");
+    CHECK(r.output.find("2000\tL2000 ") != std::string::npos, "line 2000 present");
+    CHECK(r.output.find("2001\tL2001 ") == std::string::npos, "line 2001 must wait for the next page");
+    CHECK(r.output.find("[showing lines 1\xE2\x80\x93" "2000 of 2500; continue with offset=2001]")
+              != std::string::npos, "continuation note with total and next offset: " + r.output.substr(r.output.size() - 120));
+    // The next page continues exactly there and is the last.
+    auto r2 = tool("read")->execute({{"path", p}, {"offset", 2001}}, ctx());
+    CHECK(r2.output.find("2001\tL2001 ") == 0, "second page starts at 2001");
+    CHECK(r2.output.find("2500\tL2500 ") != std::string::npos, "second page ends at 2500");
+    CHECK(r2.output.find("continue with") == std::string::npos, "no continuation note on the last page");
+    std::remove(p.c_str());
+    std::cout << "[OK] read default limit pages at max_lines\n";
+    return true;
+}
+
+// An explicit limit above max_lines is capped to max_lines.
+static bool read_explicit_limit_capped() {
+    const std::string p = "/tmp/tft_read_capped.txt";
+    numbered_file(p, 2300);
+    auto r = tool("read")->execute({{"path", p}, {"limit", 100000}}, ctx());
+    CHECK(r.success, r.error);
+    CHECK(r.output.find("2000\tL2000 ") != std::string::npos, "line 2000 present");
+    CHECK(r.output.find("2001\tL2001 ") == std::string::npos, "limit capped at max_lines");
+    // A small limit still works exactly as before.
+    auto r2 = tool("read")->execute({{"path", p}, {"limit", 5}}, ctx());
+    CHECK(r2.output.find("5\tL5 ") != std::string::npos && r2.output.find("6\tL6 ") == std::string::npos,
+          "small limit honored exactly");
+    std::remove(p.c_str());
+    std::cout << "[OK] read explicit limit capped at max_lines\n";
+    return true;
+}
+
+// Lines longer than 2000 characters are shortened with a marker.
+static bool read_long_line_shortened() {
+    const std::string p = "/tmp/tft_read_longline.txt";
+    std::string s = "short\n" + std::string(5000, 'q') + "\nlast\n";
+    write_file(p, s);
+    auto r = tool("read")->execute({{"path", p}}, ctx());
+    CHECK(r.success, r.error);
+    CHECK(r.output.find("[3000 more characters on this line]") != std::string::npos,
+          "long line carries the marker with the hidden count");
+    CHECK(r.output.find(std::string(2500, 'q')) == std::string::npos, "long line is shortened");
+    CHECK(r.output.find("3\tlast") != std::string::npos, "following lines intact");
+    std::remove(p.c_str());
+    std::cout << "[OK] read long line shortened with marker\n";
+    return true;
+}
+
+// A page never exceeds the byte limit, and still says where to continue.
+static bool read_byte_limit() {
+    haicode::AppConfig cfg;
+    cfg.tool_output_max_lines = 20000;
+    cfg.tool_output_max_bytes = 4096;
+    const std::string p = "/tmp/tft_read_bytes.txt";
+    // 300 lines x ~1 KB: far over 4 KiB, far under the line limit.
+    std::string s;
+    for (int i = 1; i <= 300; ++i)
+        s += "L" + std::to_string(i) + " " + std::string(1000, 'z') + "\n";
+    write_file(p, s);
+    haicode::ToolContext c = ctx();
+    c.config = &cfg;
+    auto r = tool("read")->execute({{"path", p}}, c);
+    CHECK(r.success, r.error);
+    CHECK(r.output.size() <= 4096, "page stays under max_bytes, got "
+          + std::to_string(r.output.size()));
+    CHECK(r.output.find("[showing lines 1\xE2\x80\x93") != std::string::npos
+              && r.output.find(" of 300; continue with offset=") != std::string::npos,
+          "byte-limited page carries the continuation note with the total");
+    std::remove(p.c_str());
+    std::cout << "[OK] read page respects the byte limit\n";
+    return true;
+}
+
+// Offset past the last line: an explicit, useful answer instead of silence.
+static bool read_offset_past_end() {
+    const std::string p = "/tmp/tft_read_pastend.txt";
+    write_file(p, "a\nb\n");
+    auto r = tool("read")->execute({{"path", p}, {"offset", 10}}, ctx());
+    CHECK(r.success, r.error);
+    CHECK(r.output.find("offset 10 of 2") != std::string::npos,
+          "past-the-end read reports the file length: " + r.output);
+    std::remove(p.c_str());
+    std::cout << "[OK] read offset past the end\n";
+    return true;
+}
+
 // ============================================================
 // WriteTool
 // ============================================================
@@ -741,6 +842,11 @@ int main() {
     ok &= read_binary_file();
     ok &= read_missing_path_param();
     ok &= read_empty_file();
+    ok &= read_default_limit_pages();
+    ok &= read_explicit_limit_capped();
+    ok &= read_long_line_shortened();
+    ok &= read_byte_limit();
+    ok &= read_offset_past_end();
 
     std::cout << "\n-- write --\n";
     ok &= write_basic();

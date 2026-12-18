@@ -428,6 +428,20 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     thinking_field_ = new BMenuField("thinking_field", B_TRANSLATE("Thinking display:") ,
                                      thinking_menu_);
 
+    // Per-result tool output limits (global-only "tool_output" key). A text
+    // tool result over either limit is cut from the middle with the full
+    // output saved to a file; blank fields keep the defaults (2000 lines /
+    // 51200 bytes). Values are clamped on the library side.
+    char lines_buf[16], bytes_buf[16];
+    snprintf(lines_buf, sizeof(lines_buf), "%d", config_.tool_output_max_lines);
+    snprintf(bytes_buf, sizeof(bytes_buf), "%d", config_.tool_output_max_bytes);
+    tool_out_lines_field_ = new BTextControl("tool_out_lines",
+        B_TRANSLATE("Tool output max lines:"), lines_buf, nullptr);
+    tool_out_lines_field_->SetDivider(label_w);
+    tool_out_bytes_field_ = new BTextControl("tool_out_bytes",
+        B_TRANSLATE("Tool output max bytes:"), bytes_buf, nullptr);
+    tool_out_bytes_field_->SetDivider(label_w);
+
     // Vision override for the selected model: Auto (table + fail-closed),
     // Yes/No (explicit override stored in config "vision"). Initial marking
     // follows config_.model_vision for config_.model; _RefreshVisionMenu()
@@ -495,6 +509,12 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         .Add(new BSeparatorView(B_HORIZONTAL))
         .Add(startup_field)
         .Add(thinking_field_)
+        .Add(new BSeparatorView(B_HORIZONTAL))
+        .Add(tool_out_lines_field_)
+        .Add(tool_out_bytes_field_)
+        .Add(new BStringView("tool_out_hint",
+            "(a tool result over either limit is cut from the middle; start and end are kept "
+            "and the full output is saved to a file)\n(clamped to 100-20000 lines and 4096-1048576 bytes)"))
         .AddGlue();
 
     // ---- Tools tab ----
@@ -1055,6 +1075,21 @@ SettingsWindow::_Save()
         if (n > 0) ws_max = static_cast<int32>(n);
     }
     saved.AddInt32("web_search_max_results", ws_max);
+
+    // Tool output limits. Parsed here so an unparseable/blank field falls
+    // back to the default rather than sending garbage; the library clamps.
+    int32 tool_lines = 2000;
+    int32 tool_bytes = 50 * 1024;
+    if (tool_out_lines_field_ && tool_out_lines_field_->Text()) {
+        long n = std::atol(tool_out_lines_field_->Text());
+        if (n > 0) tool_lines = static_cast<int32>(n);
+    }
+    if (tool_out_bytes_field_ && tool_out_bytes_field_->Text()) {
+        long n = std::atol(tool_out_bytes_field_->Text());
+        if (n > 0) tool_bytes = static_cast<int32>(n);
+    }
+    saved.AddInt32("tool_output_max_lines", tool_lines);
+    saved.AddInt32("tool_output_max_bytes", tool_bytes);
 
     // Context-window override for the selected model.
     if (context_field_ && context_field_->Text() && *context_field_->Text()) {

@@ -56,6 +56,12 @@ public:
         (void)input;
         return ctx.working_dir;
     }
+    // True for tools whose output is plain text that may be cut from the
+    // middle by ToolRegistry::execute when it exceeds the configured limits
+    // (tool_output.h); the full output is saved to a file first. JSON-
+    // returning tools must leave this false — a cut would corrupt the JSON.
+    // `read` pages through the real file itself and is never cut here.
+    virtual bool truncates_output() const { return false; }
     virtual ToolResult execute(const nlohmann::json& input, const ToolContext& ctx) = 0;
 };
 

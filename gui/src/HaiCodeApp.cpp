@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <ctime>
 #include <iterator>
+#include <set>
 
 #include "HaiCodeVersion.h"
 #include "SavedFrame.h"
@@ -34,6 +35,7 @@
 #include <haicode/events.h>
 #include <haicode/provider.h>
 #include <haicode/tool.h>
+#include <haicode/tool_output.h>
 #include <haicode/config.h>
 #include <haicode/default_prompt.h>
 #include <haicode/model_db.h>
@@ -951,6 +953,20 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             }
             if (msg->FindInt32("web_search_max_results", &ws_max) == B_OK && ws_max > 0)
                 g.web_search_max_results = ws_max;
+            // Per-result tool output limits (Settings General tab). Global-
+            // only key; sync_global_scope writes it when it differs from
+            // the defaults. The library clamps on parse, so clamp here too
+            // so the in-memory layer matches what the file will re-read.
+            int32 tool_lines = 0, tool_bytes = 0;
+            if (msg->FindInt32("tool_output_max_lines", &tool_lines) == B_OK
+                    && tool_lines > 0)
+                g.tool_output_max_lines = std::clamp<int>(tool_lines,
+                    haicode::kToolOutputMinLines, haicode::kToolOutputMaxLines);
+            if (msg->FindInt32("tool_output_max_bytes", &tool_bytes) == B_OK
+                    && tool_bytes > 0)
+                g.tool_output_max_bytes = std::clamp<int>(tool_bytes,
+                    static_cast<int>(haicode::kToolOutputMinBytes),
+                    static_cast<int>(haicode::kToolOutputMaxBytes));
             // Search API key: paired with its engine id. Non-empty key sets/
             // replaces it; empty key means "keep the stored key" (provider-
             // editor semantics). No message pair = nothing to change.
@@ -1244,6 +1260,18 @@ HaiCodeApp::_RunHousekeeping()
         std::string error;
         haicode::util::sweep_scratch_files(tmp.Path(),
             {"haicode_shot_", "haicode_diff_"}, 24LL * 60 * 60 * 1000, error);
+        if (!error.empty()) throw std::runtime_error(error);
+    });
+    // Saved tool output lives as long as its session: drop folders whose
+    // session id is no longer in the store (a delete whose folder removal
+    // failed, a crash between the two, a restored database). Every stored
+    // session counts as live, so an uncapped id list is required.
+    attempt("tool-output orphan sweep", [&] {
+        std::set<std::string> live;
+        for (const auto& id : store_->sessions_matching({}))
+            live.insert(id);
+        std::string error;
+        haicode::sweep_orphan_dirs(haicode::tool_output_dir(), live, error);
         if (!error.empty()) throw std::runtime_error(error);
     });
     attempt("database compaction", [&] {

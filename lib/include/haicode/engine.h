@@ -421,6 +421,20 @@ private:
                                           const std::atomic<bool>* interrupted,
                                           const std::string& stream_token);
 
+    // One-time shrink of pre-limits history: every tool_result still in
+    // context (after the latest checkpoint) whose output is over the current
+    // limits and has no `model_output` gets its full output saved to the
+    // session's tool-output folder, then `model_output` (the cut text) and
+    // `full_output_path` recorded through update_message_data — only after
+    // the save succeeded, so a failed save leaves the row for the next turn.
+    // `output` is never modified (transcript/exports keep the original);
+    // `messages` is updated in place so the same request already replays the
+    // new value. Rows with attachments are skipped. Each old session takes
+    // one prompt-cache miss on its first turn, then is stable.
+    void backfill_tool_output(const AppConfig& conf,
+                              const std::string& session_id,
+                              std::vector<SessionMessage>& messages);
+
     // Persist one prepared prompt row (shared by the immediate and queued
     // paths): append + heuristic autonaming + compaction rearm + Prompted.
     // Returns false when the row could not be persisted — the turn must not

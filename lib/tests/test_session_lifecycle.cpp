@@ -1,14 +1,18 @@
 #include <haicode/engine.h>
 #include <haicode/haicode.h>
 #include <haicode/permission_requests.h>
+#include <haicode/tool_output.h>
 #include "test_check.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <sstream>
 #include <thread>
 
 using namespace haicode;
@@ -166,9 +170,28 @@ struct Fixture {
     }
 };
 
+// Scratch tool-output root for one test: the real user data directory may
+// be read-only on this image, so every storage-touching test redirects it.
+struct ScratchToolOutputRoot {
+    std::string dir;
+    ScratchToolOutputRoot() {
+        char buf[256];
+        std::snprintf(buf, sizeof(buf), "/tmp/hc_lifecycle_tool_output_XXXXXX");
+        TEST_REQUIRE(mkdtemp(buf) != nullptr, "mkdtemp tool-output root");
+        dir = buf;
+        set_tool_output_dir_for_testing(dir);
+    }
+    ~ScratchToolOutputRoot() {
+        set_tool_output_dir_for_testing("");
+        std::string cmd = "rm -rf '" + dir + "'";
+        (void)std::system(cmd.c_str());
+    }
+};
+
 // Idle deletion: rows gone, engine state cleared, gate layers erased for
-// that session only, repeated delete safe.
+// that session only, repeated delete safe, saved tool output removed.
 static void test_delete_idle() {
+    ScratchToolOutputRoot scratch;
     Fixture fx;
     std::string other = fx.create();
     fx.gate.set_session_rules(other, {{"*", "*", PermissionEffect::Allow}});
@@ -181,6 +204,13 @@ static void test_delete_idle() {
         == PermissionEffect::Allow, "pattern grant active before delete");
     TEST_REQUIRE(fx.gate.check(fx.sid, "bash", "/bin/exact", no_input)
         == PermissionEffect::Allow, "exact grant active before delete");
+    // Each session's saved tool output; only the deleted one goes away.
+    std::string path, error;
+    TEST_REQUIRE(save_tool_output(fx.sid, "tool_1", "saved\n", path, error),
+                 "seed doomed session's saved output: " + error);
+    std::string other_path;
+    TEST_REQUIRE(save_tool_output(other, "tool_1", "kept\n", other_path, error),
+                 "seed other session's saved output: " + error);
 
     std::string err;
     TEST_REQUIRE(fx.engine->delete_session(fx.sid, err) && err.empty(),
@@ -194,9 +224,44 @@ static void test_delete_idle() {
     TEST_REQUIRE(fx.gate.check(other, "bash", "/bin/true", no_input)
         == PermissionEffect::Allow, "other session's rules and grant intact");
     TEST_REQUIRE(fx.store.get(other).has_value(), "other session's rows intact");
+    struct stat st{};
+    TEST_REQUIRE(::stat(tool_output_session_dir(fx.sid).c_str(), &st) != 0,
+        "deleted session's tool-output folder removed");
+    TEST_REQUIRE(::stat(other_path.c_str(), &st) == 0,
+        "other session's saved output untouched");
 
     TEST_REQUIRE(fx.engine->delete_session(fx.sid, err),
         "repeated delete is a safe no-op");
+    TEST_REQUIRE(remove_tool_output_dir(other).empty(), "cleanup other");
+}
+
+// Orphan sweep: folders under tool-output/ whose session id is no longer in
+// the store are removed; every stored session's folder survives.
+static void test_tool_output_orphan_sweep() {
+    ScratchToolOutputRoot scratch;
+    Fixture fx;
+    std::string live = fx.sid;
+    std::string path, error;
+    TEST_REQUIRE(save_tool_output(live, "tool_1", "live\n", path, error),
+                 "seed live: " + error);
+    const std::string dead_session = "ses_dead_" + std::to_string(util::now_ms());
+    std::string dead_path;
+    TEST_REQUIRE(save_tool_output(dead_session, "tool_1", "dead\n", dead_path, error),
+                 "seed dead: " + error);
+    std::set<std::string> live_ids;
+    for (const auto& id : fx.store.sessions_matching({}))
+        live_ids.insert(id);
+    TEST_REQUIRE(live_ids.count(live) == 1, "the stored session is live");
+    TEST_REQUIRE(live_ids.count(dead_session) == 0, "the unknown session is an orphan");
+
+    std::string sweep_error;
+    int removed = sweep_orphan_dirs(tool_output_dir(), live_ids, sweep_error);
+    TEST_REQUIRE(sweep_error.empty(), "sweep error: " + sweep_error);
+    TEST_REQUIRE(removed == 1, "exactly the orphan removed, got " + std::to_string(removed));
+    struct stat st{};
+    TEST_REQUIRE(::stat(path.c_str(), &st) == 0, "live folder kept");
+    TEST_REQUIRE(::stat(dead_path.c_str(), &st) != 0, "orphan folder removed");
+    TEST_REQUIRE(remove_tool_output_dir(live).empty(), "cleanup");
 }
 
 // Deleting a running session parked in a tool: interrupt releases it, the
@@ -557,10 +622,225 @@ static void test_load_with_in_flight() {
     fx.engine->shutdown();
 }
 
+// ---- legacy tool-output backfill (engine e2e) ----
+
+// Records every request's serialized messages so consecutive turns can be
+// compared byte for byte (append-only history).
+class CapturingProvider : public Provider {
+public:
+    std::string id() const override { return "capture"; }
+    void cancel(const std::string& = "") override {}
+    std::vector<std::string> list_models(std::string&) override { return {"c-model"}; }
+    int get_model_context(const std::string&) const override { return 0; }
+    void stream(const LLMRequest& req, StreamCallbacks cb,
+                const std::string& = "") override {
+        std::lock_guard<std::mutex> lock(mu);
+        nlohmann::json arr = nlohmann::json::array();
+        for (const auto& m : req.messages) arr.push_back(m);
+        requests.push_back(arr.dump());
+        cb.on_text_delta("t", "ok");
+        cb.on_finish(FinishReason::EndTurn, {}, {});
+    }
+    std::mutex mu;
+    std::vector<std::string> requests;
+};
+
+static bool wait_turn_done(SessionEngine& engine, const std::string& sid) {
+    for (int i = 0; i < 500; ++i) {
+        if (!engine.is_running(sid)) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return false;
+}
+
+// A tool_result row stored before the per-result limits existed, still in
+// context and over the limits, is shrunk ONCE on the turn's first request:
+// the full output is saved, `model_output` (cut text + note) and
+// `full_output_path` are recorded, `output` itself is never modified, and the
+// next turn replays the same bytes (the earlier request is an exact prefix
+// of the later one). A row that cannot be saved is left for the next turn.
+static void test_legacy_tool_output_backfill() {
+    char root_buf[256];
+    std::snprintf(root_buf, sizeof(root_buf), "/tmp/hc_lifecycle_tool_output_XXXXXX");
+    TEST_REQUIRE(mkdtemp(root_buf) != nullptr, "mkdtemp tool-output root");
+    set_tool_output_dir_for_testing(root_buf);
+    {
+        Fixture fx;
+        // Replace the engine with one whose provider captures requests.
+        auto capture = std::make_shared<CapturingProvider>();
+        ProviderRegistry registry;
+        registry.register_provider(capture);
+        ToolRegistry tools;
+        PermissionGate gate;
+        SessionEventBus bus;
+        AppConfig config;
+        config.default_mode = "build";
+        config.autoname_sessions = false;
+        SessionEngine engine(fx.store, registry, tools, gate, bus, config);
+
+        std::string sid = engine.create_session("/tmp", "build", "c-model", "capture");
+        TEST_REQUIRE(!sid.empty(), "session created");
+        // A legacy oversized tool_result: 5,000 lines, no model_output.
+        std::string big;
+        for (int i = 1; i <= 5000; ++i) big += "legacy line " + std::to_string(i) + "\n";
+        json row = {{"call_id", "call_old"}, {"success", true}, {"output", big}};
+        fx.store.append_message(sid, "user_prompted", json{{"text", "q"}}.dump());
+        fx.store.append_message(sid, "assistant_text",
+            json{{"text", ""}, {"tool_calls", json::array({
+                {{"id", "call_old"}, {"name", "bash"}, {"input", json::object()}}})}}.dump());
+        fx.store.append_message(sid, "tool_result", row.dump());
+        int legacy_seq = fx.store.load_messages(sid).back().seq;
+
+        std::string err;
+        engine.submit_prompt(sid, "second turn");
+        TEST_REQUIRE(wait_turn_done(engine, sid), "first turn completes");
+
+        auto rows = fx.store.load_messages(sid);
+        TEST_REQUIRE(legacy_seq <= static_cast<int>(rows.size()), "row still present");
+        auto data = json::parse(rows[legacy_seq - 1].data_json, nullptr, false);
+        TEST_REQUIRE(data.contains("model_output"), "legacy row backfilled (model_output stored)");
+        TEST_REQUIRE(data.contains("full_output_path"), "saved path recorded");
+        TEST_REQUIRE(data.value("output", "") == big, "`output` is never modified");
+        std::string model_output = data.value("model_output", "");
+        TEST_REQUIRE(count_lines(model_output) <= 2000, "model_output is cut");
+        TEST_REQUIRE(model_output.find("legacy line 1\n") == 0, "cut keeps the start");
+        TEST_REQUIRE(model_output.find("legacy line 5000\n") != std::string::npos,
+            "cut keeps the end");
+        TEST_REQUIRE(model_output.find("full output saved to ") != std::string::npos,
+            "note names the saved file");
+        std::string saved = data.value("full_output_path", "");
+        struct stat st{};
+        TEST_REQUIRE(::stat(saved.c_str(), &st) == 0, "saved file exists: " + saved);
+        TEST_REQUIRE(saved.find("legacy_") != std::string::npos, "named after the message id");
+        std::ifstream f(saved, std::ios::binary);
+        std::stringstream ss;
+        ss << f.rdbuf();
+        TEST_REQUIRE(ss.str() == big, "saved file holds the complete original");
+
+        // The request carried the cut text, not the original.
+        std::string first_req;
+        {
+            std::lock_guard<std::mutex> lock(capture->mu);
+            TEST_REQUIRE(capture->requests.size() == 1, "one request so far");
+            first_req = capture->requests[0];
+        }
+        TEST_REQUIRE(first_req.find("[lines ") != std::string::npos,
+            "the cut note IS on the wire");
+        {
+            auto arr = json::parse(first_req, nullptr, false);
+            bool found = false;
+            for (const auto& m : arr) {
+                if (!m.contains("content") || !m["content"].is_array()) continue;
+                for (const auto& block : m["content"]) {
+                    if (block.value("type", "") != "tool_result"
+                            || block.value("tool_use_id", "") != "call_old") continue;
+                    found = true;
+                    std::string c = block.value("content", "");
+                    TEST_REQUIRE(c.find("legacy line 2500\n") == std::string::npos,
+                        "the middle of the legacy output is NOT on the wire");
+                    TEST_REQUIRE(c == model_output, "the wire carries the stored model_output");
+                }
+            }
+            TEST_REQUIRE(found, "the legacy tool_result is on the wire");
+        }
+
+        // Second turn: the backfilled row renders identically. (The raw
+        // request is not a byte prefix of the next turn's: the assistant
+        // reply that ends this turn is inserted before the next prompt.
+        // The append-only invariant for the ROW is that its rendered
+        // tool_result bytes are the same in both requests.)
+        auto rendered_tool_result = [](const std::string& dumped) -> std::string {
+            auto arr = json::parse(dumped, nullptr, false);
+            for (const auto& m : arr) {
+                if (!m.contains("content") || !m["content"].is_array()) continue;
+                for (const auto& block : m["content"]) {
+                    if (block.value("type", "") == "tool_result"
+                            && block.value("tool_use_id", "") == "call_old")
+                        return block.value("content", "");
+                }
+            }
+            return "";
+        };
+        std::string data_before = rows[legacy_seq - 1].data_json;
+        engine.submit_prompt(sid, "third turn");
+        TEST_REQUIRE(wait_turn_done(engine, sid), "second turn completes");
+        {
+            std::lock_guard<std::mutex> lock(capture->mu);
+            TEST_REQUIRE(capture->requests.size() == 2, "two requests total");
+            std::string r1 = rendered_tool_result(capture->requests[0]);
+            std::string r2 = rendered_tool_result(capture->requests[1]);
+            TEST_REQUIRE(!r1.empty() && r1 == r2,
+                "the backfilled row's rendered bytes are identical in both requests");
+            TEST_REQUIRE(r1 == model_output, "and equal the stored model_output");
+            TEST_REQUIRE(r2.find("legacy line 2500\n") == std::string::npos,
+                "the original middle never reaches the wire on turn 2");
+        }
+        rows = fx.store.load_messages(sid);
+        TEST_REQUIRE(rows[legacy_seq - 1].data_json == data_before, "row untouched on turn 2");
+        engine.shutdown();
+    }
+    set_tool_output_dir_for_testing("");
+    std::string cleanup = "rm -rf '" + std::string(root_buf) + "'";
+    (void)std::system(cleanup.c_str());
+    std::puts("[OK] legacy tool output backfilled once, output untouched, prefix stable");
+}
+
+// A failed save leaves the row unchanged (no model_output, output intact)
+// so it is retried on a later turn — never recorded without its file.
+static void test_legacy_backfill_save_failure_leaves_row() {
+    // A root path that runs through a regular FILE: every mkdir below it
+    // fails, so every save fails and the backfill must skip the row.
+    const std::string blocker = "/tmp/hc_lifecycle_blocker_"
+                              + std::to_string(util::now_ms());
+    {
+        std::ofstream(blocker) << "x";
+    }
+    set_tool_output_dir_for_testing(blocker + "/nested/tool-output");
+    {
+        Fixture fx;
+        auto capture = std::make_shared<CapturingProvider>();
+        ProviderRegistry registry;
+        registry.register_provider(capture);
+        ToolRegistry tools;
+        PermissionGate gate;
+        SessionEventBus bus;
+        AppConfig config;
+        config.default_mode = "build";
+        config.autoname_sessions = false;
+        SessionEngine engine(fx.store, registry, tools, gate, bus, config);
+        std::string sid = engine.create_session("/tmp", "build", "c-model", "capture");
+        TEST_REQUIRE(!sid.empty(), "session created");
+        std::string big;
+        for (int i = 1; i <= 5000; ++i) big += "legacy line " + std::to_string(i) + "\n";
+        fx.store.append_message(sid, "user_prompted", json{{"text", "q"}}.dump());
+        fx.store.append_message(sid, "assistant_text",
+            json{{"text", ""}, {"tool_calls", json::array({
+                {{"id", "call_old"}, {"name", "bash"}, {"input", json::object()}}})}}.dump());
+        fx.store.append_message(sid, "tool_result",
+            json{{"call_id", "call_old"}, {"success", true}, {"output", big}}.dump());
+        int legacy_seq = fx.store.load_messages(sid).back().seq;
+
+        engine.submit_prompt(sid, "go");
+        TEST_REQUIRE(wait_turn_done(engine, sid), "turn completes");
+        auto rows = fx.store.load_messages(sid);
+        auto data = json::parse(rows[legacy_seq - 1].data_json, nullptr, false);
+        TEST_REQUIRE(!data.contains("model_output"), "failed save → row not backfilled");
+        TEST_REQUIRE(data.value("output", "") == big, "output intact after failed save");
+        engine.shutdown();
+    }
+    set_tool_output_dir_for_testing("");
+    std::string cleanup = "rm -f '" + blocker + "'";
+    (void)std::system(cleanup.c_str());
+    std::puts("[OK] failed save leaves the legacy row unchanged");
+}
+
 int main() {
     test_load_with_in_flight();
     test_idle_maintenance();
     test_delete_idle();
+    test_tool_output_orphan_sweep();
+    test_legacy_tool_output_backfill();
+    test_legacy_backfill_save_failure_leaves_row();
     test_delete_running_parked_tool();
     test_delete_parked_approval();
     test_delete_parked_ask();

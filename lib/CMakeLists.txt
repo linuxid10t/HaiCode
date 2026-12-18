@@ -202,6 +202,11 @@ target_link_libraries(test_session_config haicode)
 add_executable(test_provider_swap tests/test_provider_swap.cpp)
 target_link_libraries(test_provider_swap haicode)
 
+# Per-result tool output limits: middle cut (start+end kept, UTF-8 safe),
+# cut note, saved-file storage (0600, complete), orphan folder sweep.
+add_executable(test_tool_output tests/test_tool_output.cpp)
+target_link_libraries(test_tool_output haicode)
+
 # Register every test executable with CTest (ctest --test-dir build).
 foreach(t test_date_time test_db test_diff test_git_find test_process test_file_tools
          test_config_permission test_step_budget test_compaction
@@ -216,6 +221,6 @@ foreach(t test_date_time test_db test_diff test_git_find test_process test_file_
          test_models_dev
          test_markdown test_project_used test_glob test_project_tools
          test_session_groups test_error_report test_session_export
-         test_session_config test_provider_swap)
+         test_session_config test_provider_swap test_tool_output)
     add_test(NAME ${t} COMMAND ${t})
 endforeach()

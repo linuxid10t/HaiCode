@@ -13,8 +13,10 @@
 
 namespace haicode {
 
-// 100 KB output cap, matching the other tools.
-static const size_t MAX_OUTPUT = 100 * 1024;
+// 50 KiB output cap, matching the default per-result tool-output limit
+// (tool_output.h). The web tools return JSON, which the shared middle cut
+// must never touch, so this hard cap is their only bound.
+static const size_t MAX_OUTPUT = 50 * 1024;
 
 // Browser-like UA — many sites gate non-browser UAs.
 static const char* kBrowserUA =
@@ -789,7 +791,7 @@ public:
             {"type", "object"},
             {"properties", {
                 {"url",       {{"type", "string"},  {"description", "http(s) URL"}}},
-                {"max_chars", {{"type", "integer"}, {"description", "Truncate to this many chars (default 8000, capped at 102400)"}}}
+                {"max_chars", {{"type", "integer"}, {"description", "Truncate to this many chars (default 8000, capped at 51200)"}}}
             }},
             {"required", nlohmann::json::array({"url"})}
         };
@@ -808,7 +810,7 @@ public:
 
         int max_chars = input.value("max_chars", 8000);
         if (max_chars <= 0) max_chars = 8000;
-        // Model-supplied bound is untrusted: cap at the shared 100 KB output
+        // Model-supplied bound is untrusted: cap at the shared 50 KiB output
         // budget so one call can't request the whole download cap of text.
         if (max_chars > (int)MAX_OUTPUT) max_chars = (int)MAX_OUTPUT;
 

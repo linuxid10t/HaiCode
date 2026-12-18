@@ -3,6 +3,7 @@
 #include <haicode/subprocess.h>
 #include <haicode/config.h>
 #include <haicode/default_prompt.h>
+#include <haicode/tool_output.h>
 #include <cstdio>
 #include <cstring>
 #include <cerrno>
@@ -33,7 +34,20 @@ namespace haicode {
 // Defined in web_tools.cpp — registered through register_builtin_tools.
 void register_web_tools(ToolRegistry& registry);
 
-static const size_t MAX_OUTPUT = 100 * 1024;
+// How much the text tools collect before they stop reading. Enough that the
+// saved file (tool_output.h) is complete for any bounded command; the shared
+// cut step in ToolRegistry::execute brings the model's copy under the
+// configured limits, and past this cap the collected text carries kCollectCut
+// so the saved file itself says it is incomplete.
+static const size_t MAX_OUTPUT = kToolCollectCap;
+static const char kCollectCut[] = "\n[collection stopped at 1 MiB — this output is incomplete; narrow the command]";
+
+// Append the collection-cap note to `output` when the producer flagged an
+// overflow (run_subprocess's `truncated`). The shared cut step saves the
+// result with the note in place.
+static void mark_collected_cut(std::string& output, bool truncated) {
+    if (truncated) output += kCollectCut;
+}
 
 // Single-quote a string for safe shell embedding: 'value' with ' → '\''
 static std::string sq(const std::string& s) {
@@ -225,6 +239,7 @@ static std::string strip_non_code(const std::string& line, TokenizerState& state
 class BashTool : public Tool {
 public:
     std::string name() const override { return "bash"; }
+    bool truncates_output() const override { return true; }
     std::string description() const override {
         return "Execute a bash command and return its output. "
                "Use for running code, file operations, git, etc.";
@@ -233,7 +248,7 @@ public:
         return {
             {"type", "object"},
             {"properties", {
-                {"command", {{"type", "string"}, {"description", "The bash command to run. Runs from the project directory. stderr is merged into stdout. Output is capped at 100 KB."}}},
+                {"command", {{"type", "string"}, {"description", "The bash command to run. Runs from the project directory. stderr is merged into stdout. Output over the per-result limits is cut from the middle (start and end kept) with the full output saved to a file named in a cut note."}}},
                 {"timeout", {{"type", "integer"}, {"description", "Timeout in seconds (default 30, clamped to 600). Run-interruption cancels the command."}}}
             }},
             {"required", nlohmann::json::array({"command"})}
@@ -255,15 +270,15 @@ public:
         if (timeout_sec > 600) timeout_sec = 600;
 
         util::SubprocessResult r = util::run_subprocess(
-            "{ " + command + "; }", ctx.working_dir, timeout_sec, ctx.interrupt);
+            "{ " + command + "; }", ctx.working_dir, timeout_sec, ctx.interrupt,
+            {}, kToolCollectCap);
 
         if (r.interrupted)
             return {false, r.output, "Command interrupted"};
         if (r.timed_out)
             return {false, r.output,
                     "Command timed out after " + std::to_string(timeout_sec) + "s"};
-        if (r.truncated)
-            r.output += "\n[output truncated]";
+        mark_collected_cut(r.output, r.truncated);
         return {r.exit_code == 0, r.output,
                 r.exit_code != 0 ? "Exit code: " + std::to_string(r.exit_code) : ""};
     }
@@ -281,11 +296,16 @@ static bool is_binary(FILE* f) {
     return false;
 }
 
+// Lines longer than this are shortened with an explicit marker so one
+// minified or data-bearing line can't spend the whole page budget.
+static const size_t kReadMaxLineChars = 2000;
+
 class ReadTool : public Tool {
 public:
     std::string name() const override { return "read"; }
     std::string description() const override {
-        return "Read a file's contents. Optionally specify line range with offset (1-based start line) and limit (line count).";
+        return "Read a file's contents. Optionally specify line range with offset (1-based start line) and limit (line count). "
+               "Long output is paged: when it stops early a note gives the next offset to continue from.";
     }
     nlohmann::json input_schema() const override {
         return {
@@ -293,7 +313,7 @@ public:
             {"properties", {
                 {"path",   {{"type", "string"}, {"description", "File path to read. Absolute, or relative to the project directory."}}},
                 {"offset", {{"type", "integer"}, {"description", "First line to read, 1-based. Default 1 (start of file). Use this to skip into a file you've already partially read."}}},
-                {"limit",  {{"type", "integer"}, {"description", "Maximum number of lines to read. Default 0 = unlimited."}}}
+                {"limit",  {{"type", "integer"}, {"description", "Maximum number of lines to read. Default (and cap): 2000 lines. The result also stays under the per-result byte limit; when it stops early a note gives the next offset."}}}
             }},
             {"required", nlohmann::json::array({"path"})}
         };
@@ -316,9 +336,13 @@ public:
             path = (base.empty() ? "." : base) + "/" + path;
         }
 
+        const ToolOutputLimits limits = tool_output_limits(ctx.config);
+        // Page size: the model's `limit`, clamped to max_lines. No limit =
+        // max_lines (the file is read in pages, never whole).
         int offset = input.value("offset", 1);
-        int limit  = input.value("limit", 0);
+        int limit  = input.value("limit", limits.max_lines);
         if (offset < 1) offset = 1;
+        if (limit <= 0 || limit > limits.max_lines) limit = limits.max_lines;
 
         // O_NOFOLLOW closes the gate→open TOCTOU race for the final path
         // component: a symlink swapped in after the gate check fails the
@@ -352,41 +376,62 @@ public:
             return {false, "", "Binary file, cannot display: " + path};
         }
 
-        std::string output;
-        std::string line;
-        int lineno = 0;
-        int printed = 0;
-        while (true) {
-            int c = fgetc(f);
-            if (c == EOF) break;
-            if (c == '\n') {
-                lineno++;
-                if (lineno >= offset) {
-                    output += std::to_string(lineno) + "\t" + line + "\n";
-                    printed++;
-                    line.clear();
-                    if (output.size() >= MAX_OUTPUT) {
-                        output.resize(MAX_OUTPUT);
-                        output += "\n[output truncated]";
-                        break;
-                    }
-                    if (limit > 0 && printed >= limit) break;
-                } else {
-                    line.clear();
+        // Read the whole file (bounded): the continuation note needs the
+        // total line count, which is only known after the last line.
+        std::string content;
+        {
+            char buf[65536];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+                content.append(buf, n);
+                if (content.size() > kToolCollectCap) {
+                    content.resize(kToolCollectCap);
+                    break;
                 }
-            } else {
-                line += (char)c;
-            }
-        }
-        // Final line without trailing newline — std::getline used to emit
-        // it, so preserve that.
-        if (!line.empty()) {
-            lineno++;
-            if (lineno >= offset) {
-                output += std::to_string(lineno) + "\t" + line + "\n";
             }
         }
         fclose(f);
+
+        // Split into lines (a trailing newline does not start a new one).
+        std::vector<std::string> lines;
+        {
+            size_t start = 0;
+            while (start < content.size()) {
+                size_t nl = content.find('\n', start);
+                if (nl == std::string::npos) { lines.push_back(content.substr(start)); break; }
+                lines.push_back(content.substr(start, nl - start));
+                start = nl + 1;
+            }
+        }
+        const int total = static_cast<int>(lines.size());
+        const int first = std::min(offset, total + 1);
+        // Leave room for the continuation note under the byte limit.
+        const size_t page_budget = limits.max_bytes > 256 ? limits.max_bytes - 256 : limits.max_bytes / 2;
+        std::string output;
+        int printed = 0;
+        int last = first - 1;
+        for (int ln = first; ln <= total && printed < limit; ++ln) {
+            std::string line = lines[ln - 1];
+            if (line.size() > kReadMaxLineChars) {
+                size_t keep = util::truncate_utf8(line, kReadMaxLineChars).size();
+                line = line.substr(0, keep)
+                     + " [" + std::to_string(line.size() - keep) + " more characters on this line]";
+            }
+            std::string rendered = std::to_string(ln) + "\t" + line + "\n";
+            if (printed > 0 && output.size() + rendered.size() > page_budget) break;
+            output += rendered;
+            ++printed;
+            last = ln;
+        }
+        if (printed > 0 && last < total) {
+            if (!output.empty() && output.back() != '\n') output += '\n';
+            output += "[showing lines " + std::to_string(first) + "\xE2\x80\x93"
+                    + std::to_string(last) + " of " + std::to_string(total)
+                    + "; continue with offset=" + std::to_string(last + 1) + "]\n";
+        }
+        if (output.empty() && !(total == 0 && offset == 1))
+            output = "[no lines at offset " + std::to_string(offset) + " of "
+                    + std::to_string(total) + "]\n";
         return {true, output, ""};
     }
 };
@@ -613,6 +658,7 @@ static std::vector<std::string> globstar_expand(const std::string& full_pattern,
 class GlobTool : public Tool {
 public:
     std::string name() const override { return "glob"; }
+    bool truncates_output() const override { return true; }
     std::string description() const override {
         return "Find files and directories whose paths match a glob pattern. "
                "A `**` path segment matches zero or more directories, so "
@@ -677,8 +723,7 @@ public:
             output += m;
             output += '\n';
             if (output.size() >= MAX_OUTPUT) {
-                output.resize(MAX_OUTPUT);
-                output += "\n[output truncated]";
+                mark_collected_cut(output, true);
                 break;
             }
         }
@@ -697,6 +742,7 @@ public:
 class GrepTool : public Tool {
 public:
     std::string name() const override { return "grep"; }
+    bool truncates_output() const override { return true; }
     std::string description() const override {
         return "Search for a pattern in files using grep (recursive by default).";
     }
@@ -753,13 +799,16 @@ public:
         cmd += " -e " + sq(pattern);
         cmd += " " + sq(path);
 
-        util::SubprocessResult r = util::run_subprocess(cmd, ".", 60, ctx.interrupt);
+        util::SubprocessResult r = util::run_subprocess(cmd, ".", 60, ctx.interrupt,
+                                                        {}, kToolCollectCap);
 
         // grep exit codes: 0 = found, 1 = not found, 2 = error
-        if (r.exit_code == 2 || r.timed_out || r.interrupted)
+        if (r.exit_code == 2 || r.timed_out || r.interrupted) {
+            mark_collected_cut(r.output, r.truncated);
             return {false, r.output, r.timed_out ? "grep timed out"
                         : r.interrupted ? "grep interrupted" : "grep error"};
-        if (r.truncated) r.output += "\n[output truncated]";
+        }
+        mark_collected_cut(r.output, r.truncated);
 
         return {true, r.output.empty() ? "(no matches)" : r.output, ""};
     }
@@ -879,6 +928,7 @@ public:
 class LsTool : public Tool {
 public:
     std::string name() const override { return "ls"; }
+    bool truncates_output() const override { return true; }
     std::string description() const override {
         return "List the contents of a directory. Returns one entry per line, "
                "alphabetically sorted, with a trailing '/' on directories. "
@@ -935,8 +985,7 @@ public:
             output += e;
             output += '\n';
             if (output.size() >= MAX_OUTPUT) {
-                output.resize(MAX_OUTPUT);
-                output += "\n[output truncated]";
+                mark_collected_cut(output, true);
                 break;
             }
         }
@@ -1441,6 +1490,7 @@ public:
 class DiffTool : public Tool {
 public:
     std::string name() const override { return "diff"; }
+    bool truncates_output() const override { return true; }
     std::string description() const override {
         return "Show a unified diff between the current contents of a file and proposed "
                "new content. Useful for previewing edits before applying them.";
@@ -1505,7 +1555,8 @@ public:
         }
 
         std::string cmd = "diff -u " + sq(path) + " " + sq(tmp);
-        util::SubprocessResult r = util::run_subprocess(cmd, ".", 30, ctx.interrupt);
+        util::SubprocessResult r = util::run_subprocess(cmd, ".", 30, ctx.interrupt,
+                                                        {}, kToolCollectCap);
         ::unlink(tmp.c_str());
 
         if (r.timed_out || r.interrupted)
@@ -1513,7 +1564,7 @@ public:
         if (r.exit_code == 2)
             return {false, "", "diff error: " + r.output};
         std::string output = r.output;
-        if (r.truncated) output += "\n[output truncated]";
+        mark_collected_cut(output, r.truncated);
 
         return {true, output.empty() ? "(no differences)" : output, ""};
     }
@@ -1545,17 +1596,20 @@ class GitTool : public Tool {
 
 public:
     std::string name() const override { return "git"; }
+    bool truncates_output() const override { return true; }
     std::string description() const override {
         return "Run a git subcommand (status, diff, log, show, blame, grep, add, commit, "
                "branch, stash, checkout, reset, remote, merge, rebase, pull, push, fetch, "
                "tag, shortlog, describe, rev-parse, rev-list, merge-base, ls-files, "
                "ls-tree, cat-file, for-each-ref, range-diff) in the project directory. "
-               "Pass extra flags via the args array. Output over 100 KB is truncated, so "
-               "keep it bounded: always pass -n N to log; to review a branch, find the "
-               "base (merge-base HEAD main), list commits (log --oneline <base>..HEAD), "
-               "get the shape (diff --stat <base>...HEAD), then diff one file at a time "
-               "(diff <base>...HEAD -- <path>). show <rev>:<path> prints a file as of a "
-               "revision; blame -L <start>,<end> <path> narrows blame to lines.";
+               "Pass extra flags via the args array. Output over the per-result limits is "
+               "cut from the middle (start and end kept) with the full output saved to a "
+               "file named in a cut note, so keep it bounded: always pass -n N to log; to "
+               "review a branch, find the base (merge-base HEAD main), list commits "
+               "(log --oneline <base>..HEAD), get the shape (diff --stat <base>...HEAD), "
+               "then diff one file at a time (diff <base>...HEAD -- <path>). "
+               "show <rev>:<path> prints a file as of a revision; "
+               "blame -L <start>,<end> <path> narrows blame to lines.";
     }
     nlohmann::json input_schema() const override {
         return {
@@ -1629,7 +1683,7 @@ public:
         }
 
         util::SubprocessResult r = util::run_subprocess(
-            cmd, ".", 300, ctx.interrupt, env);
+            cmd, ".", 300, ctx.interrupt, env, kToolCollectCap);
         int exit_code = r.exit_code;
         std::string output = r.output;
         if (r.timed_out) {
@@ -1638,7 +1692,7 @@ public:
         if (r.interrupted) {
             return {false, output, "git interrupted"};
         }
-        if (r.truncated) output += "\n[output truncated]";
+        mark_collected_cut(output, r.truncated);
 
         if (exit_code != 0 && output.empty())
             return {false, "", "git exited with code " + std::to_string(exit_code)};
@@ -1652,6 +1706,7 @@ public:
 class FindTool : public Tool {
 public:
     std::string name() const override { return "find"; }
+    bool truncates_output() const override { return true; }
     std::string description() const override {
         return "Recursively search for files and directories. Supports filtering by name "
                "pattern, type (f/d/l), max depth, modification time (mtime), and size. "
@@ -1702,16 +1757,18 @@ public:
         if (input.contains("size") && input["size"].is_string())
             cmd += " -size " + sq(input["size"].get<std::string>());
 
-        util::SubprocessResult r = util::run_subprocess(cmd, ".", 60, ctx.interrupt);
+        util::SubprocessResult r = util::run_subprocess(cmd, ".", 60, ctx.interrupt,
+                                                        {}, kToolCollectCap);
 
         if (r.timed_out || r.interrupted || r.exit_code != 0) {
+            mark_collected_cut(r.output, r.truncated);
             return {false, "",
                     r.timed_out ? "find timed out"
                     : r.interrupted ? "find interrupted"
                     : "find error: " + r.output};
         }
         std::string output = r.output;
-        if (r.truncated) output += "\n[output truncated]";
+        mark_collected_cut(output, r.truncated);
 
         return {true, output.empty() ? "(no matches)" : output, ""};
     }
@@ -1928,6 +1985,7 @@ std::string enclosing_method(const std::vector<std::string>& lines, int idx) {
 class SymbolsTool : public Tool {
 public:
     std::string name() const override { return "symbols"; }
+    bool truncates_output() const override { return true; }
     std::string description() const override {
         return "Find C/C++ symbol definitions and references. Skips comments/strings "
                "and classifies hits. Faster than grep for tracing fields and functions. "
@@ -2132,6 +2190,7 @@ class ProcessTool : public Tool {
 
 public:
     std::string name() const override { return "process"; }
+    bool truncates_output() const override { return true; }
     std::string description() const override {
         return "Inspect and manage running processes. "
                "Actions: \"list\" — show running processes (optional \"filter\" substring match on name); "
@@ -2171,9 +2230,10 @@ public:
         if (action == "list") {
             std::string filter = input.value("filter", "");
             util::SubprocessResult r = util::run_subprocess("ps", ".", 30,
-                                                            ctx.interrupt);
+                                                            ctx.interrupt, {},
+                                                            kToolCollectCap);
             std::string raw = r.output;
-            if (r.truncated) raw += "\n[output truncated]";
+            mark_collected_cut(raw, r.truncated);
             if (r.timed_out || r.interrupted)
                 return {false, raw, r.timed_out ? "ps timed out" : "ps interrupted"};
 
@@ -2211,9 +2271,10 @@ public:
                 return {false, "", "process check_port: \"port\" (integer) is required"};
             int port = input["port"].get<int>();
             util::SubprocessResult r = util::run_subprocess("netstat -n", ".", 30,
-                                                            ctx.interrupt);
+                                                            ctx.interrupt, {},
+                                                            kToolCollectCap);
             std::string raw = r.output;
-            if (r.truncated) raw += "\n[output truncated]";
+            mark_collected_cut(raw, r.truncated);
             if (r.timed_out || r.interrupted)
                 return {false, raw,
                         r.timed_out ? "netstat timed out" : "netstat interrupted"};

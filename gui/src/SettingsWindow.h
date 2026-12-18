@@ -140,6 +140,10 @@ private:
     // message.
     BPopUpMenu*  thinking_menu_     = nullptr;
     BMenuField*  thinking_field_    = nullptr;
+    // Per-result tool output limits (global "tool_output" key): max lines
+    // and max bytes before a text tool result is cut from the middle.
+    BTextControl* tool_out_lines_field_ = nullptr;
+    BTextControl* tool_out_bytes_field_ = nullptr;
 
     // Tools tab
     BTextControl* build_cmd_field_   = nullptr;
