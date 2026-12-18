@@ -1,8 +1,10 @@
 #include <haicode/tool_output.h>
 #include <haicode/config.h>
+#include <haicode/tool.h>
 #include <haicode/util.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -83,18 +85,13 @@ std::vector<size_t> line_starts(const std::string& text) {
     return starts;
 }
 
-// The note placed where the middle was. `from`/`to` are the 1-based
-// inclusive removed range; `from == 0` renders a same-length placeholder for
-// the first split pass (the range depends on the note's own length). A
-// single oversized line (to == 0 with from == 1) was trimmed at both ends
-// rather than having whole lines removed.
 std::string cut_note(size_t from, size_t to, size_t total,
                      const std::string& total_size, const std::string& saved_note) {
-    if (from == 0 || (to == 0 && from != 1))
-        return "[lines 0000\u20130000 of " + std::to_string(total) + " cut ("
-             + total_size + "); " + saved_note + "]";
-    if (to == 0)
+    if (total == 1)
         return "[one line of " + total_size + " cut in the middle; " + saved_note + "]";
+    if (from > to)
+        return "[parts of " + std::to_string(total) + " lines cut ("
+             + total_size + "); " + saved_note + "]";
     return "[lines " + std::to_string(from) + "\u2013" + std::to_string(to) + " of "
          + std::to_string(total) + " cut (" + total_size + "); " + saved_note + "]";
 }
@@ -113,130 +110,48 @@ TruncatedOutput truncate_tool_output(const std::string& text,
     const size_t total = count_lines(text);
     const std::vector<size_t> starts = line_starts(text);
     const std::string total_size = format_bytes(text.size());
-    // The note names the removed range, which depends on the note's own
-    // length. Start from a same-length placeholder and refine until the
-    // range stops moving (it converges in two or three passes; the bound
-    // keeps a pathological digit-length oscillation finite).
-    std::string note = cut_note(0, 0, total, total_size, saved_note);
+    // Reserve enough room for any range of this input, including partial lines.
+    const size_t note_bytes = 2 + std::max(
+        cut_note(total, total, total, total_size, saved_note).size(),
+        cut_note(2, 1, total, total_size, saved_note).size());
+    const size_t budget = limits.max_bytes > note_bytes ? limits.max_bytes - note_bytes : 0;
 
-    // Kept lines: head [0, head_lines) and tail [tail_first, total), both
-    // 0-based with the tail's first line index. Removed: the lines between.
-    // Each side's LAST line may be kept only in part (head_bytes/tail_bytes
-    // cap it at a UTF-8 boundary) when a single line is too big to keep
-    // whole — a line is never dropped whole for being long, so the first and
-    // last bytes of the input always reach the model.
-    size_t head_lines = 0, tail_first = 0;
-    size_t head_bytes = 0, tail_bytes = 0;   // room granted to the partial line
-    size_t budget = 0;
+    size_t head_lines = total == 1 ? 1 : total / 2;
+    size_t tail_first = total / 2;
+    const size_t line_budget = static_cast<size_t>(limits.max_lines) - 1;
+    auto head_size = [&] { return starts[head_lines]; };
+    auto tail_size = [&] { return text.size() - starts[tail_first]; };
+    while (total > 1 && (head_size() + tail_size() > budget
+                         || head_lines + total - tail_first > line_budget)) {
+        if (head_lines > 1 && (tail_first == total - 1 || head_size() >= tail_size()))
+            --head_lines;
+        else if (tail_first < total - 1)
+            ++tail_first;
+        else
+            break;
+    }
 
-    for (int pass = 0; pass < 4; ++pass) {
-        head_lines = total / 2;
-        tail_first = total / 2;
-        const size_t note_bytes = note.size() + 2;  // note + framing newlines
-        budget = limits.max_bytes > note_bytes ? limits.max_bytes - note_bytes : 0;
-        // The note is itself one line of the shown text.
-        const size_t line_budget = static_cast<size_t>(limits.max_lines) > 0
-            ? static_cast<size_t>(limits.max_lines) - 1 : 0;
-
-        // Whole lines kept on each side (the partial line excluded). With a
-        // single line the head and the tail SHARE it (a prefix and a
-        // suffix), so both ends of the input survive.
-        auto head_whole = [&]() { return head_lines <= 1 ? 0 : starts[head_lines - 1]; };
-        auto tail_whole = [&]() { return tail_first + 1 >= total ? 0 : text.size() - starts[tail_first + 1]; };
-        // The boundary (partially kept) line on each side: the head's is
-        // line head_lines-1 (line 0 when total == 1); the tail's is line
-        // tail_first.
-        auto head_edge = [&]() -> size_t {
-            size_t ln = total == 1 ? 0 : head_lines - 1;
-            if (total == 0 || (total > 1 && head_lines == 0)) return 0;
-            return starts[ln + 1] - starts[ln];
-        };
-        auto tail_edge = [&]() -> size_t {
-            if (total == 0 || tail_first >= total) return 0;
-            return starts[tail_first + 1] - starts[tail_first];
-        };
-        auto kept_lines = [&]() { return head_lines + (total - tail_first); };
-
-        // Shrink: give up whole lines until the whole lines fit both limits.
-        // The side over its half of the byte budget gives up a line; when
-        // neither is over (only the LINE limit binds) drop from the longer
-        // side so the kept ends stay balanced. A side never gives up its
-        // LAST line: that line is kept (trimmed in part below), so the first
-        // and last bytes of the input always survive.
-        while (total > 1 && kept_lines() > 0
-               && (head_whole() + tail_whole() + head_edge() + tail_edge() > budget
-                   || kept_lines() > line_budget)) {
-            bool can_drop_head = head_lines > 1;
-            bool can_drop_tail = tail_first + 1 < total && tail_first + 1 > head_lines;
-            bool drop_head;
-            if (!can_drop_head && !can_drop_tail) break;
-            else if (!can_drop_head) drop_head = false;
-            else if (!can_drop_tail) drop_head = true;
-            else {
-                size_t half = budget / 2;
-                bool head_over = head_whole() > half;
-                bool tail_over = tail_whole() > half;
-                if (head_over != tail_over) drop_head = head_over;
-                else drop_head = head_whole() >= tail_whole();
-            }
-            if (drop_head) --head_lines;
-            else ++tail_first;
-        }
-        // Single line: both ends keep a share of it.
-        if (total == 1) { head_lines = 0; tail_first = 0; }
-
-        // Grant the two edge lines their partial room: each side gets its
-        // whole lines plus whatever is left of its half of the budget (the
-        // spare of a shorter side flows to the other), capped by the edge
-        // line's own size. One shared line (total == 1): the two parts must
-        // not overlap, so together they take at most the line's size.
-        size_t half = budget / 2;
-        size_t head_cap = head_edge(), tail_cap = tail_edge();
-        if (total == 1 && head_cap + tail_cap > head_edge()) tail_cap = head_cap = head_edge() / 2;
-        size_t head_room = head_whole() >= half ? 0 : std::min(half - head_whole(), head_cap);
-        size_t tail_room = tail_whole() >= half ? 0 : std::min(half - tail_whole(), tail_cap);
-        // Re-distribute whatever the caps left unused.
-        size_t used = head_whole() + head_room + tail_whole() + tail_room;
-        size_t spare = budget > used ? budget - used : 0;
-        if (spare > 0 && total > 1) {
-            size_t head_more = std::min(spare, head_cap - head_room);
-            head_room += head_more;
-            spare -= head_more;
-            tail_room += std::min(spare, tail_cap - tail_room);
-        }
-        head_bytes = head_whole() + head_room;
-        tail_bytes = tail_whole() + tail_room;
-
-        std::string next = cut_note(head_lines + 1, tail_first, total, total_size, saved_note);
+    size_t head_bytes = head_size(), tail_bytes = tail_size();
+    if (total == 1 || head_bytes + tail_bytes > budget) {
+        // Only the first and last lines remain. Keep a prefix and a suffix,
+        // sharing the same line when the input has no line break.
+        head_bytes = std::min(head_bytes, budget / 2);
+        tail_bytes = std::min(tail_bytes, budget - head_bytes);
+        head_bytes = std::min(head_size(), budget - tail_bytes);
+    }
+    const std::string note = cut_note(head_lines + 1, tail_first, total, total_size, saved_note);
+    if (total > 1 && head_lines < tail_first) {
         out.cut_from_line = head_lines + 1;
         out.cut_to_line = tail_first;
-        if (next == note) break;
-        note = std::move(next);
     }
-
-    // Head: the kept whole lines, then a prefix of the edge line at a UTF-8
-    // boundary. Tail: a suffix of the edge line (its boundary back-off only
-    // ever moves the start EARLIER, so it can outgrow its room by a few
-    // bytes at most — re-clamped below), then the kept whole lines.
     std::string head = text.substr(0, utf8_boundary(text, head_bytes));
-    std::string tail;
-    if (tail_bytes > 0) {
-        size_t begin = utf8_boundary(text, text.size() - tail_bytes);
-        // utf8_boundary backed begin up to a character start, which may have
-        // handed the tail more than its room; take that back off the front.
-        if (text.size() - begin > tail_bytes)
-            begin = utf8_boundary(text, begin + (text.size() - begin - tail_bytes));
-        tail = text.substr(begin);
+    size_t tail_start = text.size() - tail_bytes;
+    size_t tail_boundary = utf8_boundary(text, tail_start);
+    if (tail_boundary != tail_start) {
+        // Backing up can add bytes. Skip the entire split character instead.
+        do { ++tail_start; } while (utf8_boundary(text, tail_start) == tail_boundary);
     }
-    // Final guard: both ends together must fit the budget, note included.
-    if (head.size() + tail.size() > budget) {
-        if (head.size() > budget / 2) head = text.substr(0, utf8_boundary(text, budget / 2));
-        size_t tail_room = budget > head.size() ? budget - head.size() : 0;
-        if (tail.size() > tail_room) {
-            size_t begin = utf8_boundary(text, text.size() - tail_room);
-            tail = text.substr(begin);
-        }
-    }
+    std::string tail = text.substr(tail_start);
 
     std::string shown;
     shown.reserve(head.size() + note.size() + tail.size() + 2);
@@ -251,6 +166,46 @@ TruncatedOutput truncate_tool_output(const std::string& text,
     out.cut_bytes = text.size() - head.size() - tail.size();
     out.total_lines = total;
     return out;
+}
+
+void limit_text_tool_result(ToolResult& r, ToolOutputLimits limits,
+                            const std::string& session_id, std::string stem) {
+    auto cut = [&](std::string& text) {
+        if (!tool_output_exceeds(text, limits)) return;
+        for (char& c : stem)
+            if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-'))
+                c = '_';
+        std::string path, error;
+        std::string note = save_tool_output(session_id, stem, text, path, error)
+            ? "full output saved to " + path + " \u2014 use read with offset/limit or grep"
+            : "full output not saved: " + error;
+        text = truncate_tool_output(text, limits, note).shown;
+        r.output_limited = true;
+    };
+
+    if (r.success || r.error.empty()) {
+        cut(r.output);
+    } else if (r.output.empty()) {
+        cut(r.error);
+    } else if (r.error == r.output) {
+        r.output.clear();
+        cut(r.error);
+    } else {
+        const size_t error_bytes = r.error.size() + 1;
+        const size_t error_lines = count_lines(r.error) + (r.error.back() == '\n');
+        if (error_bytes <= limits.max_bytes / 2
+                && error_lines <= static_cast<size_t>(limits.max_lines / 2)) {
+            limits.max_bytes -= error_bytes;
+            limits.max_lines -= static_cast<int>(error_lines);
+            cut(r.output);
+        } else if (r.output.size() + error_bytes > limits.max_bytes
+                || count_lines(r.output) + error_lines > static_cast<size_t>(limits.max_lines)) {
+            // An unusually large error and its output share one cut and one file.
+            r.error += "\n" + r.output;
+            r.output.clear();
+            cut(r.error);
+        }
+    }
 }
 
 // ---- Storage ----

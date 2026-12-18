@@ -6,6 +6,7 @@
 namespace haicode {
 
 struct AppConfig;
+struct ToolResult;
 
 // Per-result tool output limits (opencode-style). A result over either limit
 // is cut from the MIDDLE: the model receives the start, a cut note naming the
@@ -66,6 +67,11 @@ struct TruncatedOutput {
 TruncatedOutput truncate_tool_output(const std::string& text,
                                      const ToolOutputLimits& limits,
                                      const std::string& saved_note);
+
+// Limit a text result using the budget of its final stored representation.
+// The fields must already be valid UTF-8. Saves oversized diagnostics once.
+void limit_text_tool_result(ToolResult& result, ToolOutputLimits limits,
+                            const std::string& session_id, std::string stem);
 
 // Human-readable byte size for the cut note ("180 KB", "2.1 MB").
 std::string format_bytes(size_t bytes);

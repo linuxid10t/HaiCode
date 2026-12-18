@@ -2,6 +2,7 @@
 #include <haicode/db.h>
 #include <haicode/provider.h>
 #include <haicode/tool.h>
+#include <haicode/tool_output.h>
 #include <haicode/config.h>
 #include <haicode/haicode.h>
 #include <atomic>
@@ -657,7 +658,12 @@ static bool test_build_hook_cwd_and_failure_e2e() {
         cfg.provider = "toolcall";
         cfg.autoname_sessions = false;
         cfg.default_mode = "build";
-        cfg.build_command = "pwd; echo HOOKMARK; exit 3";
+        cfg.build_command = "pwd; echo HOOKMARK; "
+            "i=1; while [ $i -le 5000 ]; do echo diagnostic $i; i=$((i+1)); done; exit 3";
+        struct OutputRoot {
+            explicit OutputRoot(const std::string& path) { haicode::set_tool_output_dir_for_testing(path); }
+            ~OutputRoot() { haicode::set_tool_output_dir_for_testing(""); }
+        } output_root(tmp + "/tool-output");
 
         std::atomic<bool> hook_event{false};
         std::atomic<int> hook_exit{0};
@@ -699,6 +705,16 @@ static bool test_build_hook_cwd_and_failure_e2e() {
               "failure must carry the [build_hook] marker, got: " + out);
         CHECK(out.find("exit 3") != std::string::npos,
               "failure must name the exit status, got: " + out);
+        CHECK(!haicode::tool_output_exceeds(out, haicode::tool_output_limits(&cfg)),
+              "the stored build failure fits both limits");
+        CHECK(out.find("HOOKMARK") == out.rfind("HOOKMARK") && out.ends_with("diagnostic 5000\n"),
+              "diagnostics appear only once and keep their end");
+        const auto path = haicode::tool_output_session_dir(sid) + "/build_w1.txt";
+        CHECK(out.find(path) != std::string::npos, "the cut points to the saved output");
+        std::ifstream saved(path);
+        std::string full((std::istreambuf_iterator<char>(saved)), std::istreambuf_iterator<char>());
+        CHECK(full.find("\ndiagnostic 2500\n") != std::string::npos && full.ends_with("diagnostic 5000\n"),
+              "the saved output includes the original middle and end");
     }
 
     // -- succeeding hook: silent on green builds --

@@ -385,49 +385,37 @@ public:
         const size_t page_budget = limits.max_bytes > 256
             ? limits.max_bytes - 256 : limits.max_bytes / 2;
         std::string output;
-        int lineno = 0;        // current line, 1-based
+        size_t lineno = 0;
         int printed = 0;
-        int last = offset - 1;
-        bool page_full = false;
+        size_t last = 0;
+        const size_t start = static_cast<size_t>(offset);
         const size_t keep = kReadMaxLineChars;
-
-        // Read one line: its first `keep` bytes in `line`, its full byte
-        // length in `len`. Returns false at EOF with nothing read.
-        auto read_line = [&](std::string& line, size_t& len) -> bool {
-            line.clear();
-            len = 0;
-            int c = fgetc(f);
-            if (c == EOF) return false;
-            for (; c != EOF && c != '\n'; c = fgetc(f)) {
-                ++len;
-                if (line.size() < keep) line += static_cast<char>(c);
-            }
-            return true;
-        };
-        {
-            std::string line;
+        std::string line;
+        bool page_full = false;
+        for (int c = fgetc(f); c != EOF; c = fgetc(f)) {
+            ++lineno;
+            const bool collect = lineno >= start && !page_full;
             size_t len = 0;
-            while (read_line(line, len)) {
-                ++lineno;
-                if (lineno < offset || page_full) continue;
-                std::string shown = line;
-                if (len > keep)
-                    shown += " [" + std::to_string(len - shown.size())
-                          + " more characters on this line]";
-                std::string rendered = std::to_string(lineno) + "\t" + shown + "\n";
-                if (printed > 0 && output.size() + rendered.size() > page_budget) {
-                    // This line starts the next page; it still counts.
-                    page_full = true;
-                    continue;
-                }
-                output += rendered;
-                ++printed;
-                last = lineno;
-                if (printed >= limit) page_full = true;
+            line.clear();
+            for (; c != EOF && c != '\n'; c = fgetc(f)) {
+                if (collect && len++ < keep) line += static_cast<char>(c);
             }
+            if (!collect) continue;
+            if (len > keep) {
+                line += " [" + std::to_string(len - line.size())
+                      + " more characters on this line]";
+            }
+            std::string rendered = std::to_string(lineno) + "\t" + line + "\n";
+            if (printed > 0 && output.size() + rendered.size() > page_budget) {
+                page_full = true;
+                continue;
+            }
+            output += rendered;
+            last = lineno;
+            if (++printed >= limit) page_full = true;
         }
         fclose(f);
-        const int total = lineno;
+        const size_t total = lineno;
         if (printed > 0 && last < total) {
             if (!output.empty() && output.back() != '\n') output += '\n';
             output += "[showing lines " + std::to_string(offset) + "\xE2\x80\x93"

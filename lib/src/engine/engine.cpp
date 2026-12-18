@@ -2958,37 +2958,15 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                 bev["exit_code"] = bec;
                 bus_.publish(events::EventType::BuildHookResult, bev);
 
-                // The hook's output joins the result AFTER the registry's
-                // shared cut ran, so it gets the same treatment here: the
-                // full text is saved, and the model sees its start and end —
-                // the end is where the compiler reports the errors.
-                const ToolOutputLimits limits = tool_output_limits(&conf);
-                if (tool_output_exceeds(build_out, limits)) {
-                    std::string saved_path, save_error, saved_note;
-                    std::string stem = "build_" + call.id;
-                    for (char& c : stem)
-                        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-'))
-                            c = '_';
-                    if (save_tool_output(session_id, stem, build_out, saved_path, save_error))
-                        saved_note = "full build output saved to " + saved_path
-                                   + " \u2014 use read with offset/limit or grep";
-                    else
-                        saved_note = "full build output not saved: " + save_error;
-                    build_out = truncate_tool_output(build_out, limits, saved_note).shown;
-                    result.output_limited = true;
-                }
-
-                if (bec == 124) {
-                    result.output += "\n\n[build_hook] Build timed out after "
-                                   + std::to_string(kBuildHookTimeoutSec)
-                                   + "s\n" + build_out;
+                if (bec != 0) {
                     result.success = false;
-                    result.error = result.output;
-                } else if (bec != 0) {
-                    result.output += "\n\n[build_hook] Build failed (exit "
-                                   + std::to_string(bec) + "):\n" + build_out;
-                    result.success = false;
-                    result.error = result.output;
+                    result.error = bec == 124
+                        ? "[build_hook] Build timed out after " + std::to_string(kBuildHookTimeoutSec) + "s"
+                        : "[build_hook] Build failed (exit " + std::to_string(bec) + "):";
+                    if (!build_out.empty())
+                        result.output += "\n\n" + util::sanitize_utf8(build_out);
+                    limit_text_tool_result(result, tool_output_limits(&conf), session_id,
+                                           "build_" + call.id);
                 }
             }
 
@@ -2999,11 +2977,8 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
             nlohmann::json data;
             data["call_id"] = call.id;
             data["success"] = result.success;
-            // Rows written by the per-result cut are marked so the legacy
-            // backfill (backfill_tool_output) never re-cuts one when the
-            // limits are lowered later — the stored cut is final.
-            if (result.output_limited)
-                data["output_limited"] = true;
+            // Every new row is final, even if it fit the limits at write time.
+            data["output_limited"] = true;
             if (result.success) {
                 nlohmann::json out_json = nlohmann::json::parse(result.output,
                                                                 nullptr, false);
@@ -3019,8 +2994,8 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                 // A failed tool may still have produced output (bash stdout,
                 // timeout captures) — that diagnostics text is what lets the
                 // model recover. Persist it alongside the failure status.
-                data["output"] = result.output.empty()
-                    ? result.error
+                data["output"] = result.error.empty() ? result.output
+                    : result.output.empty() ? result.error
                     : result.error + "\n" + result.output;
             }
             uint64_t result_row_gen =

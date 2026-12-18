@@ -316,8 +316,9 @@ static bool read_streams_past_1mib() {
         // 30,000 lines of 50 bytes = 1.5 MB, each line identifiable.
         for (int i = 1; i <= 30000; ++i) {
             std::string line = "row" + std::to_string(i);
-            line += std::string(50 - line.size() - 1, '.') + "\n";
+            line += std::string(50 - line.size() - (i != 30000), '.');
             f << line;
+            if (i != 30000) f << '\n';
         }
     }
     struct stat st{};

@@ -4,6 +4,7 @@
 #include <haicode/compaction.h>
 #include <haicode/engine.h>
 #include <haicode/db.h>
+#include "test_message_prefix.h"
 #include <iostream>
 #include <fstream>
 #include <cstdio>
@@ -429,16 +430,6 @@ public:
         return out;
     }
 };
-
-// True when `prefix` is an element-wise prefix of `full` — the append-only
-// property the prompt cache depends on.
-static bool is_prefix(const std::vector<nlohmann::json>& prefix,
-                      const std::vector<nlohmann::json>& full) {
-    if (prefix.size() > full.size()) return false;
-    for (size_t i = 0; i < prefix.size(); ++i)
-        if (prefix[i] != full[i]) return false;
-    return true;
-}
 
 static void rm_rf_dir(const std::string& path) {
     DIR* d = opendir(path.c_str());

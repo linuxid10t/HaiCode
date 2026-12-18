@@ -186,7 +186,7 @@ static bool huge_lines_keep_both_ends() {
     // Two 40 KB lines: the first line's prefix is in the head and the
     // second line's suffix in the tail — each line contributes.
     auto r2 = truncate_tool_output(two, lim, "saved");
-    size_t note = r2.shown.find("[lines ");
+    size_t note = r2.shown.find("[parts of 2 lines cut");
     CHECK(note != std::string::npos && r2.shown.find('b') < note && r2.shown.find('c') > note,
           "two huge lines: head from line 1, tail from line 2");
     std::cout << "[OK] huge lines keep both ends (1 MiB line, 2 x 40 KB, 10 x 30 KB)\n";
@@ -232,6 +232,16 @@ static bool utf8_never_split() {
     CHECK(r.truncated, "huge multibyte line truncated");
     CHECK(util::sanitize_utf8(r.shown) == r.shown, "huge multibyte cut is valid UTF-8");
     CHECK(r.shown.size() <= lim.max_bytes, "huge multibyte within the byte limit");
+    // A single line whose ASCII head needs no back-off cannot lend room to
+    // a suffix starting inside a four-byte character.
+    std::string mixed = std::string(8192, 'a');
+    for (int i = 0; i < 2048; ++i) mixed += "\xf0\x9f\x8c\x9f";
+    for (size_t bytes = 4096; bytes < 4112; ++bytes) {
+        r = truncate_tool_output(mixed, {100, bytes}, "saved");
+        CHECK(r.shown.size() <= bytes, "UTF-8 tail must fit at every alignment");
+        CHECK(util::sanitize_utf8(r.shown) == r.shown && r.shown.ends_with("\xf0\x9f\x8c\x9f"),
+              "tail starts at a boundary and keeps the end");
+    }
     std::cout << "[OK] cuts never split a UTF-8 character\n";
     return true;
 }
