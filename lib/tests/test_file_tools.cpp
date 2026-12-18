@@ -304,6 +304,52 @@ static bool read_offset_past_end() {
     return true;
 }
 
+// Regression: read used to load the whole file and stop at the 1 MiB
+// collection cap, so lines past that mark were unreachable and the total
+// was wrong. It streams now: an offset near the end of a >1 MiB file
+// returns those lines, and the reported total is the real line count.
+static bool read_streams_past_1mib() {
+    const std::string p = "/tmp/tft_read_big.log";
+    {
+        std::ofstream f(p, std::ios::binary);
+        TEST_REQUIRE(f.is_open(), "open big log");
+        // 30,000 lines of 50 bytes = 1.5 MB, each line identifiable.
+        for (int i = 1; i <= 30000; ++i) {
+            std::string line = "row" + std::to_string(i);
+            line += std::string(50 - line.size() - 1, '.') + "\n";
+            f << line;
+        }
+    }
+    struct stat st{};
+    TEST_REQUIRE(::stat(p.c_str(), &st) == 0 && st.st_size > 1024 * 1024, "file is over 1 MiB");
+
+    // Near the end: the last lines are reachable.
+    auto r = tool("read")->execute({{"path", p}, {"offset", 29990}}, ctx());
+    CHECK(r.success, r.error);
+    CHECK(r.output.find("29990\trow29990") == 0, "starts at the requested offset past 1 MiB: "
+          + r.output.substr(0, 40));
+    CHECK(r.output.find("30000\trow30000") != std::string::npos, "reaches the last line");
+    CHECK(r.output.find("continue with") == std::string::npos, "no continuation on the last page");
+    // An offset in the middle past the 1 MiB mark pages with the right total.
+    auto m = tool("read")->execute({{"path", p}, {"offset", 25000}, {"limit", 100}}, ctx());
+    CHECK(m.success, m.error);
+    CHECK(m.output.find("25000\trow25000") == 0, "mid-page starts at its offset");
+    CHECK(m.output.find("[showing lines 25000\xE2\x80\x93" "25099 of 30000; continue with offset=25100]")
+              != std::string::npos, "the total is the real line count, not the capped one: "
+          + m.output.substr(m.output.size() - 90));
+    // From the start, the byte limit binds first (50-byte lines x 2,000 is
+    // ~100 KB, over the 50 KiB page budget): the page is shorter than
+    // max_lines but the total is still the real count.
+    auto s = tool("read")->execute({{"path", p}}, ctx());
+    CHECK(s.success, s.error);
+    CHECK(s.output.size() <= 50 * 1024, "first page under the byte limit");
+    CHECK(s.output.find(" of 30000; continue with offset=") != std::string::npos,
+          "first page reports the full total: " + s.output.substr(s.output.size() - 70));
+    std::remove(p.c_str());
+    std::cout << "[OK] read streams past the 1 MiB mark (30,000 lines / 1.5 MB)\n";
+    return true;
+}
+
 // ============================================================
 // WriteTool
 // ============================================================
@@ -847,6 +893,7 @@ int main() {
     ok &= read_long_line_shortened();
     ok &= read_byte_limit();
     ok &= read_offset_past_end();
+    ok &= read_streams_past_1mib();
 
     std::cout << "\n-- write --\n";
     ok &= write_basic();

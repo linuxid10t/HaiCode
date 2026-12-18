@@ -141,15 +141,55 @@ static bool over_bytes_only() {
 }
 
 static bool single_huge_line() {
-    // One line larger than the whole budget: no line boundary exists, so the
-    // cut falls back to a UTF-8 boundary and the result still fits.
+    // One line larger than the whole budget: no line boundary exists, so
+    // the cut keeps a prefix AND a suffix of the line at UTF-8 boundaries,
+    // and the result still fits.
     std::string text(64 * 1024, 'x');
     ToolOutputLimits lim{2000, 4096};
     auto r = truncate_tool_output(text, lim, "saved");
     CHECK(r.truncated, "one huge line → truncated");
     CHECK(r.shown.size() <= lim.max_bytes, "shown within the byte limit");
     CHECK(r.shown.find("saved") != std::string::npos, "note present");
+    CHECK(r.shown.find("one line of") != std::string::npos, "note says one line was trimmed");
     std::cout << "[OK] single line over the whole budget\n";
+    return true;
+}
+
+// Regression: long lines were dropped WHOLE by the shrink loop (one side
+// emptied to nothing), so the start or the end of the output vanished and
+// the post-loop trim could never run. Each case must keep BOTH the first
+// and the last bytes of the input, stay within max_bytes, and be valid UTF-8.
+static bool huge_lines_keep_both_ends() {
+    struct Case { const char* name; std::string text; };
+    std::string one(1024 * 1024, 'a');
+    std::string two = std::string(40 * 1024, 'b') + "\n" + std::string(40 * 1024, 'c') + "\n";
+    std::string ten;
+    for (int i = 0; i < 10; ++i) ten += std::string(30 * 1024, 'd' + i) + "\n";
+    Case cases[] = {{"one 1 MiB line", one}, {"two 40 KB lines", two}, {"ten 30 KB lines", ten}};
+    const ToolOutputLimits lim{2000, 50 * 1024};
+    for (const auto& c : cases) {
+        auto r = truncate_tool_output(c.text, lim, "saved");
+        CHECK(r.truncated, std::string(c.name) + ": truncated");
+        CHECK(r.shown.size() <= lim.max_bytes, std::string(c.name) + ": within max_bytes, got "
+              + std::to_string(r.shown.size()));
+        CHECK(r.shown.size() > lim.max_bytes / 4, std::string(c.name) + ": substantial text kept, got "
+              + std::to_string(r.shown.size()));
+        // First and last bytes of the input are on the wire.
+        CHECK(r.shown.find(c.text.substr(0, 256)) == 0, std::string(c.name) + ": starts with the input's first bytes");
+        std::string last = c.text.substr(c.text.size() - 256);
+        CHECK(r.shown.size() >= last.size()
+                  && r.shown.compare(r.shown.size() - last.size(), last.size(), last) == 0,
+              std::string(c.name) + ": ends with the input's last bytes");
+        CHECK(util::sanitize_utf8(r.shown) == r.shown, std::string(c.name) + ": valid UTF-8");
+        CHECK(r.shown.find("saved") != std::string::npos, std::string(c.name) + ": note present");
+    }
+    // Two 40 KB lines: the first line's prefix is in the head and the
+    // second line's suffix in the tail — each line contributes.
+    auto r2 = truncate_tool_output(two, lim, "saved");
+    size_t note = r2.shown.find("[lines ");
+    CHECK(note != std::string::npos && r2.shown.find('b') < note && r2.shown.find('c') > note,
+          "two huge lines: head from line 1, tail from line 2");
+    std::cout << "[OK] huge lines keep both ends (1 MiB line, 2 x 40 KB, 10 x 30 KB)\n";
     return true;
 }
 
@@ -318,6 +358,7 @@ int main() {
     ok &= over_lines_only();
     ok &= over_bytes_only();
     ok &= single_huge_line();
+    ok &= huge_lines_keep_both_ends();
     ok &= both_ends_balanced_and_short_end_gets_room();
     ok &= utf8_never_split();
     ok &= note_reports_save_failure();

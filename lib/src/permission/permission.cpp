@@ -678,11 +678,18 @@ ToolResult ToolRegistry::execute(const std::string& name,
     // to failed results too — a failing command's output is what lets the
     // model recover. Stored as-is on the tool_result row, so the row renders
     // the same bytes on every later request (append-only history).
-    if (tool && tool->truncates_output() && !r.output.empty()) {
-        const ToolOutputLimits limits = tool_output_limits(ctx.config);
-        if (tool_output_exceeds(r.output, limits)) {
+    if (tool && tool->truncates_output()) {
+        // The engine stores a failed result as error + "\n" + output, so a
+        // failed result's error line rides ON TOP of the cut output. Budget
+        // for it up front: one line less of room keeps the STORED row within
+        // max_lines, and the cut note's range stays truthful.
+        ToolOutputLimits limits = tool_output_limits(ctx.config);
+        if (!r.success && !r.error.empty() && limits.max_lines > kToolOutputMinLines)
+            limits.max_lines -= 1;
+        std::string saved_note;   // where the full output went, for a note
+        bool output_cut = false;
+        if (!r.output.empty() && tool_output_exceeds(r.output, limits)) {
             std::string path, save_error;
-            std::string saved_note;
             // Call ids are provider-chosen; keep the file name to safe chars
             // so every result has a saveable stem.
             std::string stem = "tool_";
@@ -697,6 +704,19 @@ ToolResult ToolRegistry::execute(const std::string& name,
             }
             auto cut = truncate_tool_output(r.output, limits, saved_note);
             r.output = std::move(cut.shown);
+            output_cut = true;
+            r.output_limited = true;
+        }
+        // Safety net: `error` is a short message by contract (the engine
+        // stores error + "\n" + output), but a tool that puts its output
+        // there must not store a second, uncut copy next to the cut one.
+        // The full text is the saved file when the output was cut; the
+        // error's own text is the only thing not saved in that case.
+        if (tool_output_exceeds(r.error, limits)) {
+            std::string note = output_cut
+                ? "error text cut; " + saved_note
+                : "error text cut";
+            r.error = truncate_tool_output(r.error, limits, note).shown;
         }
     }
     return r;

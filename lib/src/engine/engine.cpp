@@ -1704,7 +1704,8 @@ bool SessionEngine::delete_session(const std::string& session_id,
     //    worker is joined). Other sessions' entries are untouched.
     {
         std::lock_guard<std::mutex> lock(mu_);
-        session_running_.erase(session_id);        session_modes_.erase(session_id);
+        session_running_.erase(session_id);
+        session_modes_.erase(session_id);
         session_providers_.erase(session_id);
         fallback_providers_.erase(session_id);
         session_stream_tokens_.erase(session_id);
@@ -2974,6 +2975,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                     else
                         saved_note = "full build output not saved: " + save_error;
                     build_out = truncate_tool_output(build_out, limits, saved_note).shown;
+                    result.output_limited = true;
                 }
 
                 if (bec == 124) {
@@ -2997,6 +2999,11 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
             nlohmann::json data;
             data["call_id"] = call.id;
             data["success"] = result.success;
+            // Rows written by the per-result cut are marked so the legacy
+            // backfill (backfill_tool_output) never re-cuts one when the
+            // limits are lowered later — the stored cut is final.
+            if (result.output_limited)
+                data["output_limited"] = true;
             if (result.success) {
                 nlohmann::json out_json = nlohmann::json::parse(result.output,
                                                                 nullptr, false);
@@ -3908,6 +3915,10 @@ void SessionEngine::backfill_tool_output(const AppConfig& conf,
             if (!data.is_object()) continue;
             // Already backfilled: stable from then on.
             if (data.contains("model_output")) continue;
+            // Written by the per-result cut: already limited when stored,
+            // so a lowered limit must not re-cut it (that would cost a cache
+            // miss and save an already-cut text as the "full" output).
+            if (data.value("output_limited", false)) continue;
             // Screenshot rows carry attachments that ride beside the text;
             // leave those alone (the text is a short summary anyway).
             if (data.contains("attachments")) continue;

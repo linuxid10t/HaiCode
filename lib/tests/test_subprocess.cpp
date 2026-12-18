@@ -176,10 +176,16 @@ static bool test_bash_tool_truncation_via_registry() {
             "dd if=/dev/zero bs=1024 count=200 2>/dev/null"}},
         ctx, gate);
     CHECK(result.success, "over-output bash must still succeed: " + result.error);
-    CHECK(result.output.find(" cut (") != std::string::npos
-              && result.output.find("full output") != std::string::npos,
+    // One huge line (the NUL bytes sanitize to U+FFFD, no newlines): the
+    // single-line note, with both a prefix and a suffix kept.
+    CHECK(result.output.find("one line of") != std::string::npos
+              && result.output.find("cut in the middle") != std::string::npos,
           "output must carry the cut note");
+    CHECK(result.output.find("full output") != std::string::npos,
+          "note says where the full output went");
     CHECK(result.output.size() <= 50 * 1024, "shown output is under the byte limit");
+    CHECK(result.output.size() > 40 * 1024, "a huge single line keeps both ends, got "
+          + std::to_string(result.output.size()));
     std::cout << "[OK] BashTool via registry: success + middle cut\n";
     return true;
 }
@@ -314,6 +320,132 @@ static bool test_json_tool_never_cut() {
     return true;
 }
 
+// Failed results must not carry a second, uncut copy of the output: the
+// engine stores error + "\n" + output, so a tool that put its output in
+// `error` stored up to 1 MiB uncut next to the cut copy (git and find did).
+// The stored text stays within the limits and the full text is saved once.
+static bool test_failed_result_error_is_short_and_cut() {
+    haicode::ToolRegistry registry;
+    haicode::register_builtin_tools(registry);
+    haicode::PermissionGate gate;
+    gate.set_rules({{"*", "*", haicode::PermissionEffect::Allow}});
+    const std::string sid = "sesfail_" + std::to_string(haicode::util::now_ms());
+
+    // git: a committed 5,000-line file, then every line changed, so
+    // `git diff --exit-code` exits 1 WITH the full 10,000-line diff.
+    const std::string repo = "/tmp/hc_subproc_git_fail_" + std::to_string(haicode::util::now_ms());
+    CHECK(::mkdir(repo.c_str(), 0755) == 0, "mkdir repo");
+    std::string setup = "cd '" + repo + "' && git init -q -b main && "
+        "i=1; while [ $i -le 5000 ]; do echo 'original line '$i; i=$((i+1)); done > big.txt && "
+        "git -c user.name=t -c user.email=t@t add . && "
+        "git -c user.name=t -c user.email=t@t commit -q -m init && "
+        "i=1; while [ $i -le 5000 ]; do echo 'changed line '$i; i=$((i+1)); done > big.txt";
+    CHECK(std::system(setup.c_str()) == 0, "git fixture");
+
+    haicode::ToolContext ctx;
+    ctx.working_dir = repo;
+    ctx.session_id = sid;
+    ctx.call_id = "call_git";
+    auto g = registry.execute("git",
+        {{"subcommand", "diff"}, {"args", nlohmann::json::array({"--exit-code"})}},
+        ctx, gate);
+    CHECK(!g.success, "git diff --exit-code fails on a changed tree");
+    CHECK(g.error == "git exited with code 1", "git error is a short message, got: " + g.error);
+    const auto limits = haicode::tool_output_limits(nullptr);
+    std::string stored = g.error + "\n" + g.output;
+    CHECK(!haicode::tool_output_exceeds(stored, limits),
+          "stored failed git result within the limits, got " + std::to_string(stored.size()));
+    CHECK(g.output.find("full output saved to ") != std::string::npos, "cut note names the saved file");
+    CHECK(g.output.find("diff --git") == 0, "diff starts with its header");
+    CHECK(g.output.find("-original line 1\n") != std::string::npos, "the first removed line is in the head");
+    {
+        const std::string last_added = "+changed line 5000\n";
+        CHECK(g.output.size() >= last_added.size()
+                  && g.output.compare(g.output.size() - last_added.size(),
+                                      last_added.size(), last_added) == 0,
+              "diff ends at the last added line (the errors are at the end)");
+    }
+    {
+        size_t p = g.output.find("full output saved to ");
+        std::string saved = g.output.substr(p + strlen("full output saved to "));
+        saved = saved.substr(0, saved.find(' '));
+        std::ifstream sf(saved, std::ios::binary);
+        CHECK(sf.is_open(), "saved file exists: " + saved);
+        std::stringstream ss;
+        ss << sf.rdbuf();
+        CHECK(haicode::count_lines(ss.str()) >= 10000, "saved file holds the complete diff");
+    }
+
+    // find: a missing start path makes find exit nonzero with a short
+    // error and no listing, which does not exercise "big output + failure"
+    // (the tool takes a single start path). The mechanism — output that a
+    // tool puts in `error` — is covered directly by the registry safety net
+    // below with a stub tool, which is deterministic for any user.
+    {
+        const std::string tree = "/tmp/hc_subproc_find_fail_" + std::to_string(haicode::util::now_ms());
+        CHECK(::mkdir(tree.c_str(), 0755) == 0, "mkdir tree");
+        std::string mk = "i=1; while [ $i -le 5000 ]; do touch '" + tree + "/f'$i'.txt'; i=$((i+1)); done";
+        CHECK(std::system(mk.c_str()) == 0, "find fixture");
+        ctx.call_id = "call_find";
+        auto ok_find = registry.execute("find", {{"path", tree}, {"name", "*.txt"}}, ctx, gate);
+        CHECK(ok_find.success, "a clean find succeeds");
+        CHECK(ok_find.error.empty(), "a successful find has no error text");
+        CHECK(!haicode::tool_output_exceeds(ok_find.error + "\n" + ok_find.output,
+                                            haicode::tool_output_limits(nullptr)),
+              "successful 5,000-file find is within the limits");
+        auto bad_find = registry.execute("find",
+            {{"path", tree + "/does-not-exist"}, {"name", "*.txt"}}, ctx, gate);
+        CHECK(!bad_find.success, "find on a missing path fails");
+        CHECK(bad_find.error.find("find error") != std::string::npos
+                  && bad_find.error.find("f1.txt") == std::string::npos,
+              "find failure is a short message, not the output: " + bad_find.error);
+        std::string cleanup_tree = "rm -rf '" + tree + "'";
+        (void)std::system(cleanup_tree.c_str());
+    }
+
+    // The registry safety net: a tool that puts a huge text in `error` (the
+    // old git/find pattern) gets it cut too, so the stored error + output
+    // can never exceed the limits, and the note points at the saved file.
+    {
+        class ErrorFloodTool : public haicode::Tool {
+        public:
+            std::string name() const override { return "errorflood"; }
+            bool truncates_output() const override { return true; }
+            std::string description() const override { return "floods error"; }
+            nlohmann::json input_schema() const override { return nlohmann::json::object(); }
+            std::string required_permission() const override { return "errorflood"; }
+            haicode::ToolResult execute(const nlohmann::json&,
+                                        const haicode::ToolContext&) override {
+                std::string big;
+                for (int i = 1; i <= 5000; ++i) big += "diag line " + std::to_string(i) + "\n";
+                return {false, "short output", big};
+            }        };
+        haicode::ToolRegistry reg2;
+        reg2.register_tool(std::make_shared<ErrorFloodTool>());
+        haicode::PermissionGate gate2;
+        gate2.set_rules({{"*", "*", haicode::PermissionEffect::Allow}});
+        haicode::ToolContext c2;
+        c2.working_dir = "/tmp";
+        c2.session_id = sid;
+        c2.call_id = "call_err";
+        auto e = reg2.execute("errorflood", nlohmann::json::object(), c2, gate2);
+        CHECK(!e.success, "the failing stub fails");
+        CHECK(e.output == "short output", "output untouched");
+        CHECK(e.error.find("diag line 1\n") == 0, "error keeps its start");
+        CHECK(e.error.rfind("diag line 5000\n") == e.error.size() - 15, "error keeps its end");
+        CHECK(!haicode::tool_output_exceeds(e.error, haicode::tool_output_limits(nullptr)),
+              "error text within the limits, got " + std::to_string(e.error.size()));
+        CHECK(e.error.find("error text cut") != std::string::npos, "error carries its own cut note");
+    }
+
+    std::string rm = haicode::remove_tool_output_dir(sid);
+    CHECK(rm.empty(), "cleanup: " + rm);
+    std::string cleanup = "rm -rf '" + repo + "'";
+    (void)std::system(cleanup.c_str());
+    std::cout << "[OK] failed results: short error, cut output, saved once; error safety net\n";
+    return true;
+}
+
 int main() {
     std::cout << "=== run_subprocess: cancellable subprocess runner ===\n\n";
     // Saved tool output goes under a scratch root: the real user data
@@ -324,6 +456,7 @@ int main() {
     haicode::set_tool_output_dir_for_testing(root_buf);
 
     bool ok = true;
+    ok &= test_failed_result_error_is_short_and_cut();
     ok &= test_interrupt_preset();
     ok &= test_interrupt_midrun();
     ok &= test_orphan_returns_promptly();

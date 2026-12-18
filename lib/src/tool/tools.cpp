@@ -376,56 +376,61 @@ public:
             return {false, "", "Binary file, cannot display: " + path};
         }
 
-        // Read the whole file (bounded): the continuation note needs the
-        // total line count, which is only known after the last line.
-        std::string content;
+        // STREAM the file in one pass; memory stays bounded by the page,
+        // never the file (a multi-MiB log or generated source used to be
+        // read whole, and offsets past the first 1 MiB were unreachable).
+        // Lines before `offset` are skipped; the page is kept under
+        // `limit`, the page byte budget, and the per-line cap; the rest is
+        // only counted, for the continuation note's total.
+        const size_t page_budget = limits.max_bytes > 256
+            ? limits.max_bytes - 256 : limits.max_bytes / 2;
+        std::string output;
+        int lineno = 0;        // current line, 1-based
+        int printed = 0;
+        int last = offset - 1;
+        bool page_full = false;
+        const size_t keep = kReadMaxLineChars;
+
+        // Read one line: its first `keep` bytes in `line`, its full byte
+        // length in `len`. Returns false at EOF with nothing read.
+        auto read_line = [&](std::string& line, size_t& len) -> bool {
+            line.clear();
+            len = 0;
+            int c = fgetc(f);
+            if (c == EOF) return false;
+            for (; c != EOF && c != '\n'; c = fgetc(f)) {
+                ++len;
+                if (line.size() < keep) line += static_cast<char>(c);
+            }
+            return true;
+        };
         {
-            char buf[65536];
-            size_t n;
-            while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
-                content.append(buf, n);
-                if (content.size() > kToolCollectCap) {
-                    content.resize(kToolCollectCap);
-                    break;
+            std::string line;
+            size_t len = 0;
+            while (read_line(line, len)) {
+                ++lineno;
+                if (lineno < offset || page_full) continue;
+                std::string shown = line;
+                if (len > keep)
+                    shown += " [" + std::to_string(len - shown.size())
+                          + " more characters on this line]";
+                std::string rendered = std::to_string(lineno) + "\t" + shown + "\n";
+                if (printed > 0 && output.size() + rendered.size() > page_budget) {
+                    // This line starts the next page; it still counts.
+                    page_full = true;
+                    continue;
                 }
+                output += rendered;
+                ++printed;
+                last = lineno;
+                if (printed >= limit) page_full = true;
             }
         }
         fclose(f);
-
-        // Split into lines (a trailing newline does not start a new one).
-        std::vector<std::string> lines;
-        {
-            size_t start = 0;
-            while (start < content.size()) {
-                size_t nl = content.find('\n', start);
-                if (nl == std::string::npos) { lines.push_back(content.substr(start)); break; }
-                lines.push_back(content.substr(start, nl - start));
-                start = nl + 1;
-            }
-        }
-        const int total = static_cast<int>(lines.size());
-        const int first = std::min(offset, total + 1);
-        // Leave room for the continuation note under the byte limit.
-        const size_t page_budget = limits.max_bytes > 256 ? limits.max_bytes - 256 : limits.max_bytes / 2;
-        std::string output;
-        int printed = 0;
-        int last = first - 1;
-        for (int ln = first; ln <= total && printed < limit; ++ln) {
-            std::string line = lines[ln - 1];
-            if (line.size() > kReadMaxLineChars) {
-                size_t keep = util::truncate_utf8(line, kReadMaxLineChars).size();
-                line = line.substr(0, keep)
-                     + " [" + std::to_string(line.size() - keep) + " more characters on this line]";
-            }
-            std::string rendered = std::to_string(ln) + "\t" + line + "\n";
-            if (printed > 0 && output.size() + rendered.size() > page_budget) break;
-            output += rendered;
-            ++printed;
-            last = ln;
-        }
+        const int total = lineno;
         if (printed > 0 && last < total) {
             if (!output.empty() && output.back() != '\n') output += '\n';
-            output += "[showing lines " + std::to_string(first) + "\xE2\x80\x93"
+            output += "[showing lines " + std::to_string(offset) + "\xE2\x80\x93"
                     + std::to_string(last) + " of " + std::to_string(total)
                     + "; continue with offset=" + std::to_string(last + 1) + "]\n";
         }
@@ -1562,7 +1567,7 @@ public:
         if (r.timed_out || r.interrupted)
             return {false, "", r.timed_out ? "diff timed out" : "diff interrupted"};
         if (r.exit_code == 2)
-            return {false, "", "diff error: " + r.output};
+            return {false, r.output, "diff error (exit 2)"};
         std::string output = r.output;
         mark_collected_cut(output, r.truncated);
 
@@ -1697,7 +1702,12 @@ public:
         if (exit_code != 0 && output.empty())
             return {false, "", "git exited with code " + std::to_string(exit_code)};
 
-        return {exit_code == 0, output, exit_code == 0 ? "" : output};
+        // Diagnostics ride in `output` ONLY. The engine stores a failed
+        // result as error + "\n" + output, so duplicating the text in
+        // `error` would store the (up to 1 MiB) output twice and bypass the
+        // registry's per-result cut, which trims `output` alone.
+        return {exit_code == 0, output,
+                exit_code == 0 ? "" : "git exited with code " + std::to_string(exit_code)};
     }
 };
 
@@ -1761,11 +1771,13 @@ public:
                                                         {}, kToolCollectCap);
 
         if (r.timed_out || r.interrupted || r.exit_code != 0) {
+            // Diagnostics in `output` only (see GitTool): the engine stores
+            // error + "\n" + output, and only `output` is cut per-result.
             mark_collected_cut(r.output, r.truncated);
-            return {false, "",
+            return {false, r.output,
                     r.timed_out ? "find timed out"
                     : r.interrupted ? "find interrupted"
-                    : "find error: " + r.output};
+                    : "find error (exit " + std::to_string(r.exit_code) + ")"};
         }
         std::string output = r.output;
         mark_collected_cut(output, r.truncated);

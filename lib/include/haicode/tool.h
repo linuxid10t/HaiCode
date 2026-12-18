@@ -39,6 +39,11 @@ struct ToolResult {
     std::string output;
     std::string error;
     bool denied  = false;  // true when stopped by PermissionGate (not an execution error)
+    // Set by ToolRegistry::execute when it cut `output` to the per-result
+    // limits (tool_output.h). The engine records it on the stored row so the
+    // legacy backfill never re-cuts a result the new path already limited.
+    // Keep LAST: the four fields above are brace-initialized positionally.
+    bool output_limited = false;
 };
 
 class Tool {

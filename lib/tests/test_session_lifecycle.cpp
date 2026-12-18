@@ -24,6 +24,15 @@ static void wait_idle(SessionEngine& engine, const std::string& sid) {
     TEST_REQUIRE(!engine.is_running(sid), "bounded worker completion");
 }
 
+// True when `prefix` is an element-wise prefix of `full` — the append-only
+// property the prompt cache depends on (same helper as test_tool_safety).
+static bool is_prefix(const std::vector<json>& prefix, const std::vector<json>& full) {
+    if (prefix.size() > full.size()) return false;
+    for (size_t i = 0; i < prefix.size(); ++i)
+        if (prefix[i] != full[i]) return false;
+    return true;
+}
+
 struct Gate {
     std::mutex m;
     std::condition_variable cv;
@@ -744,11 +753,11 @@ static void test_legacy_tool_output_backfill() {
             TEST_REQUIRE(found, "the legacy tool_result is on the wire");
         }
 
-        // Second turn: the backfilled row renders identically. (The raw
-        // request is not a byte prefix of the next turn's: the assistant
-        // reply that ends this turn is inserted before the next prompt.
-        // The append-only invariant for the ROW is that its rendered
-        // tool_result bytes are the same in both requests.)
+        // Second turn: the backfilled row renders identically. Turn 2's
+        // messages are turn 1's plus this turn's assistant reply plus the
+        // new prompt, all appended at the END — so turn 1's whole message
+        // array must be an element-wise prefix of turn 2's (the append-only
+        // property the prompt cache depends on), and the row is untouched.
         auto rendered_tool_result = [](const std::string& dumped) -> std::string {
             auto arr = json::parse(dumped, nullptr, false);
             for (const auto& m : arr) {
@@ -774,6 +783,13 @@ static void test_legacy_tool_output_backfill() {
             TEST_REQUIRE(r1 == model_output, "and equal the stored model_output");
             TEST_REQUIRE(r2.find("legacy line 2500\n") == std::string::npos,
                 "the original middle never reaches the wire on turn 2");
+            // Cross-turn: turn 1's messages are a prefix of turn 2's.
+            auto t1 = json::parse(capture->requests[0], nullptr, false);
+            auto t2 = json::parse(capture->requests[1], nullptr, false);
+            TEST_REQUIRE(t1.is_array() && t2.is_array() && t1.size() < t2.size(),
+                "turn 2 carries more messages than turn 1");
+            TEST_REQUIRE(is_prefix(t1.get<std::vector<json>>(), t2.get<std::vector<json>>()),
+                "turn 1's messages are an exact prefix of turn 2's (append-only)");
         }
         rows = fx.store.load_messages(sid);
         TEST_REQUIRE(rows[legacy_seq - 1].data_json == data_before, "row untouched on turn 2");
@@ -783,6 +799,133 @@ static void test_legacy_tool_output_backfill() {
     std::string cleanup = "rm -rf '" + std::string(root_buf) + "'";
     (void)std::system(cleanup.c_str());
     std::puts("[OK] legacy tool output backfilled once, output untouched, prefix stable");
+}
+
+// Lowering the limit later must NOT re-cut a result the new path already
+// limited when it was stored: such rows carry output_limited, the backfill
+// skips them, so the row's data_json is unchanged and the earlier turn's
+// messages are an exact prefix of the later turn's (no cache miss, and no
+// "legacy" file holding an already-cut text).
+static void test_lowered_limit_never_recuts_new_rows() {
+    ScratchToolOutputRoot scratch;
+    Fixture fx;
+    // A provider that runs one big bash command, then ends the turn.
+    class BashOnceProvider : public Provider {
+    public:
+        std::string id() const override { return "bashonce"; }
+        void cancel(const std::string& = "") override {}
+        std::vector<std::string> list_models(std::string&) override { return {"b-model"}; }
+        int get_model_context(const std::string&) const override { return 0; }
+        std::mutex mu;
+        std::vector<std::string> requests;
+        void stream(const LLMRequest& req, StreamCallbacks cb,
+                    const std::string& = "") override {
+            {
+                std::lock_guard<std::mutex> lock(mu);
+                nlohmann::json arr = nlohmann::json::array();
+                for (const auto& m : req.messages) arr.push_back(m);
+                requests.push_back(arr.dump());
+            }
+            // After a tool result arrives (the last message carries one), end.
+            if (!req.messages.empty()) {
+                const auto& tail = req.messages.back();
+                bool after_tool = tail.value("role", "") == "user"
+                    && tail.contains("content") && tail["content"].is_array()
+                    && !tail["content"].empty()
+                    && tail["content"][0].value("type", "") == "tool_result";
+                if (after_tool) {
+                    cb.on_text_delta("t", "done");
+                    cb.on_finish(FinishReason::EndTurn, {}, {});
+                    return;
+                }
+            }
+            ToolCall tc;
+            tc.id = "call_big";
+            tc.name = "bash";
+            tc.input = {{"command", "i=1; while [ $i -le 5000 ]; do echo line $i; i=$((i+1)); done"},
+                        {"timeout", 60}};
+            cb.on_finish(FinishReason::ToolUse, {}, {tc});
+        }
+    };
+    auto provider = std::make_shared<BashOnceProvider>();
+    ProviderRegistry registry;
+    registry.register_provider(provider);
+    ToolRegistry tools;
+    register_builtin_tools(tools);
+    PermissionGate gate;
+    gate.set_rules({{"*", "*", PermissionEffect::Allow}});
+    SessionEventBus bus;
+    AppConfig config;
+    config.default_mode = "build";
+    config.autoname_sessions = false;
+    {
+        SessionEngine engine(fx.store, registry, tools, gate, bus, config);
+        std::string sid = engine.create_session("/tmp", "build", "b-model", "bashonce");
+        TEST_REQUIRE(!sid.empty(), "session created");
+        engine.submit_prompt(sid, "run it");
+        TEST_REQUIRE(wait_turn_done(engine, sid), "turn 1 completes");
+        engine.shutdown();
+
+        auto rows = fx.store.load_messages(sid);
+        int cut_seq = -1;
+        std::string cut_data;
+        for (const auto& r : rows) {
+            auto d = json::parse(r.data_json, nullptr, false);
+            if (r.type == "tool_result" && d.value("call_id", "") == "call_big") {
+                cut_seq = r.seq;
+                cut_data = r.data_json;
+                TEST_REQUIRE(d.value("output_limited", false), "the cut row is marked output_limited");
+                TEST_REQUIRE(!d.contains("model_output"), "a new-path row has no model_output");
+                std::string out = d.value("output", "");
+                TEST_REQUIRE(count_lines(out) <= 2000 && out.find("[lines ") != std::string::npos,
+                    "the row holds the cut text");
+            }
+        }
+        TEST_REQUIRE(cut_seq > 0, "the big bash result row exists");
+
+        // Lower the byte limit far below the stored cut, then run another
+        // turn on a second engine sharing the store (the engine freezes its
+        // config at construction): the row must be left alone.
+        AppConfig tight;
+        tight.default_mode = "build";
+        tight.autoname_sessions = false;
+        tight.tool_output_max_bytes = 4096;
+        {
+            SessionEngine engine2(fx.store, registry, tools, gate, bus, tight);
+            engine2.submit_prompt(sid, "again");
+            TEST_REQUIRE(wait_turn_done(engine2, sid), "turn 2 completes");
+            engine2.shutdown();
+        }
+        rows = fx.store.load_messages(sid);
+        for (const auto& r : rows) {
+            if (r.seq == cut_seq)
+                TEST_REQUIRE(r.data_json == cut_data,
+                    "a lowered limit never re-cuts a row the new path already limited");
+            auto d = json::parse(r.data_json, nullptr, false);
+            (void)d;
+        }
+        bool legacy_written = false;
+        for (const auto& r : rows) {
+            auto d = json::parse(r.data_json, nullptr, false);
+            if (d.contains("full_output_path")
+                    && d.value("full_output_path", "").find("legacy_") != std::string::npos)
+                legacy_written = true;
+        }
+        TEST_REQUIRE(!legacy_written, "no legacy file was written for a new-path row");
+        // And the earlier turn's messages are still an exact prefix of the
+        // later's: turn 1's first request vs turn 2's first request.
+        {
+            std::lock_guard<std::mutex> lock(provider->mu);
+            TEST_REQUIRE(provider->requests.size() >= 3, "requests from both turns captured");
+            auto t1 = json::parse(provider->requests[0], nullptr, false);
+            auto t2 = json::parse(provider->requests[2], nullptr, false);
+            TEST_REQUIRE(t1.is_array() && t2.is_array(), "message arrays parse");
+            TEST_REQUIRE(is_prefix(t1.get<std::vector<json>>(), t2.get<std::vector<json>>()),
+                "turn 1's messages are an exact prefix of turn 2's after lowering the limit");
+        }
+        (void)remove_tool_output_dir(sid);
+    }
+    std::puts("[OK] lowered limit never re-cuts a new-path row; prefix stable");
 }
 
 // A failed save leaves the row unchanged (no model_output, output intact)
@@ -840,6 +983,7 @@ int main() {
     test_delete_idle();
     test_tool_output_orphan_sweep();
     test_legacy_tool_output_backfill();
+    test_lowered_limit_never_recuts_new_rows();
     test_legacy_backfill_save_failure_leaves_row();
     test_delete_running_parked_tool();
     test_delete_parked_approval();
