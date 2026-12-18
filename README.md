@@ -203,7 +203,7 @@ See [docs/sessions.md](docs/sessions.md) for more.
 - Your API keys and settings are stored in `~/config/settings/haicode/`,
   readable only by you. Your sessions are stored there too, in `sessions.db`.
   To back them up, see
-  [docs/sessions.md](docs/sessions.md#backing-up-and-restoring-sessionsdb).
+  [docs/sessions.md](docs/sessions.md#backing-up-and-restoring-sessions).
 - Once a day, HaiCode downloads a list of model prices and limits from
   models.dev. You can switch this off; see
   [docs/configuration.md](docs/configuration.md#modelsdev-catalog).

@@ -1,303 +1,268 @@
 # Sessions
 
-How a session behaves over time: context growth, queueing, images, deletion, and
-the storage housekeeping that runs around it.
+A session is one conversation with HaiCode, about one task. Each session keeps
+its own messages, project folder, mode, model, todo list, and approvals, and
+everything is saved as you go. You can have as many sessions as you like, and
+several can work at the same time.
 
-## Sessions and modes
+## Starting a session
 
-A session owns one conversation, its todo list, its permission grants, and its
-own foreground prompt queue. New sessions start in `default_mode`
-(`"plan"` unless overridden) and can switch modes at any time. Mode is the
-highest authority in the permission gate — see
-[Permissions](permissions.md#mode-sits-above-every-layer).
+Click **New Session** in the toolbar, or choose **File → New Session**. A new
+session starts with the folder, provider, and model of the session you're in,
+and in the mode chosen under **New Session Work Mode** in **Settings → Preferences →
+General** (Plan, unless you've changed it). A session started while you're in
+Chat mode starts in Chat.
 
-New sessions start with an empty title and are named automatically; see
-[Session autonaming](#session-autonaming).
+Each session remembers its own settings. Changing the mode, provider, model, or
+folder in one session doesn't change any other.
 
-## Changing the working directory
+## Choosing the project folder
 
-The directory picker moves only the session that opened it. If that session is
-running, HaiCode asks before interrupting it and discarding its queued prompts.
-Cancel leaves the session unchanged. Other sessions keep running without
-interruption. An accepted move clears temporary permission grants for the moved
-session, but keeps its permission toggles.
+The button in the toolbar showing a folder name is the session's project
+folder: the files HaiCode works on. Click it to pick another.
 
-A turn still winding down uses its original directory and project configuration.
-The next turn uses the new project. [Settings and provider saves](configuration.md#providers)
-apply live. A provider edit or removal only prompts to interrupt running
-sessions using that provider, and accepting discards only their queued prompts.
-Other sessions keep running. A session still set to a removed provider reports
-that no provider is available at its next turn; select another provider to continue.
+If the session is busy when you pick a new folder, HaiCode asks before
+stopping it. Choosing a folder also removes any **Allow This Target for This
+Session** approvals the session had, since they were given for the old
+project. The **Permissions** menu choices stay as they are.
 
-## Auto-compaction (checkpoint-based)
+In Chat mode the folder button is hidden, because Chat never touches your
+files.
 
-Long sessions grow toward the model's context window. When the input-token usage
-reported by the previous step reaches a configurable fraction of the window,
-HaiCode summarizes the older portion of the conversation into a checkpoint and
-assembles future requests from the checkpoint block plus the retained tail, so
-the loop keeps going instead of dying on a context-overflow rejection. The
-current user turn is always kept intact.
+## While HaiCode works
 
-Compaction **never deletes messages**: the full conversation stays in the
-`session_message` table, and a `compaction_checkpoint` row records the
-`through_seq` boundary. Context assembly slices `seq > through_seq` and prepends
-the rendered checkpoint block (`SessionEngine::load_context_messages`,
-`lib/src/compaction/compaction.cpp`). A manual **Compact** action uses the same
-path.
+You don't have to wait for HaiCode to finish before typing again. A message
+you send while it's busy waits its turn and runs as soon as the current one is
+done. The status line shows how many are waiting, for example
+`(+2 queued)`.
 
-Summaries are generated **inline** whenever possible — the conversation's own
-next request plus a summarization instruction at the tail — so the provider's
-prompt cache covers the whole history; a failed or invalid inline attempt gets one
-corrective retry, then falls back to the standalone summarizer.
+**Interrupt** stops the current reply, and also cancels any messages that were
+waiting, since they were written for the work you just stopped. HaiCode says
+how many it cancelled. A message you send after interrupting runs as usual.
 
-```json
-{
-  "auto_compact": true,
-  "auto_compact_threshold": 0.80,
-  "compaction_buffer": 8192,
-  "compaction_recent_context": 10240,
-  "compaction_summary_max_tokens": 4096
-}
-```
+Other sessions carry on while you work in one. A session that is busy shows a
+small spinner beside its name in the sidebar. You can switch to it at any time
+and watch the reply as it's written.
 
-| Key | Default | Meaning |
-|-----|---------|---------|
-| `auto_compact` | `true` | Master switch. |
-| `auto_compact_threshold` | `0.80` | Fraction (0.0–1.0) of the window at which compaction triggers. |
-| `compaction_buffer` | `8192` | Safety margin held back from the window when computing the trigger. |
-| `compaction_recent_context` | `10240` | Token budget for the retained recent tail (half of it is kept verbatim after a checkpoint, since the summary covers the rest). |
-| `compaction_summary_max_tokens` | `4096` | Output cap for the summarizer, and the validation budget its reply must fit. |
+If you quit while sessions are busy, HaiCode asks first. Quitting stops them;
+the conversation so far is kept.
 
-Compaction is **disabled when the model's context window is unknown**
-(`window == 0`), since the threshold cannot be sized safely. Set the window in
-**Settings → Model Database…** (or via the top-level `"models"` object, e.g.
-`"models": {"my-local-model": 131072}`) to enable compaction for models HaiCode
-doesn't recognize.
+### Trying again
 
-After each compaction, a collapsible `[context compacted]` transcript entry shows
-the checkpoint summary in the chat scrollback (click to toggle in the GUI). It is
-rendered from the checkpoint table, never stored as a message, so the model's
-context is unaffected. The context-size indicator in the status area also drops
-immediately to a post-compaction estimate (checkpoint block + retained tail)
-instead of waiting for the next model response to report fresh usage.
+Type `/retry` on its own and press Enter to throw away HaiCode's last reply
+and have it answer your last message again. Anything you attached to that
+message, or a skill you used with it, is used again too. `/retry` works only
+when the session isn't busy.
 
-## Prompts while running
+## Reading the status line
 
-You can submit another prompt while a session is streaming, executing a tool,
-waiting for approval, or compacting. It queues for that session and runs as its
-own turn in FIFO order once the current tool exchange is complete. Attachment
-payloads and slash-skill content are captured when you submit, not when the
-queued turn eventually starts. The status strip shows the queued count without
-resetting the active turn's counters or todos.
+The line under the toolbar shows what the session is doing and what it costs:
 
-Interrupt stops the current turn; queued prompts then start with fresh
-interruption state. Closing the engine discards queued prompts rather than
-restarting work. Each session has an independent foreground queue.
+- **The mode and state**, such as `[BUILD]` and `thinking…`, `streaming…`,
+  `running tool: bash`, `building…`, or `idle`.
+- **`last turn:`** and **`session:`** show how much text went to the model (↑)
+  and came back (↓), in tokens, for your last message and for the whole
+  session, followed by the cost. A cost starting with `~` is an estimate while
+  a reply is still being written.
+- **`(N% cached)`** appears for providers that reuse earlier parts of the
+  conversation at a lower price. It shows how much of what was sent was
+  reused. A sudden drop to 0% means something changed the start of the
+  conversation, such as switching mode or turning skills on or off.
+- **`context:`** shows how full the model's memory for this conversation is,
+  for example `context: 42.0k / 200.0k (21%)`. See
+  [Long sessions](#long-sessions).
 
-## `/retry`
+Tokens are pieces of words: 1,000 tokens is roughly 750 English words. Costs
+are worked out from published prices and may differ slightly from your bill.
 
-Typing `/retry` (exact match) in the input deletes the last turn's assistant
-output and re-runs the agentic loop on the stored prompt — attachments and skill
-invocations included, since they ride the stored prompt row. It is refused while
-a turn is streaming, and never stored as a prompt or matched against skills. Any
-compaction checkpoint created inside the retried turn is dropped, because its
-boundary would otherwise hide the re-run's rows.
+## Long sessions
 
-## Images
+A model can only keep a certain amount of conversation in mind at once (its
+*context window*). When a session gets close to that limit, HaiCode
+*condenses* it: it has the model write a summary of the older part, then
+carries on from the summary and the most recent messages. The status line
+shows `compacting context…` while this happens, and the conversation shows a
+`[context compacted]` line afterwards. Click it to read the summary.
 
-Image attachments are limited to **4 MiB** each, including programmatically
-supplied payloads. Unavailable or oversized images are recorded explicitly
-instead of silently disappearing. Raw user images and screenshots are sent only
-for the current and immediately preceding user turn; older images become text
-placeholders or available descriptions. Persisted image bytes remain unchanged,
-and expired images are never backfilled.
+To condense a session yourself, click **Compact** next to the status line.
 
-Text-only models receive descriptions from your configured vision fallback
-(`vision_fallback`, see [Configuration](configuration.md#images-and-vision)), or
-placeholders when no description is available — even after compaction. Failed
-description attempts are remembered across steps and reopening; interrupt cancels
-fallback requests too, and cancelled attempts can be retried.
+Condensing never deletes anything. Your full conversation stays saved: you can
+scroll back through it and export it. Only what the model is sent gets
+shorter.
 
-## Tool-exchange integrity
+HaiCode can only condense automatically when it knows how big the model's
+context window is. If the status line shows `context: — / …` with no limit,
+or no context reading at all, add the model in **Settings → Model Database…**
+(see [Configuration](configuration.md#model-database)). **Compact** works
+either way.
 
-Every assistant tool batch is stored with a result for every call — including an
-explicit failed result for calls skipped after a denial, a plan proposal, or an
-interruption. Context assembly groups each batch's responses into one user message
-and marks failures, and repairs missing or orphaned results in older histories
-without changing stored messages.
+These settings in your settings file control condensing. You rarely need to
+change them:
+
+| Setting | Default | What it does |
+|---------|---------|--------------|
+| `auto_compact` | `true` | `false` turns automatic condensing off. **Compact** still works. |
+| `auto_compact_threshold` | `0.80` | How full the context window gets (0.0–1.0) before condensing starts. |
+| `compaction_buffer` | `8192` | Tokens always kept free for the model's reply. |
+| `compaction_recent_context` | `10240` | Roughly how much recent conversation, in tokens, is kept besides the summary. |
+| `compaction_summary_max_tokens` | `4096` | The longest a summary can be, in tokens. |
+
+## Attaching files and images
+
+Click **+** beside the prompt box to attach files to your message. Text files
+are added as text. Images can be up to 4 MiB each; if an image is too big or
+can't be read, the conversation says so instead of dropping it silently.
+
+To keep requests small, the model sees the actual images only from your latest
+two messages. Older images are replaced by a short note, or by a description
+if one was made.
+
+Models that can't look at images get a short note in place of each image. If
+you've set a **Vision fallback** model (see
+[Configuration](configuration.md#images-and-vision)), they get a written
+description of the image instead. Each image is described once, and the
+description is kept.
+
+## Session settings
+
+The **Inference** tab in the sidebar changes how the model answers in the
+current session. Leave a field empty to use the default, then click
+**Apply**.
+
+- **Max tokens**: the longest a single reply can be.
+- **Temperature** and **Top p**: how varied the model's wording is. Lower
+  values are more predictable. Some models ignore these.
+- **Max steps**: how many steps (a reply, a command, a file read) HaiCode can
+  take for one message before it stops. The default is 50. Each time it
+  finishes an item on its todo list, it gets the full number of steps again,
+  so a long task can keep going while it's making progress. It always stops
+  at four times the number, so it can't run forever.
+
+The menu above **Send** sets how hard the model thinks before answering, for
+models that support it: **Default**, **Off**, or **Low** to **Max**. Higher
+levels can give better answers to hard problems, but are slower and cost more.
+The choice applies to the current session straight away.
 
 ## Finding sessions
 
-The Sessions tab lists **every** stored session — there is no cap — split into
-sections so a long history stays navigable:
+The **Sessions** tab in the sidebar lists every session you've kept, newest
+first. Under each name you see its project folder and when it was last
+changed. Hover over a session to see the full folder path. A session that has
+only ever been used in Chat mode says *Chat only — no project directory*
+instead.
 
-- **Group: Day** (the default) sections are *Today*, *Yesterday*, *This week*,
-  *This month*, and *Older*, by the session's last-modified time in your local
-  calendar (weeks start on Monday). The section order follows the newest session
-  in each, so today's work is always at the top.
-- **Group: Project** gives one section per project directory, newest project
-  first. Chat-only sessions that never touched a directory sit under *No project
-  directory*.
+**Group** sorts the list into sections:
 
-Section headers are not selectable: clicking one leaves the current selection
-alone, and the arrow keys step over them. The grouping choice is remembered across
-launches (the `session_grouping` key in `config.json`). Under **Settings →
-Preferences → General → On startup**, choose **Resume last session** (default)
-or **Start a new session**. If the session to resume is no longer available,
-HaiCode opens the most recently modified session, or starts a new one if there
-are none. Changes take effect the next time HaiCode launches. The choice is
-stored in the global config (`"startup_session": "new"` opts out of Resume).
+- **Day** (the default): *Today*, *Yesterday*, *This week*, *This month*, and
+  *Older*. Weeks start on Monday.
+- **Project**: one section per project folder, with Chat-only sessions under
+  *No project directory*.
 
-The **Search** box above the list filters as you type, matching a
-case-insensitive substring of the title, the project directory, or the session
-id. An empty box shows everything. Filtering never re-reads the database, so it
-stays responsive with hundreds of sessions. The active session stays open
-when its row is filtered out.
+The **Search** box filters the list as you type. It matches any part of a
+session's name, its folder, or its ID, ignoring upper and lower case.
 
-Sidebar headers and blank space have no **Delete Session** menu. Right-click
-an actual session row to delete that session, including in a filtered list.
+When HaiCode starts, it reopens the session you had open last. To start with
+a new session instead, set **On startup** in **Settings → Preferences →
+General**.
 
-Rows and sections re-sort by last-modified time as you work. The sidebar
-checks about every five seconds and rebuilds only when the visible layout
-changes, keeping the selected session and scroll position when possible. Day
-sections also update after local midnight, even if no sessions were modified.
+### Session names
 
-## Deleting a session
+New sessions name themselves. As soon as you send your first message, the
+session takes its name from the start of it. The model then suggests a better
+name, and looks at it again every five messages in case the conversation has
+moved on. Naming happens in the background and never holds up your work.
 
-Deleting a session asks for confirmation first (a running session is interrupted
-as part of deletion). The engine retires the session — refusing new prompts,
-discarding queued ones, cancelling open approvals and questions — waits for its
-work to fully stop, and only then removes the conversation, todos, and history. If
-the database delete fails, the session stays usable and the error is shown. Other
-sessions, including their permission grants, are untouched.
+To turn this off, add these settings to your settings file:
 
-**File → Cleanup** offers three bulk deletion choices:
+| Setting | Default | What it does |
+|---------|---------|--------------|
+| `autoname_sessions` | `true` | `false` turns automatic names off. Sessions stay unnamed. |
+| `autoname_llm_refine` | `true` | `false` keeps the name taken from your first message and stops the model suggesting better ones. |
 
-| Item | What it removes |
-|---|---|
-| Delete Empty Sessions… | Sessions with no submitted prompts, regardless of title |
-| Delete Inactive Sessions → 7 / 30 / 90 days… | Sessions whose last activity is older than the selected interval |
-| Delete All Sessions in This Project… | Every session of the currently selected project directory, including conversations with history |
+## Deleting sessions
 
-An untitled session can still contain a conversation, so title alone is not a
-cleanup criterion. The sidebar shows each session's directory below its title and
-the last-modified time on a third line, refreshed every few seconds while sessions
-run. While a session is actively working, an animated spinner shows to the left of
-its title — including background sessions. Hover over a row to see the full path.
-Cleanup confirmations also show directories.
+Right-click a session in the sidebar and choose **Delete Session**. HaiCode
+asks first. If the session is busy, it's stopped. Deleting removes the
+conversation, its todo list, and any command output HaiCode saved for it. It
+doesn't touch your project files or other sessions.
 
-Each deletion names what it targets, counts how many sessions are running and will
-be interrupted, and confirms with *Cancel* as the default — Enter or Escape
-cancels. Bulk deletion runs through the same retirement path as a single delete, so
-unmatched sessions keep running with their grants intact. Selection is uncapped,
-like the sidebar, so every stored session is reachable by cleanup.
+**File → Cleanup** deletes many sessions at once:
 
-## Storage housekeeping
+| Choice | What it deletes |
+|--------|-----------------|
+| **Delete Empty Sessions…** | Sessions where you never sent a message. |
+| **Delete Inactive Sessions → 7 / 30 / 90 days…** | Sessions not used for that long. |
+| **Delete All Sessions in This Project…** | Every session for the current project folder, including ones with conversations. |
 
-Storage maintenance is automatic, not a menu action. It runs silently at startup
-and is scheduled after single or bulk deletion. While the app is running, a
-tracked worker checks every 30 seconds until foreground sessions and title jobs are
-idle. Failed maintenance is logged and retried later. Database operations share one
-connection mutex so maintenance cannot overlap a session transaction.
-
-Housekeeping removes orphaned message/todo/checkpoint rows, stale `pending` or
-`failed` compaction attempts, superseded checkpoint context payloads, and scratch
-files older than a day (`haicode_shot_*`, `haicode_diff_*`). Summaries, conversation
-history, and the complete compaction chain survive. Database compaction runs only
-when at least 1 MiB of free pages can be reclaimed; WAL checkpoints before and
-after `VACUUM` return that space to the filesystem without deleting conversations.
+Each one tells you how many sessions it will delete and how many of them are
+busy, and asks you to confirm. **Cancel** is the default, so pressing Enter or
+Escape deletes nothing. Deleted sessions can't be recovered, except from a
+backup.
 
 ## Exporting a session
 
-File → Export Session… writes the active session to a file you choose. The name's
-extension selects the format: `.json` for a versioned JSON document, anything
-else for Markdown. Exports are for reading and sharing.
+**File → Export Session…** saves the open session as a file you can read or
+share. Name the file with `.json` at the end for a JSON file; any other name
+gives a Markdown document.
 
-An export is the **full persisted conversation**, including everything that a
-later compaction summarized — not the compacted context the model sees — in
-order, with a marker and the summary where each compaction happened. It carries
-the user's prompts, the assistant's replies and reasoning, tool calls with their
-input, and tool results. Attachments appear as placeholders (file name, type, a
-description when one exists, or an *unavailable* marker); their bytes are never
-written out. The GUI export includes reasoning and tool output; the library's
-`haicode::ExportOptions` can omit either and caps long tool text with a
-truncation marker.
+The export contains the whole conversation, including any part that was
+condensed, with the summary shown where it happened. It includes your
+messages, HaiCode's replies and reasoning, the commands it ran, and their
+output. Attachments are listed by name, without their contents.
 
-An export never contains API keys, provider request or response payloads,
-thinking signatures, token bookkeeping, or image data. The conversation text
-itself may still be sensitive — the document says so in its first line. Review
-it before sharing. There is no import: an export is a document, not a backup
-format.
+An export never contains your API keys or images. It may still contain
+private material from your project, such as file contents or command output,
+so read it before you share it.
 
-## Backing up and restoring sessions.db
+An export is for reading. HaiCode can't open one again; to keep sessions you
+can return to, make a backup.
 
-Export and backup answer different needs. An export is a readable document of
-one session; a backup is a copy of the database that HaiCode can open again with
-every session, cost total, and compaction chain intact.
+## Backing up and restoring sessions
 
-The database lives at `~/config/settings/haicode/sessions.db` and runs in WAL
-mode, so recent commits may sit in `sessions.db-wal` beside it, with
-`sessions.db-shm` holding the shared index.
+All your sessions are kept in one file:
+`~/config/settings/haicode/sessions.db`. While HaiCode runs, recent changes
+may also sit in two companion files beside it, `sessions.db-wal` and
+`sessions.db-shm`.
 
-**Backup** — either method is WAL-safe:
+**To make a backup**, use either way:
 
-1. **Copy the files, after quitting.** Quit HaiCode completely (File → Quit;
-   confirm if sessions are running). Copy `sessions.db` together with
-   `sessions.db-wal` and `sessions.db-shm` if present to the backup location.
-   Copying while the app runs can capture a half-written state.
-2. **Online, with SQLite's backup API.** With the app still running and the
-   `sqlite3` command-line tool installed:
-   `sqlite3 ~/config/settings/haicode/sessions.db ".backup '/path/to/backup.db'"`.
-   The backup API reads a consistent snapshot through the WAL.
+- **Quit HaiCode first**, then copy `sessions.db` and, if they're there,
+  `sessions.db-wal` and `sessions.db-shm`, to your backup location. Copying
+  while HaiCode is running can give you a broken copy.
+- **Without quitting**, if you have the `sqlite3` command installed, run this
+  in Terminal:
 
-**Restore:**
+  ```bash
+  sqlite3 ~/config/settings/haicode/sessions.db ".backup '/path/to/backup.db'"
+  ```
 
-1. Quit HaiCode completely. A running app keeps its handle open and would keep
-   writing to the old file.
-2. Move the current `sessions.db`, `sessions.db-wal`, and `sessions.db-shm`
-   aside **together**. Never remove only the sidecars, and never leave an old
-   `-wal` next to a restored `.db`: a stale write-ahead log can corrupt the
-   restored file or roll it back to the wrong state.
-3. Copy the backup into place as `sessions.db` with no `-wal`/`-shm` beside it.
-   A backup taken with method 1 keeps its sidecars; copy all of them together.
-4. Start HaiCode and verify: the sidebar lists the sessions, opening one replays
-   its history, and the status strip shows the expected cost.
+  This makes a single, complete `backup.db` file.
 
-Rehearse on disposable data first — a copy of the settings directory — rather
-than on the real one.
+**To restore a backup:**
 
-## Session autonaming
+1. Quit HaiCode.
+2. Move `sessions.db`, `sessions.db-wal`, and `sessions.db-shm` out of
+   `~/config/settings/haicode/`, all together. Never leave an old `-wal` file
+   next to a restored `sessions.db`: it can damage the restored file.
+3. Copy your backup into `~/config/settings/haicode/` and name it
+   `sessions.db`. If the backup includes its own `-wal` and `-shm` files, copy
+   them too.
+4. Start HaiCode and check that your sessions are listed and open properly.
 
-New sessions are created with an empty title and given a descriptive name
-automatically, in two stages:
+If you've never restored a backup before, try it on a copy first.
 
-1. **Immediately** on the first prompt — a short title is derived from the first
-   line of the user's message (whitespace collapsed, truncated to ~60 chars at a
-   word boundary). This costs nothing and appears in the sidebar before the model
-   even responds.
-2. **Periodically** via a one-shot LLM call — on turn 1 and again every 5 turns
-   (6, 11, 16, …), the model reconsiders the title given the full prompt
-   history. On the first call it generates a fresh ≤6-word title; on later calls
-   it either repeats the current title verbatim (no change) or returns a revised
-   one if the session's focus has shifted. Best-effort: on any error the existing
-   title is kept. Refinement is separate, tracked maintenance work: it never keeps
-   the session busy or delays your next prompt. Interrupted turns skip it;
-   interrupt and shutdown cancel it. A stale result cannot overwrite a newer
-   session title.
+## Housekeeping
 
-```json
-{
-  "autoname_sessions": true,
-  "autoname_llm_refine": true
-}
-```
-
-| Key | Default | Meaning |
-|-----|---------|---------|
-| `autoname_sessions` | `true` | Master switch. When `false`, both stages are skipped and titles stay empty. |
-| `autoname_llm_refine` | `true` | Enables the LLM refinement step only. Set `false` to keep just the heuristic title. Refinement fires on turn 1 and every 5 turns thereafter. |
+HaiCode tidies up after itself. When it starts, and after you delete sessions
+(once nothing is busy), it clears out leftovers such as failed summaries,
+temporary screenshot and comparison files more than a day old, and saved
+command output from deleted sessions. When enough space can be freed, it
+shrinks `sessions.db` too. It never deletes a conversation, and there's
+nothing you need to do.
 
 ## See also
 
-- [Configuration](configuration.md) — the keys above in context
-- [Permissions](permissions.md) — grants that die with a session
+- [Permissions](permissions.md): approvals, including the ones that last for a
+  session.
+- [Configuration](configuration.md): providers, the Model Database, vision
+  fallback, and every setting.

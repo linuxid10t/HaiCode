@@ -388,8 +388,8 @@ file only; "Both" means a project file can set it too.
 | `build_command` | Project, needs trust | — | Command run after every file change. |
 | `permissions` | Both, added together; a project's need trust | — | Approval rules. See [Permissions](permissions.md). |
 | `tool_output` | Yours | 2,000 lines, 50 KiB | `{"max_lines": …, "max_bytes": …}`. Allowed range: 100–20,000 lines and 4,096–1,048,576 bytes. |
-| `auto_compact` and the other `compaction_` settings | Both | on | When and how long sessions are condensed. See [Sessions](sessions.md#auto-compaction-checkpoint-based). |
-| `autoname_sessions`, `autoname_llm_refine` | Both | on | Automatic session names. See [Sessions](sessions.md#session-autonaming). |
+| `auto_compact` and the other `compaction_` settings | Both | on | When and how long sessions are condensed. See [Sessions](sessions.md#long-sessions). |
+| `autoname_sessions`, `autoname_llm_refine` | Both | on | Automatic session names. See [Sessions](sessions.md#session-names). |
 | `agents`, `agent` | Both; a project's need trust | — | Advanced. `agents` defines named setups, each with its own `system_prompt` (replacing HaiCode's built-in instructions) and `max_steps`; `agent` picks the one new sessions use. |
 
 HaiCode also stores a few things for itself in your settings file:

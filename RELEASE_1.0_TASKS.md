@@ -1312,6 +1312,14 @@ cover a `$(nproc)` substitution.
    the Preferences options, and a settings reference table. The internals moved
    to "Configuration internals" in `docs/development.md`. The rewrite also
    found the build-command trust bug (remaining-work item 12).
+6. Closed: `docs/sessions.md` described engine internals (FIFO queues,
+   `through_seq`, retirement paths, WAL checkpoints). It was rewritten for
+   users: starting sessions, the project folder, queueing and Interrupt,
+   `/retry`, the status line, condensing long sessions, attachments, the
+   Inference tab and effort menu, finding, naming, deleting, exporting,
+   backups, and housekeeping. The internal detail it dropped (tool-exchange
+   repair, compaction mechanics, retirement) is already in `CLAUDE.md`.
+   Inbound anchors in the README and `docs/configuration.md` were updated.
 
 ---
 
