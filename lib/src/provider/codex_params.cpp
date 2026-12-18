@@ -309,4 +309,36 @@ nlohmann::json build_codex_body(const LLMRequest& request,
     return body;
 }
 
+std::map<std::string, std::string> CodexTurnRouting::request_headers(
+    const std::string& cache_key, const std::string& turn) const
+{
+    std::map<std::string, std::string> out;
+    if (cache_key.empty()) return out;
+    out["session-id"] = cache_key;
+    out["thread-id"]  = cache_key;
+    if (turn.empty()) return out;
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = by_key_.find(cache_key);
+    if (it != by_key_.end() && it->second.turn == turn
+            && !it->second.state.empty())
+        out[kCodexTurnStateHeader] = it->second.state;
+    return out;
+}
+
+void CodexTurnRouting::record_response(
+    const std::string& cache_key, const std::string& turn,
+    const std::map<std::string, std::string>& response_headers)
+{
+    if (cache_key.empty() || turn.empty()) return;
+    std::lock_guard<std::mutex> lock(mu_);
+    Entry& e = by_key_[cache_key];
+    if (e.turn != turn) {
+        e.turn = turn;
+        e.state.clear();
+    }
+    if (!e.state.empty()) return;  // first token of the turn wins
+    auto it = response_headers.find(kCodexTurnStateHeader);
+    if (it != response_headers.end()) e.state = it->second;
+}
+
 } // namespace haicode

@@ -112,6 +112,10 @@ public:
     // to *transport_error as " [retry-after: N]" so it survives the
     // provider→engine error-string path.
     //
+    // response_headers (out, optional): every response header, names
+    // lowercased, values trimmed (a repeated header keeps its last value).
+    // Bounded: capture stops past 64 headers or 16 KB of header text.
+    //
     // Cancellation/liveness: cancel() aborts the transfer from any phase
     // (including connect and silent header waits) via the progress callback.
     // There is no total timeout; instead a connect gets 30 s and a transfer
@@ -128,7 +132,8 @@ public:
                   SSECallback callback,
                   long* response_code = nullptr,
                   std::string* transport_error = nullptr,
-                  std::string* retry_after = nullptr);
+                  std::string* retry_after = nullptr,
+                  std::map<std::string, std::string>* response_headers = nullptr);
 
     // Simple GET. timeout_seconds caps the whole transfer (default 60s).
     // Redirects are followed SAME-HOST ONLY (<= 5 hops; hostname compared,

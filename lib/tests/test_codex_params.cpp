@@ -4,11 +4,14 @@
 // history, re-billing it uncached on every todo change; for the missing
 // prompt_cache_key; and for reasoning being discarded between steps
 // (store:false without encrypted_content), which made the model re-derive it
-// every step of a tool loop.
+// every step of a tool loop. Also the sticky-routing contract
+// (CodexTurnRouting): session-id cache affinity on every conversation
+// request and the per-turn x-codex-turn-state token.
 #include <haicode/codex_params.h>
 #include <haicode/engine.h>
 #include <haicode/db.h>
 #include <iostream>
+#include <map>
 #include <vector>
 
 #define CHECK(cond, msg) \
@@ -291,6 +294,60 @@ static bool test_effort_mapping() {
     return true;
 }
 
+// Regression: requests carried prompt_cache_key but no session-id header and
+// never echoed x-codex-turn-state, so the ChatGPT backend had no cache
+// affinity and tool-loop steps landed on replicas without the cached prefix.
+static bool test_turn_routing() {
+    CodexTurnRouting r;
+    using H = std::map<std::string, std::string>;
+
+    // No conversation (maintenance call): nothing added, nothing recorded.
+    CHECK(r.request_headers("", "run1").empty(), "no cache key -> no headers");
+    r.record_response("", "run1", H{{"x-codex-turn-state", "zzz"}});
+
+    // First step of a turn: affinity headers, no token yet.
+    H h = r.request_headers("sess_A", "run1");
+    CHECK(h["session-id"] == "sess_A", "session-id = cache key");
+    CHECK(h["thread-id"] == "sess_A", "thread-id = cache key");
+    CHECK(!h.count("x-codex-turn-state"), "no token before the first response");
+
+    // The first response's token is replayed for the rest of the turn.
+    r.record_response("sess_A", "run1", H{{"x-codex-turn-state", "tok1"},
+                                          {"content-type", "text/event-stream"}});
+    h = r.request_headers("sess_A", "run1");
+    CHECK(h["x-codex-turn-state"] == "tok1", "token replayed within the turn");
+    // A later response in the same turn never replaces it (once-set).
+    r.record_response("sess_A", "run1", H{{"x-codex-turn-state", "tok-other"}});
+    CHECK(r.request_headers("sess_A", "run1")["x-codex-turn-state"] == "tok1",
+          "first token of the turn wins");
+    // A response without the header keeps it too.
+    r.record_response("sess_A", "run1", H{});
+    CHECK(r.request_headers("sess_A", "run1")["x-codex-turn-state"] == "tok1",
+          "headerless response keeps the token");
+
+    // Never sent on a different turn, and a new turn starts fresh.
+    h = r.request_headers("sess_A", "run2");
+    CHECK(!h.count("x-codex-turn-state"), "token not sent on another turn");
+    CHECK(h["session-id"] == "sess_A", "affinity still sent on a new turn");
+    r.record_response("sess_A", "run2", H{});
+    CHECK(!r.request_headers("sess_A", "run1").count("x-codex-turn-state"),
+          "a new turn discards the old turn's token");
+    r.record_response("sess_A", "run2", H{{"x-codex-turn-state", "tok2"}});
+    CHECK(r.request_headers("sess_A", "run2")["x-codex-turn-state"] == "tok2",
+          "new turn records its own token");
+
+    // Sessions are independent.
+    CHECK(!r.request_headers("sess_B", "run2").count("x-codex-turn-state"),
+          "other session never sees the token");
+    // Empty turn: affinity only, never a token, never recorded.
+    r.record_response("sess_C", "", H{{"x-codex-turn-state", "tok3"}});
+    h = r.request_headers("sess_C", "");
+    CHECK(h.size() == 2 && !h.count("x-codex-turn-state"),
+          "empty turn -> affinity headers only");
+    std::cout << "[OK] session-id affinity + per-turn sticky routing token\n";
+    return true;
+}
+
 int main() {
     bool ok = true;
     ok = test_dynamic_tail_keeps_prefix_stable() && ok;
@@ -300,6 +357,7 @@ int main() {
     ok = test_assemble_replay_gating() && ok;
     ok = test_usage_reasoning_not_double_billed() && ok;
     ok = test_effort_mapping() && ok;
+    ok = test_turn_routing() && ok;
     if (!ok) return 1;
     std::cout << "All codex param tests passed\n";
     return 0;

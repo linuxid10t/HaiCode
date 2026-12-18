@@ -42,8 +42,9 @@ struct LLMRequest {
     std::string reasoning_effort;
     // Stable per-conversation prompt-cache routing key ("" = none). The
     // engine sets the session id on agentic-loop requests; the ChatGPT
-    // (Codex) provider sends it as prompt_cache_key so every step of a
-    // session reaches the server that holds its cached prefix.
+    // (Codex) provider sends it as prompt_cache_key AND as the session-id
+    // header (the backend's cache-affinity key) so every step of a session
+    // reaches the server that holds its cached prefix.
     std::string cache_key;
 };
 

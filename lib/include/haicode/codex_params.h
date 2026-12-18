@@ -1,6 +1,8 @@
 #pragma once
 #include "provider.h"
 #include <nlohmann/json.hpp>
+#include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -60,13 +62,56 @@ std::vector<nlohmann::json> translate_to_responses_items(
 //   - a non-empty `system_dynamic` is the LAST input item, so the whole
 //     history before it stays a reusable cached prefix (the engine sends it
 //     empty — per-step state rides `messages` as persisted status updates);
-//   - `prompt_cache_key` = request.cache_key (the session id) routes every
-//     step of a session to the same prompt cache;
+//   - `prompt_cache_key` = request.cache_key (the session id); the
+//     provider also sends it as the `session-id` header, which is what the
+//     ChatGPT backend actually keys cache affinity on (CodexTurnRouting);
 //   - reasoning models get `include: ["reasoning.encrypted_content"]` so
 //     their reasoning can be replayed on the next step (store:false).
 // `supported_efforts` is the model's catalog level list (codex_map_effort).
 nlohmann::json build_codex_body(
     const LLMRequest& request,
     const std::vector<std::string>& supported_efforts = {});
+
+// Cache affinity + sticky routing for the ChatGPT backend, mirroring the
+// Codex CLI (codex-rs core/src/client.rs). `prompt_cache_key` in the body is
+// not enough on its own: the backend derives cache affinity from the
+// `session-id` REQUEST HEADER, and the first response of a turn returns an
+// `x-codex-turn-state` token that pins every later request of that turn
+// (each tool-loop step) to the replica holding its prompt cache. Without
+// them consecutive steps land on arbitrary replicas and re-process the whole
+// history uncached.
+//
+// Contract (same as the Codex CLI): the token is captured from the first
+// response of a turn that carries it, replayed unchanged on every later
+// request of the SAME turn, and never sent on a different turn. A turn is
+// identified by the caller (the provider passes the engine's per-run stream
+// token, which is fresh for every agentic-loop run). Thread-safe: steps of
+// different sessions stream concurrently through one provider.
+inline constexpr const char* kCodexTurnStateHeader = "x-codex-turn-state";
+
+class CodexTurnRouting {
+public:
+    // Extra request headers for conversation `cache_key` (the session id)
+    // during `turn`: `session-id` / `thread-id` whenever cache_key is set,
+    // plus the turn's sticky token once one was recorded for this turn.
+    // Empty cache_key → no headers (maintenance calls with no conversation).
+    std::map<std::string, std::string> request_headers(
+        const std::string& cache_key, const std::string& turn) const;
+
+    // Records a response's headers (lowercased names, HttpClient::post_sse's
+    // response_headers). The first turn-state token of a turn is kept; a new
+    // turn discards the previous turn's token. Ignored when cache_key or
+    // turn is empty.
+    void record_response(const std::string& cache_key, const std::string& turn,
+                         const std::map<std::string, std::string>& response_headers);
+
+private:
+    struct Entry {
+        std::string turn;
+        std::string state;
+    };
+    mutable std::mutex mu_;
+    std::map<std::string, Entry> by_key_;
+};
 
 } // namespace haicode

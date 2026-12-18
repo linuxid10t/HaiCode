@@ -24,7 +24,9 @@ namespace haicode {
 //
 //   POST {base}/codex/responses
 //   headers: Authorization, chatgpt-account-id, originator,
-//            OpenAI-Beta: responses=experimental
+//            OpenAI-Beta: responses=experimental,
+//            session-id / thread-id (cache affinity), x-codex-turn-state
+//            (sticky routing within a turn) — see CodexTurnRouting
 //   body:    instructions / input items / flat tools / stream:true
 //
 // Message translation (translate_to_responses_items in codex_params.cpp)
@@ -100,6 +102,7 @@ public:
 
         long code = 0;
         std::string transport_err;
+        std::map<std::string, std::string> response_headers;
         // Tool-call accumulation. Declared outside the retry loop so the
         // post-loop materialisation can read it; cleared per attempt since a
         // 401-rejected attempt produced no usable partial output.
@@ -128,6 +131,12 @@ public:
             };
             if (!account_id.empty())
                 headers["chatgpt-account-id"] = account_id;
+            // Cache affinity (session-id) + this turn's sticky-routing token.
+            // The engine's stream token is fresh per agentic-loop run, so it
+            // scopes the token to one turn (see CodexTurnRouting).
+            for (auto& [k, v] : routing_.request_headers(request.cache_key,
+                                                         stream_token))
+                headers[k] = v;
 
             item_tool.clear();
             item_order.clear();
@@ -228,7 +237,10 @@ public:
                         return false;
                     }
                     return true;
-                }, &code, &transport_err);
+                }, &code, &transport_err, nullptr, &response_headers);
+
+            routing_.record_response(request.cache_key, stream_token,
+                                     response_headers);
 
             if (flag->load()) return;
 
@@ -460,6 +472,8 @@ private:
     std::string base_url_;
     std::string id_;
     mutable HttpClient http_;
+    // Per-session cache affinity / per-turn sticky routing state.
+    CodexTurnRouting routing_;
     std::mutex cancel_mu_;
     std::map<std::string, std::vector<std::shared_ptr<std::atomic<bool>>>>
         cancel_flags_;

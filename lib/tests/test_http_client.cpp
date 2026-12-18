@@ -4,8 +4,12 @@
 #include <haicode/util.h>
 #include <haicode/haicode.h>
 #include <haicode/provider.h>
+#include <haicode/codex_auth.h>
 #include <memory>
 #include <cstdlib>
+#include <cctype>
+#include <cstdio>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <iostream>
 #include <string>
@@ -911,6 +915,170 @@ static bool test_llamacpp_progress_chunks_ignored() {
     return true;
 }
 
+// Accept one connection, record the request (headers + Content-Length body),
+// write `response`, close. Lets a test assert what the client sent.
+static void serve_once_capture(int listen_fd, const std::string& response,
+                               std::string& request_out) {
+    request_out.clear();
+    int c = accept_bounded(listen_fd);
+    if (c < 0) return;
+    timeval tv{2, 0};
+    setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    char buf[4096];
+    size_t want = std::string::npos;
+    while (want == std::string::npos || request_out.size() < want) {
+        ssize_t n = recv(c, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        request_out.append(buf, size_t(n));
+        size_t hdr_end = request_out.find("\r\n\r\n");
+        if (want == std::string::npos && hdr_end != std::string::npos) {
+            std::string lower = request_out.substr(0, hdr_end);
+            for (auto& ch : lower) ch = char(std::tolower((unsigned char)ch));
+            size_t cl = lower.find("\r\ncontent-length:");
+            want = hdr_end + 4
+                 + (cl == std::string::npos ? 0
+                    : std::strtoul(lower.c_str() + cl + 17, nullptr, 10));
+        }
+    }
+    (void)!write(c, response.data(), response.size());
+    close(c);
+}
+
+// True when the request's header block carries `name: value` (name matched
+// case-insensitively, value exactly).
+static bool request_has_header(const std::string& req, const std::string& name,
+                               const std::string& value) {
+    std::string head = req.substr(0, req.find("\r\n\r\n"));
+    std::string lower = head;
+    for (auto& ch : lower) ch = char(std::tolower((unsigned char)ch));
+    std::string key = "\r\n" + name + ":";
+    size_t pos = lower.find(key);
+    if (pos == std::string::npos) return false;
+    size_t v = pos + key.size();
+    size_t eol = head.find("\r\n", v);
+    std::string got = head.substr(v, eol == std::string::npos ? std::string::npos
+                                                              : eol - v);
+    size_t b = got.find_first_not_of(' ');
+    return b != std::string::npos && got.substr(b) == value;
+}
+
+static bool request_mentions_header(const std::string& req, const std::string& name) {
+    std::string lower = req.substr(0, req.find("\r\n\r\n"));
+    for (auto& ch : lower) ch = char(std::tolower((unsigned char)ch));
+    return lower.find("\r\n" + name + ":") != std::string::npos;
+}
+
+static bool test_response_headers_captured() {
+    int fd = -1;
+    int port = bind_ephemeral(fd);
+    CHECK(port > 0, "ephemeral bind failed");
+    std::thread t([&]() {
+        serve_once(fd, "HTTP/1.1 200 OK\r\n"
+                       "Content-Type: text/event-stream\r\n"
+                       "X-Codex-Turn-State:   ts-abc  \r\n"
+                       "Connection: close\r\n"
+                       "\r\n"
+                       "data: {}\n\n");
+    });
+    haicode::HttpClient http;
+    long code = 0;
+    std::string terr;
+    std::map<std::string, std::string> hdrs{{"stale", "x"}};
+    http.post_sse("http://127.0.0.1:" + std::to_string(port), {}, "{}",
+                  [](const haicode::SSEEvent&) { return true; },
+                  &code, &terr, nullptr, &hdrs);
+    t.join();
+    close(fd);
+    CHECK(code == 200, "200 reported");
+    CHECK(!hdrs.count("stale"), "out-map cleared before the request");
+    CHECK(hdrs["x-codex-turn-state"] == "ts-abc",
+          "header captured with a lowercased name and trimmed value");
+    CHECK(hdrs["content-type"] == "text/event-stream", "every header captured");
+    std::cout << "[OK] post_sse response headers captured (lowercased, trimmed)\n";
+    return true;
+}
+
+// ChatGPT (Codex) provider against a local server: every conversation
+// request carries the session-id cache-affinity header, the turn-state token
+// from the first response is echoed on the next step of the SAME turn (same
+// stream token), and a new turn starts without it. Regression: the provider
+// sent only prompt_cache_key, so the backend had no cache affinity and
+// tool-loop steps re-processed the whole history uncached.
+static bool test_codex_sticky_routing_headers() {
+    const std::string store = "/tmp/haicode-test-codex-routing-"
+                            + std::to_string(getpid()) + ".json";
+    haicode::codex_auth_set_store_path_for_testing(store);
+    haicode::CodexAuth auth;
+    auth.access = "test-access";
+    auth.account_id = "acct-1";
+    auth.expires_at_ms = (int64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count()
+        + 24LL * 3600 * 1000;
+    std::string err;
+    bool saved = haicode::codex_auth_save(auth, err);
+    struct Cleanup {
+        std::string path;
+        ~Cleanup() {
+            haicode::codex_auth_set_store_path_for_testing("");
+            std::remove(path.c_str());
+        }
+    } cleanup{store};
+    CHECK(saved, "fake token store saved: " + err);
+
+    int fd = -1;
+    int port = bind_ephemeral(fd);
+    CHECK(port > 0, "ephemeral bind failed");
+    const std::string sse =
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/event-stream\r\n"
+        "x-codex-turn-state: TS-1\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+        "event: response.completed\n"
+        "data: {\"response\":{\"usage\":{\"input_tokens\":10,"
+        "\"output_tokens\":2}}}\n\n";
+    std::string reqs[3];
+    std::thread t([&]() {
+        for (auto& r : reqs) serve_once_capture(fd, sse, r);
+    });
+
+    auto prov = haicode::make_codex_provider(
+        "chatgpt", "http://127.0.0.1:" + std::to_string(port));
+    int finished = 0;
+    std::string stream_err;
+    auto run = [&](const std::string& token) {
+        haicode::LLMRequest req;
+        req.model_id = "gpt-5.5-codex";
+        req.system = "sys";
+        req.messages = {{{"role", "user"}, {"content", "hi"}}};
+        req.cache_key = "sess_X";
+        haicode::StreamCallbacks cbs;
+        cbs.on_error = [&](const std::string& e) { stream_err = e; };
+        cbs.on_finish = [&](haicode::FinishReason, const haicode::TokenUsage&,
+                            const std::vector<haicode::ToolCall>&) { ++finished; };
+        prov->stream(req, cbs, token);
+    };
+    run("s:sess_X:r1");   // turn 1, step 1
+    run("s:sess_X:r1");   // turn 1, step 2
+    run("s:sess_X:r2");   // turn 2, step 1
+    t.join();
+    close(fd);
+
+    CHECK(stream_err.empty(), "no stream error: " + stream_err);
+    CHECK(finished == 3, "all three streams finished");
+    for (auto& r : reqs)
+        CHECK(request_has_header(r, "session-id", "sess_X"),
+              "every request carries session-id = cache key");
+    CHECK(!request_mentions_header(reqs[0], "x-codex-turn-state"),
+          "first step of a turn sends no turn-state");
+    CHECK(request_has_header(reqs[1], "x-codex-turn-state", "TS-1"),
+          "second step of the same turn echoes the token");
+    CHECK(!request_mentions_header(reqs[2], "x-codex-turn-state"),
+          "a new turn never replays the previous turn's token");
+    std::cout << "[OK] codex: session-id affinity + per-turn turn-state echo\n";
+    return true;
+}
+
 int main() {
     std::cout.setf(std::ios::unitbuf);
     // Servers here write after the client deliberately aborts (body cap,
@@ -936,6 +1104,8 @@ int main() {
     ok &= test_retry_after_captured();
     ok &= test_stall_timeout_configurable();
     ok &= test_llamacpp_progress_chunks_ignored();
+    ok &= test_response_headers_captured();
+    ok &= test_codex_sticky_routing_headers();
     std::cout << (ok ? "\nAll http client tests passed!\n"
                      : "\nSome tests FAILED.\n");
     return ok ? 0 : 1;

@@ -422,9 +422,14 @@ struct RequestState {
     // Retry-After header value (seconds-form only), captured for the caller
     // so the engine's backoff can honor the server's requested delay.
     std::string retry_after;
+    // All response headers (lowercased names), filled only when the caller
+    // asked for them (post_sse's response_headers out-param).
+    bool capture_headers = false;
+    std::map<std::string, std::string> headers;
+    size_t header_bytes = 0;
 
-    // Case-insensitive single-header capture: "Retry-After: N". HTTP-date
-    // values are ignored (digits-only check happens at parse time).
+    // Header capture: "Retry-After: N" always (HTTP-date values are
+    // ignored — digits-only check below), every header when requested.
     static size_t header_cb(char* ptr, size_t size, size_t nmemb, void* userdata) {
         auto* s = static_cast<RequestState*>(userdata);
         std::string line(ptr, size * nmemb);
@@ -435,10 +440,17 @@ struct RequestState {
         std::string name = line.substr(0, colon);
         for (auto& c : name)
             c = (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c;
-        if (name != "retry-after") return size * nmemb;
         std::string value = line.substr(colon + 1);
         size_t b = value.find_first_not_of(" \t");
-        if (b != std::string::npos) value = value.substr(b);
+        value = (b == std::string::npos) ? std::string{} : value.substr(b);
+        while (!value.empty() && (value.back() == ' ' || value.back() == '\t'))
+            value.pop_back();
+        if (s->capture_headers && s->headers.size() < 64
+                && s->header_bytes + line.size() <= 16 * 1024) {
+            s->header_bytes += line.size();
+            s->headers[name] = value;
+        }
+        if (name != "retry-after") return size * nmemb;
         bool digits = !value.empty();
         for (char c : value)
             if (!std::isdigit(static_cast<unsigned char>(c))) digits = false;
@@ -597,10 +609,12 @@ void HttpClient::post_sse(const std::string& url,
                            SSECallback callback,
                            long* response_code,
                            std::string* transport_error,
-                           std::string* retry_after) {
+                           std::string* retry_after,
+                           std::map<std::string, std::string>* response_headers) {
     if (response_code) *response_code = 0;
     if (transport_error) transport_error->clear();
     if (retry_after) retry_after->clear();
+    if (response_headers) response_headers->clear();
 
     // Sticky cancel: refuse before any socket is opened.
     if (state_->cancelled.load()) {
@@ -612,6 +626,7 @@ void HttpClient::post_sse(const std::string& url,
     // (set erase) runs while `req` is still alive.
     RequestState req;
     req.callback = std::move(callback);
+    req.capture_headers = (response_headers != nullptr);
     // A cancel() that ran before this request registered is sticky.
     req.cancelled = state_->cancelled.load();
     InflightGuard guard(state_->mu, state_->inflight, &req);
@@ -691,6 +706,8 @@ void HttpClient::post_sse(const std::string& url,
         if (transport_error && !transport_error->empty() && code >= 400)
             *transport_error += " [retry-after: " + req.retry_after + "]";
     }
+
+    if (response_headers) *response_headers = std::move(req.headers);
 
     curl_slist_free_all(hlist);
     curl_easy_cleanup(curl);
