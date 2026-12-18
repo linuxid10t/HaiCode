@@ -29,6 +29,9 @@ commits since `e98be5f` change no task status. The suite grew from 54 to
 in a Linux container, which cannot build HaiCode). Task 19's web-tool budget,
 Task 29's setup-window entry, the Phase 10 docs, and "Beyond the plan" were
 brought up to date.
+2026-12-18: the maintainer reports that the clean-system install with first
+launch (Task 28) is done. The real release-tag checksum is the one Task 28
+item still open.
 
 ## Status at a glance
 
@@ -116,7 +119,7 @@ record the result here.
 | | 26 Model metadata | Done |
 | | 27 ChatGPT (Codex) provider | Done |
 | 8 — Smaller fixes | All six items | Done |
-| 9 — Packaging | 28 Identity + packaging | **Partly done** (identity, icon, version, About/`--version`, install rules, recipe, HaikuPorter lint done; clean-system install open) |
+| 9 — Packaging | 28 Identity + packaging | **Partly done** (identity, icon, version, About/`--version`, install rules, recipe, HaikuPorter lint, clean-system install + first launch done; release-tag checksum open) |
 | | 29 GUI completeness | **Done** (categorized errors, first-run setup, export + backup docs, localization infrastructure, performance pass added) |
 | 10 — Documentation | Docs match code | **Done** (all stale statements closed; drift since `e98be5f` closed 2026-12-18) |
 
@@ -137,8 +140,9 @@ record the result here.
 4. **Install/packaging** — `install()` rules, HaikuPorts recipe / `.hpkg`,
    runtime vs development deps, clean-system install + first-launch check.
    (Task 28) Rules, recipe, `.hpkg` target, and the HaikuPorter lint exist and
-   pass; the real tag checksum and the clean-system check are the open parts.
-   No release tag exists yet (as of `c528fe5`).
+   pass, and the clean-system install with first launch is done (reported
+   2026-12-18). Only the real tag checksum is open; no release tag exists yet
+   (as of `c528fe5`).
 5. ~~**First-run onboarding** — provider setup, connection test, model selection.~~
    **Done** — skippable `SetupWindow` on the first launch with no usable provider
    (and from Settings → Run setup), draft-provider connection test (GET /models,
@@ -1027,6 +1031,12 @@ the real tag-tarball checksum and the clean-system install with first launch
 remain open, and the four README links to `RELEASE_1.0_TASKS.md`,
 `CLAUDE.md`, `MODEL_NUMBERS.md`, and `packaging/haiku/README.md` dangle inside
 the package because those files are not shipped (follow-up, not a 1.0 task).
+
+**2026-12-18.** Clean-system install with first launch: **done**, as reported
+by the maintainer. The package build and the Haiku revision used were not
+recorded here. Still open: tag the release, then regenerate the recipe with
+`-DHAICODE_SOURCE_ARCHIVE` pointing at that tag's tarball so it carries the
+real SHA-256 in place of the placeholder.
 
 ### Task 29. GUI completeness — **Done**
 

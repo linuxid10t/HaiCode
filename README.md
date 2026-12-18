@@ -5,8 +5,9 @@ by a C++20 agentic loop. Talks to Anthropic and OpenAI-compatible providers, run
 tools with per-action permissions, and persists every session to SQLite.
 
 > Status: 1.0 release candidate. The 1.0 feature work is complete and the
-> full test suite passes; the remaining release step is a clean-system install
-> and first launch from the package (see [release tasks](RELEASE_1.0_TASKS.md)).
+> full test suite passes, and the package installs and launches on a clean
+> system. The remaining release step is tagging the release and recording its
+> archive checksum in the recipe (see [release tasks](RELEASE_1.0_TASKS.md)).
 > Built and tested on Haiku R1~beta6 / development tip.
 
 ## Features
