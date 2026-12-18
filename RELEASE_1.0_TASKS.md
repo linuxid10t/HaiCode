@@ -143,6 +143,9 @@ record the result here.
    pass, and the clean-system install with first launch is done (reported
    2026-12-18). Only the real tag checksum is open; no release tag exists yet
    (as of `c528fe5`).
+   Distribution (decided 2026-12-18): the `.hpkg` is attached to the GitHub
+   release, and the recipe goes to HaikuPorts so HaiCode reaches HaikuDepot.
+   The README's install section describes both.
 5. ~~**First-run onboarding** — provider setup, connection test, model selection.~~
    **Done** — skippable `SetupWindow` on the first launch with no usable provider
    (and from Settings → Run setup), draft-provider connection test (GET /models,

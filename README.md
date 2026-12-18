@@ -38,14 +38,29 @@ each session as you go.
 
 ## Installing
 
-Download the HaiCode package (`haicode-1.0.0-1-x86_64.hpkg`) from the
-project's releases page, then install it from Terminal:
+### From HaikuDepot
+
+Open **HaikuDepot**, search for HaiCode, and click **Install**. You can also
+install it from Terminal:
+
+```
+pkgman install haicode
+```
+
+### From GitHub
+
+If HaiCode isn't in HaikuDepot yet, download the package
+(`haicode-1.0.0-1-x86_64.hpkg`) from
+<https://github.com/linuxid10t/HaiCode/releases> and install it from Terminal:
 
 ```
 pkgman install ~/Downloads/haicode-1.0.0-1-x86_64.hpkg
 ```
 
-HaiCode then appears in the Deskbar menu under **Applications**.
+Either way, HaiCode then appears in the Deskbar menu under **Applications**.
+To build it from source instead, see [docs/development.md](docs/development.md).
+
+### Optional extras
 
 Two optional packages make HaiCode more useful:
 
@@ -55,9 +70,6 @@ Two optional packages make HaiCode more useful:
 ```
 pkgman install git noto_emoji
 ```
-
-To build HaiCode from source instead, see
-[docs/development.md](docs/development.md).
 
 ## Getting started
 
