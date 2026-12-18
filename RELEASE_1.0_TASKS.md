@@ -155,7 +155,7 @@ record the result here.
 6. ~~**Session export** (Markdown/JSON) + documented `sessions.db` backup/restore.~~
    **Done** — File → Export Session (`haicode::export_session`, `test_session_export`),
    `docs/sessions.md` "Exporting a session" and "Backing up and restoring
-   sessions.db".
+   sessions" (renamed from "… sessions.db" in the 2026-12-18 user rewrite).
 7. ~~**Categorized, secret-free error presentation** in the GUI.~~ **Done** —
    `haicode::classify_failure` + `ErrorPresenter` (`test_error_report`,
    `error_presenter`); raw error text only reaches the terminal log.
