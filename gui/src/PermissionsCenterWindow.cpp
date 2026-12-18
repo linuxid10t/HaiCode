@@ -2,6 +2,7 @@
 #include "PermissionRuleEditWindow.h"
 #include "Messages.h"
 #include "ErrorPresenter.h"
+#include "FontScale.h"
 
 #include <Alert.h>
 #include <Application.h>
@@ -134,8 +135,7 @@ PermissionsCenterWindow::PermissionsCenterWindow(
     toggle_note_ = new BStringView("toggle_note",
         "These apply to this session only and are restored when it reopens.\n"
         "Bypass is not a sandbox: mode and offline restrictions still apply.");
-    BFont small(*be_plain_font);
-    small.SetSize(10.0f);
+    BFont small = haicode_gui::ScaledFont(10.0f / 12.0f);
     toggle_note_->SetFont(&small);
     toggle_note_->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
 

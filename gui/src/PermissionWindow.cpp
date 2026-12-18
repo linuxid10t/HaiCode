@@ -1,5 +1,6 @@
 #include "PermissionWindow.h"
 #include "Messages.h"
+#include "FontScale.h"
 
 #include <Application.h>
 #include <Button.h>
@@ -67,8 +68,8 @@ PermissionWindow::PermissionWindow(const haicode::PermissionRequest& req,
     , session_id_(req.session_id)
 {
     BStringView* header = new BStringView("header", B_TRANSLATE("Permission required") );
-    BFont bold(be_bold_font);
-    bold.SetSize(14.0f);
+    BFont bold = haicode_gui::ScaledFont(14.0f / 12.0f);
+    bold.SetFace(B_BOLD_FACE);
     header->SetFont(&bold);
 
     std::string who;

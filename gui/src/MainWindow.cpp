@@ -8,6 +8,7 @@
 #include "SessionListItem.h"
 #include "GuiEventRelay.h"
 #include "ErrorPresenter.h"
+#include "FontScale.h"
 #include <haicode/export.h>
 
 #include <Application.h>
@@ -427,7 +428,9 @@ private:
     void _InvalidateGutter(int32 index)
     {
         BRect frame = ItemFrame(index);
-        frame.right = std::min(frame.right, frame.left + kSpinnerGutter);
+        BFont font;
+        GetFont(&font);
+        frame.right = std::min(frame.right, frame.left + SpinnerGutter(font));
         Invalidate(frame);
     }
 
@@ -1051,8 +1054,7 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
     attach_row_ = new BGroupView(B_HORIZONTAL, B_USE_SMALL_SPACING);
 
     // ---- Status strip (engine state, token counts, context size) ----
-    BFont status_font(*be_plain_font);
-    status_font.SetSize(11.0f);
+    BFont status_font = haicode_gui::ScaledFont(11.0f / 12.0f);
     // Custom view: the state glyph may be astral-plane emoji, which
     // Haiku's render fallback chain draws as boxes even with noto_emoji
     // installed — those are drawn with a directly-loaded NotoEmoji font.

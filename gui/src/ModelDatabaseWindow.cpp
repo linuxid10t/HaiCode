@@ -1,6 +1,7 @@
 #include "ModelDatabaseWindow.h"
 #include "Messages.h"
 #include "ErrorPresenter.h"
+#include "FontScale.h"
 
 #include <Alert.h>
 #include <Button.h>
@@ -263,8 +264,7 @@ ModelDbEditWindow::ModelDbEditWindow(BMessenger target, const std::string& key,
     cache_write_ = new BTextControl("cache_write", B_TRANSLATE("Cache write $/1M:") ,
                                     price(&haicode::ModelPricing::cache_write).c_str(), nullptr);
 
-    BFont small(*be_plain_font);
-    small.SetSize(10.0f);
+    BFont small = haicode_gui::ScaledFont(10.0f / 12.0f);
     std::string builtin_text = adding
         ? std::string("New entry.")
         : "Built-in for this id: " + describe_entry(builtin, tiers);
@@ -408,8 +408,7 @@ ModelDatabaseWindow::ModelDatabaseWindow(const std::string& config_path,
                                    B_FANCY_BORDER);
     scroll->SetExplicitMinSize(BSize(B_SIZE_UNSET, 260));
 
-    BFont small(*be_plain_font);
-    small.SetSize(10.0f);
+    BFont small = haicode_gui::ScaledFont(10.0f / 12.0f);
     auto* legend = new BStringView("legend",
         "* = your entry   + = base price of a built-in tier ladder   "
         "Prices: USD per 1M tokens.\n"
