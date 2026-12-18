@@ -2304,9 +2304,13 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                                               enabled_skills, block_mode);
         }
 
-        // Re-render the system prompt each step so {{MODEL}} and {{STEPS_LEFT}}
-        // stay current. steps_left is renewable: a todo completion mid-turn
-        // refills it to max_steps, so it can move up as well as down.
+        // Rebuild the system prompt each step so a mid-loop model switch
+        // ({{MODEL}}), skills toggle, or mode flip lands on the next request.
+        // It stays byte-stable otherwise: the default template carries no
+        // {{STEPS_LEFT}} (the live count rides the status update via
+        // render_dynamic_prompt), and a custom agent prompt that adds one is
+        // warned about at loop start, since substituting the renewable
+        // steps_left here would rewrite the cached prefix on every step.
         system = render_prompt(prompt_tmpl, model_id, os_info, session.directory,
                                steps_left) + agents_md_block + skills_block
                               + instructions_block + plan_mode_block + chat_mode_block;
