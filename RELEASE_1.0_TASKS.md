@@ -145,7 +145,8 @@ record the result here.
    (as of `c528fe5`).
    Distribution (decided 2026-12-18): the `.hpkg` is attached to the GitHub
    release, and the recipe goes to HaikuPorts so HaiCode reaches HaikuDepot.
-   The README's install section describes both.
+   The README gives the GitHub download as the install route and mentions
+   HaikuDepot as coming; update it once the HaikuPorts recipe is accepted.
 5. ~~**First-run onboarding** — provider setup, connection test, model selection.~~
    **Done** — skippable `SetupWindow` on the first launch with no usable provider
    (and from Settings → Run setup), draft-provider connection test (GET /models,

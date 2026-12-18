@@ -38,27 +38,18 @@ each session as you go.
 
 ## Installing
 
-### From HaikuDepot
-
-Open **HaikuDepot**, search for HaiCode, and click **Install**. You can also
-install it from Terminal:
-
-```
-pkgman install haicode
-```
-
-### From GitHub
-
-If HaiCode isn't in HaikuDepot yet, download the package
-(`haicode-1.0.0-1-x86_64.hpkg`) from
+Download the HaiCode package (`haicode-1.0.0-1-x86_64.hpkg`) from
 <https://github.com/linuxid10t/HaiCode/releases> and install it from Terminal:
 
 ```
 pkgman install ~/Downloads/haicode-1.0.0-1-x86_64.hpkg
 ```
 
-Either way, HaiCode then appears in the Deskbar menu under **Applications**.
-To build it from source instead, see [docs/development.md](docs/development.md).
+HaiCode then appears in the Deskbar menu under **Applications**. To build it
+from source instead, see [docs/development.md](docs/development.md).
+
+HaiCode is coming to HaikuDepot too. Once it's there, you'll be able to
+install and update it from HaikuDepot like any other application.
 
 ### Optional extras
 
