@@ -1320,6 +1320,14 @@ cover a `$(nproc)` substitution.
    backups, and housekeeping. The internal detail it dropped (tool-exchange
    repair, compaction mechanics, retirement) is already in `CLAUDE.md`.
    Inbound anchors in the README and `docs/configuration.md` were updated.
+7. Closed: `docs/permissions.md` described the gate's layers and classifier
+   internals. It was rewritten for users: what runs without asking, the
+   approval window, the Permissions menu presets, mode limits, the three tabs
+   of the Permissions window, writing rules (action/resource table, examples,
+   last-match-wins, session choices beating Deny and Ask rules, command-pattern
+   segments and `$(…)`), the inspector, and what never asks. The internals
+   remain in `CLAUDE.md`. With this, every user doc linked from the README is
+   written for users.
 
 ---
 
