@@ -63,6 +63,7 @@ private:
     BButton*      test_btn_    = nullptr;
     BButton*      finish_btn_  = nullptr;
 
+    bool apply_pending_ = false;
     bool models_live_   = false;
     std::thread worker_;
     std::shared_ptr<haicode::Provider> draft_;

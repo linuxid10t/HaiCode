@@ -745,11 +745,43 @@ provider_json(const std::map<std::string, haicode::ProviderConfig>& providers)
 }
 
 void
-SettingsWindow::_SendProviderUpdate()
+SettingsWindow::_SendProviderUpdate(std::map<std::string, haicode::ProviderConfig> proposed,
+                                    std::string edited_id)
 {
     BMessage updated(MSG_PROVIDERS_UPDATED);
-    updated.AddString("providers", provider_json(config_.providers).dump().c_str());
-    target_.SendMessage(&updated);
+    updated.AddString("providers", provider_json(proposed).dump().c_str());
+    updated.AddMessenger("editor", BMessenger(this));
+    if (target_.SendMessage(&updated) == B_OK) {
+        pending_apply_ = MSG_PROVIDERS_UPDATED;
+        pending_providers_ = std::move(proposed);
+        pending_provider_id_ = std::move(edited_id);
+    }
+}
+
+void
+SettingsWindow::_AcceptProviderUpdate()
+{
+    config_.providers = std::move(pending_providers_);
+    _RepopulateList();
+    const auto prev_primary = _MarkedProviderId();
+    const auto prev_fb = _MarkedFBProviderId();
+    _RebuildProviderMenus();
+    const auto primary = _MarkedProviderId();
+    const auto fallback = _MarkedFBProviderId();
+    const auto& edited = pending_provider_id_;
+    if (primary != prev_primary || (!edited.empty() && primary == edited)) {
+        if (primary.empty()) {
+            BMessage empty(MSG_MODELS_LOADED);
+            empty.AddString("provider_id", "");
+            PostMessage(&empty);
+        } else {
+            _FetchModelsForMarkedProvider();
+        }
+    }
+    if (fallback != prev_fb || (!edited.empty() && fallback == edited)) {
+        if (fallback.empty()) PostMessage(MSG_FB_PROVIDER_SET);
+        else _FetchFBModelsForMarkedProvider();
+    }
 }
 
 void
@@ -776,27 +808,36 @@ SettingsWindow::_ApplyDialogResult(BMessage* msg)
         p.api_key = existing->second.api_key;
     else
         p.api_key = incoming_key;
-    config_.providers[p.id] = std::move(p);
-    _RepopulateList();
-
-    std::string prev_primary = _MarkedProviderId();
-    std::string prev_fb      = _MarkedFBProviderId();
-    _RebuildProviderMenus();
-    _SendProviderUpdate();
-    if (_MarkedProviderId() != prev_primary || _MarkedProviderId() == id_s)
-        _FetchModelsForMarkedProvider();
-    if (_MarkedFBProviderId() != prev_fb || _MarkedFBProviderId() == id_s)
-        _FetchFBModelsForMarkedProvider();
+    auto proposed = config_.providers;
+    proposed[p.id] = std::move(p);
+    _SendProviderUpdate(std::move(proposed), id_s);
 }
 
 void
 SettingsWindow::MessageReceived(BMessage* msg)
 {
     switch (msg->what) {
+        case MSG_CONFIG_APPLY_RESULT: {
+            bool accepted = false;
+            msg->FindBool("accepted", &accepted);
+            const auto pending = pending_apply_;
+            pending_apply_ = 0;
+            if (pending == MSG_SETTINGS_SAVED && accepted) {
+                Quit();
+                return;
+            }
+            if (pending == MSG_PROVIDERS_UPDATED && accepted)
+                _AcceptProviderUpdate();
+            pending_providers_.clear();
+            pending_provider_id_.clear();
+            break;
+        }
         case MSG_PROVIDER_ADD:
+            if (pending_apply_) break;
             _OpenEditor("");
             break;
         case MSG_PROVIDER_EDIT: {
+            if (pending_apply_) break;
             int32 sel = list_->CurrentSelection();
             if (sel < 0) break;
             auto it = config_.providers.begin();
@@ -805,41 +846,22 @@ SettingsWindow::MessageReceived(BMessage* msg)
             break;
         }
         case MSG_PROVIDER_REMOVE: {
+            if (pending_apply_) break;
             int32 sel = list_->CurrentSelection();
             if (sel < 0) break;
             auto it = config_.providers.begin();
             std::advance(it, sel);
-            config_.providers.erase(it);
-            _RepopulateList();
-
-            // Refresh the General-tab dropdowns: removing the marked default
-            // moves the mark to another provider (or "(none configured)"), so
-            // refetch when it did.
-            std::string prev_primary = _MarkedProviderId();
-            std::string prev_fb      = _MarkedFBProviderId();
-            _RebuildProviderMenus();
-            _SendProviderUpdate();
-            if (_MarkedProviderId() != prev_primary) {
-                if (_MarkedProviderId().empty()) {
-                    BMessage empty(MSG_MODELS_LOADED);
-                    empty.AddString("provider_id", "");
-                    PostMessage(&empty);
-                } else {
-                    _FetchModelsForMarkedProvider();
-                }
-            }
-            if (_MarkedFBProviderId() != prev_fb) {
-                if (_MarkedFBProviderId().empty())
-                    PostMessage(new BMessage(MSG_FB_PROVIDER_SET));
-                else
-                    _FetchFBModelsForMarkedProvider();
-            }
+            auto proposed = config_.providers;
+            proposed.erase(it->first);
+            _SendProviderUpdate(std::move(proposed));
             break;
         }
         case MSG_PROVIDER_DIALOG_DONE:
+            if (pending_apply_) break;
             _ApplyDialogResult(msg);
             break;
         case MSG_SAVE:
+            if (pending_apply_) break;
             _Save();
             break;
         case MSG_MODEL_CHANGED: {
@@ -927,7 +949,7 @@ SettingsWindow::MessageReceived(BMessage* msg)
             break;
         }
         case MSG_CANCEL:
-            Quit();
+            if (!pending_apply_) Quit();
             break;
         default: {
             // Selection-changed notifications land here.
@@ -1063,8 +1085,8 @@ SettingsWindow::_Save()
         if (chk && chk->Value() == B_CONTROL_ON)
             saved.AddString("default_skill", id.c_str());
 
-    target_.SendMessage(&saved);
-    Quit();
+    saved.AddMessenger("editor", BMessenger(this));
+    if (target_.SendMessage(&saved) == B_OK) pending_apply_ = MSG_SETTINGS_SAVED;
 }
 
 std::string

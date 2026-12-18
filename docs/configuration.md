@@ -112,6 +112,11 @@ local Ollama instance) is registered keyless.
 In the GUI, **Settings → Preferences** opens a list-based editor where you can
 add, edit, and remove providers; changes persist to the global config file. The
 provider dropdown in the toolbar is rebuilt dynamically from the config.
+Settings, provider edits, and setup apply without restarting the engine.
+HaiCode asks before interrupting only the running sessions whose selected
+provider is changed or removed. If none are affected, there is no interruption
+prompt. Cancel leaves the saved settings unchanged. Ordinary Settings changes,
+such as the thinking display, do not stop running turns.
 
 ## Model database
 

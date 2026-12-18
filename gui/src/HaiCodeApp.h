@@ -47,7 +47,9 @@ private:
     // Owned haicode objects
     std::unique_ptr<haicode::Database>        db_;
     std::unique_ptr<haicode::SessionStore>    store_;
-    std::unique_ptr<haicode::ProviderRegistry> providers_;
+    std::shared_ptr<const haicode::ProviderRegistry> providers_;
+    std::map<std::string, haicode::ProviderConfig> registered_configs_;
+    bool chatgpt_was_signed_in_ = false;
     std::unique_ptr<haicode::ToolRegistry>    tools_;
     std::unique_ptr<haicode::PermissionGate>  perm_gate_;
     std::unique_ptr<haicode::PermissionRequestBroker> perm_broker_;
@@ -131,24 +133,19 @@ private:
     void _ShowPermissionsCenter();
     void _RefreshPermissionsCenter();
     void _ShowModelDatabase();
-    bool _ApplyProviders(const BMessage* msg);
-    void _RefreshProviders();
-    // Warn-and-ask before a change that would interrupt every running
-    // session (settings save, provider update). Lists ALL running sessions,
-    // including background ones. Returns true only for the explicit
-    // "Interrupt and apply" choice; Cancel leaves app, window, DB, and the
-    // config files completely untouched. Whole-app changes ONLY — a
-    // directory switch affects one session and goes through
-    // _ConfirmSessionInterrupt instead.
-    bool _ConfirmDisruptiveChange(const char* what);
-    // Confirm interrupting the picker’s session. The window applies the move
-    // and interrupts that session only; declining does not mutate anything.
-    bool _ConfirmSessionInterrupt(const std::string& session_id, const char* what);
+    using ProviderMap = std::map<std::string, haicode::ProviderConfig>;
+    static bool _ReadProviders(const BMessage* msg, ProviderMap& updated);
+    bool _ConfirmProviderChanges(const ProviderMap& proposed, bool signed_in,
+                                 const char* what);
+    void _RefreshProviders(bool signed_in);
+    bool _ConfirmSessionInterrupt(const std::vector<std::string>& sessions,
+                                  const char* what);
+    std::vector<BMessage> deferred_saves_;
 
     // Retiring/join/delete work for session deletion runs on tracked worker
     // threads (never the looper — joins can wait on network teardown) and
     // posts MSG_SESSION_DELETED back. The workers reference engine_, so they
-    // are joined before any engine shutdown/replacement.
+    // are joined before engine shutdown.
     void _JoinLifecycleWorkers();
 
     bool housekeeping_pending_ = false;
@@ -174,8 +171,4 @@ private:
     void _LoadModelsDevCache();   // cache file → installed catalog (no I/O wait)
     void _StartModelsDevRefresh();
     void _OnModelsDevRefreshed(BMessage* msg);
-
-    // Replace the engine after handing the window its new pointer. When supplied,
-    // keep the old provider registry alive until the retiring engine is destroyed.
-    void _RecreateEngine(std::unique_ptr<haicode::ProviderRegistry> next_providers = nullptr);
 };

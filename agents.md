@@ -62,12 +62,12 @@ Rules:
   turns, atomically reject stale baseline writes, and join outside engine/UI
   locks on shutdown or retirement; no detached workers.
 
-- **Disruptive changes warn and ask.** Settings saves and provider updates go
-  through `HaiCodeApp::_ConfirmDisruptiveChange` and interrupt all running
-  sessions on replacement. Directory picks carry the originating session ID;
-  only that session is confirmed and interrupted if running. Cancel leaves
-  state unchanged. Each turn uses its own directory and config snapshot;
-  the gate pulls trusted project rules after global rules at check time.
+- **Disruptive changes warn and ask.** Settings, provider, and setup saves apply
+  live. Confirm and interrupt only running sessions whose selected provider is
+  changed or removed; directory picks confirm only the originating session.
+  Cancel leaves state unchanged. Each turn keeps its starting directory,
+  config, and provider (unless explicitly switched mid-turn); the gate pulls
+  trusted project rules after global rules at check time.
 
 - **Session deletion is confirmed and retired.** `SessionEngine::delete_session`
   marks the session retiring (spawns refused, queue discarded), interrupts

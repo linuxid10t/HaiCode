@@ -1,25 +1,28 @@
-1	English	application/x-vnd.haicode	91969715
+1	English	application/x-vnd.haicode	4002564171
 Export Session…	MainWindow		Export Session…
 Model:	SetupWindow		Model:
 Check free disk space and that the settings directory is writable.	ErrorPresenter		Check free disk space and that the settings directory is writable.
 +	MainWindow		+
 Compact the context with /compact or start a new session.	ErrorPresenter		Compact the context with /compact or start a new session.
 Send the message again; if it persists, check the provider's status page.	ErrorPresenter		Send the message again; if it persists, check the provider's status page.
+Applying the provider setup	HaiCodeApp		Applying the provider setup
 	PermissionsCenterWindow		
 Question	AskUserWindow		Question
 Review the Policies tab in the Permissions window.	ErrorPresenter		Review the Policies tab in the Permissions window.
 Only my entries	ModelDatabaseWindow		Only my entries
 Check that the home and settings directories exist.	ErrorPresenter		Check that the home and settings directories exist.
 Offline Mode	MainWindow		Offline Mode
+Interrupt it and apply anyway?	HaiCodeApp		Interrupt it and apply anyway?
 LM Studio	SetupWindow		LM Studio
 Allow This Target for This Session	PermissionWindow		Allow This Target for This Session
 Search engine:	SettingsWindow		Search engine:
 The session database rejected an operation.	ErrorPresenter		The session database rejected an operation.
 Allow Once	PermissionWindow		Allow Once
 Select Working Directory	MainWindow		Select Working Directory
+Move Down	PermissionsCenterWindow		Move Down
 Delete session	MainWindow		Delete session
 Cache write $/1M:	ModelDatabaseWindow		Cache write $/1M:
-Move Down	PermissionsCenterWindow		Move Down
+Applying new settings	HaiCodeApp		Applying new settings
 Ollama	SetupWindow		Ollama
 The server answered, but not with a usable model list.	ErrorPresenter		The server answered, but not with a usable model list.
 Conversation	MainWindow		Conversation
@@ -88,6 +91,7 @@ The settings file could not be read.	ErrorPresenter		The settings file could not
 Delete Session	MainWindow		Delete Session
 Cancel	AskUserWindow		Cancel
 Sign in with ChatGPT…	SettingsWindow		Sign in with ChatGPT…
+Updating providers	HaiCodeApp		Updating providers
 Pick a listed model, or check the base URL under Settings, Providers.	ErrorPresenter		Pick a listed model, or check the base URL under Settings, Providers.
 No provider is configured.	ErrorPresenter		No provider is configured.
 The provider returned a server error.	ErrorPresenter		The provider returned a server error.
@@ -95,6 +99,7 @@ Export Session	MainWindow		Export Session
 Revoke	PermissionsCenterWindow		Revoke
 Model ID:	SetupWindow		Model ID:
 Temporary grants (this session):	PermissionsCenterWindow		Temporary grants (this session):
+Changing the project directory	HaiCodeApp		Changing the project directory
 Send the message again in a moment.	ErrorPresenter		Send the message again in a moment.
 Allow reads everywhere	PermissionsCenterWindow		Allow reads everywhere
 Nothing to retry yet.	MainWindow		Nothing to retry yet.
@@ -129,8 +134,8 @@ Check that the settings directory exists and is readable.	ErrorPresenter		Check 
 build ✓	MainWindow		build ✓
 	ModelDatabaseWindow		
 General	SettingsWindow		General
-Loaded project configuration	PermissionsCenterWindow		Loaded project configuration
 Move Up	PermissionsCenterWindow		Move Up
+Loaded project configuration	PermissionsCenterWindow		Loaded project configuration
 Check the provider settings; the terminal log has details.	ErrorPresenter		Check the provider settings; the terminal log has details.
 OK	ErrorPresenter		OK
 Attach	MainWindow		Attach
@@ -146,6 +151,7 @@ Open a session to export it.	MainWindow		Open a session to export it.
 Permission Request	PermissionWindow		Permission Request
 Stopped: a tool call was denied.	ErrorPresenter		Stopped: a tool call was denied.
 Wait a moment and send the message again.	ErrorPresenter		Wait a moment and send the message again.
+Any queued prompts for this session will be discarded.	HaiCodeApp		Any queued prompts for this session will be discarded.
 Check that the base URL includes the API path (for example /v1), or enter the model id by hand.	ErrorPresenter		Check that the base URL includes the API path (for example /v1), or enter the model id by hand.
 Context size (tokens):	SettingsWindow		Context size (tokens):
 Copy	MainWindow		Copy
@@ -169,8 +175,8 @@ The provider rejected the request.	ErrorPresenter		The provider rejected the req
 Resume last session	SettingsWindow		Resume last session
 Advanced settings	SetupWindow		Advanced settings
 Revert to Built-in	ModelDatabaseWindow		Revert to Built-in
-Standard	MainWindow		Standard
 Waiting for approval:	PermissionsCenterWindow		Waiting for approval:
+Standard	MainWindow		Standard
 Session:	PermissionsCenterWindow		Session:
 Compaction failed — full context retained.	MainWindow		Compaction failed — full context retained.
 The provider is temporarily unavailable.	ErrorPresenter		The provider is temporarily unavailable.
@@ -184,6 +190,7 @@ Bypass permissions	PermissionsCenterWindow		Bypass permissions
 Inspect	PermissionsCenterWindow		Inspect
 Remove	PermissionsCenterWindow		Remove
 Base URL (optional):	SettingsWindow		Base URL (optional):
+…and %zu more	HaiCodeApp		…and %zu more
 Could not open README.md beside HaiCode.	HaiCodeApp		Could not open README.md beside HaiCode.
 Cancel	PermissionsCenterWindow		Cancel
 Max output:	ModelDatabaseWindow		Max output:
@@ -203,6 +210,7 @@ Compact	MainWindow		Compact
 About HaiCode	MainWindow		About HaiCode
 No providers configured. Click Add to create one.	SettingsWindow		No providers configured. Click Add to create one.
 Global configuration	PermissionsCenterWindow		Global configuration
+Interrupt them and apply anyway?	HaiCodeApp		Interrupt them and apply anyway?
 A tool failed.	ErrorPresenter		A tool failed.
 Signed in	SetupWindow		Signed in
 Check free disk space and the permissions of the settings directory.	ErrorPresenter		Check free disk space and the permissions of the settings directory.
@@ -211,6 +219,7 @@ Check the tool's settings; the terminal log has details.	ErrorPresenter		Check t
 Delete failed	MainWindow		Delete failed
 Plan Review	PlanReviewWindow		Plan Review
 Cancel	ModelDatabaseWindow		Cancel
+%s stops this running session:	HaiCodeApp		%s stops this running session:
 OpenRouter	SetupWindow		OpenRouter
 Auto-write	MainWindow		Auto-write
 Cancel	SettingsWindow		Cancel
@@ -222,6 +231,7 @@ Permission Rule	PermissionRuleEditWindow		Permission Rule
 Thinking display:	SettingsWindow		Thinking display:
 Not signed in	SetupWindow		Not signed in
 Max results:	SettingsWindow		Max results:
+Any queued prompts for these sessions will be discarded.	HaiCodeApp		Any queued prompts for these sessions will be discarded.
 Authentication with the provider failed.	ErrorPresenter		Authentication with the provider failed.
 Enter an API key first.	SetupWindow		Enter an API key first.
 Skills	MainWindow		Skills
@@ -240,6 +250,7 @@ Trust	HaiCodeApp		Trust
 Max tokens:	MainWindow		Max tokens:
 OpenAI-compatible	SetupWindow		OpenAI-compatible
 Activity	PermissionsCenterWindow		Activity
+%s stops these running sessions:	HaiCodeApp		%s stops these running sessions:
 Provider	SetupWindow		Provider
 Operation inspector (no execution, no prompt):	PermissionsCenterWindow		Operation inspector (no execution, no prompt):
 ChatGPT (Experimental)	SetupWindow		ChatGPT (Experimental)

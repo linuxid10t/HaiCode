@@ -262,13 +262,9 @@ public:
     // ask callback is used again). The broker must outlive the engine.
     void set_permission_broker(PermissionRequestBroker* broker);
 
-    const AppConfig& config() const {
-        // Construction-time view of the APP's directory at launch. Session
-        // work never reads this — it resolves config_for(session.directory)
-        // per turn. Kept for callers that only need global-scope values
-        // (providers, model defaults) or the pre-set_global_layer() state.
-        return config_;
-    }
+    // Test-only view of the construction-time config. Session work resolves
+    // its own config through config_for().
+    const AppConfig& config() const { return config_; }
 
     // Live model-database overrides (context windows, vision, pricing).
     // Seeded from the config at construction; set_model_overrides() swaps
@@ -292,6 +288,8 @@ public:
     // directory and no session has project rules — exactly the behaviour
     // before per-directory lookup existed. Do not "simplify" this away: the
     // existing test suites build their engines from an in-memory AppConfig.
+    // The constructor borrows its registry: keep it alive and immutable
+    // until engine destruction or install an owned snapshot before use.
     //
     // A running turn freezes the pointer it resolved at turn start, so its
     // directory and its config always match; a directory change lands on the
@@ -314,9 +312,11 @@ public:
 
     // Read-only access to the provider registry (used by the UI to look up
     // discovered context windows for the context meter).
-    ProviderRegistry& providers() { return providers_; }
+    std::shared_ptr<const ProviderRegistry> providers() const { return providers_snapshot(); }
+    void set_providers(std::shared_ptr<const ProviderRegistry> providers);
 
 private:
+    std::shared_ptr<const ProviderRegistry> providers_snapshot() const;
     void agentic_loop(const std::string& session_id);
 
     // Surface a DbError from a GUI-thread persist as a StepFailed event
@@ -390,6 +390,8 @@ private:
 
     // Vision fallback: explicit user-selected model and registered provider.
     bool vision_fallback_ready(const AppConfig& conf);
+    std::shared_ptr<Provider> resolve_vision_fallback(const AppConfig& conf,
+                                                      std::string& provider_id);
 
     // Persists one request's cost/usage (SessionStore::update_cost) and
     // publishes CostUpdated with the session's new persisted totals, so a
@@ -463,7 +465,9 @@ private:
                                 const std::string& model_id);
 
     SessionStore& store_;
-    ProviderRegistry& providers_;
+    // Take on its own, not under mu_, config_cache_mu_, or in_flight_mu_.
+    mutable std::mutex providers_mu_;
+    std::shared_ptr<const ProviderRegistry> providers_;
     ToolRegistry& tools_;
     PermissionGate& permissions_;
     SessionEventBus& bus_;
@@ -613,7 +617,7 @@ private:
         std::mutex mu;
         SessionEngine* engine = nullptr;
     };
-    // A copied gate callback may outlive the engine during replacement.
+    // A copied gate callback may outlive the engine during teardown.
     std::shared_ptr<ProjectLookupState> project_lookup_;
 };
 

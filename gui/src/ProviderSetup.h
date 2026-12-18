@@ -5,7 +5,10 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
+
+using ProviderConfigs = std::map<std::string, haicode::ProviderConfig>;
 
 // Builds a provider registry from configured entries, applying the
 // usability rules the app has always used:
@@ -19,7 +22,18 @@
 // provider, which is what lets the setup window test a connection without
 // touching the live engine's providers.
 std::unique_ptr<haicode::ProviderRegistry> make_provider_registry(
-    const std::map<std::string, haicode::ProviderConfig>& providers);
+    const ProviderConfigs& providers,
+    const haicode::ProviderRegistry* previous = nullptr,
+    const ProviderConfigs* previous_configs = nullptr);
+
+std::unique_ptr<haicode::ProviderRegistry> make_provider_registry(
+    const ProviderConfigs& providers, const haicode::ProviderRegistry* previous,
+    const ProviderConfigs* previous_configs, bool chatgpt_signed_in);
+
+// Only existing IDs can be affected; additions are not interruptions.
+std::set<std::string> changed_provider_ids(
+    const ProviderConfigs& old_configs, const ProviderConfigs& new_configs,
+    bool chatgpt_was_signed_in, bool chatgpt_signed_in);
 
 // True when nothing usable is configured and first-run setup should be
 // offered. Existing users with environment credentials, keyless local

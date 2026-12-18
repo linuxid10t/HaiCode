@@ -861,7 +861,7 @@ SessionEngine::SessionEngine(SessionStore& store,
                               SessionEventBus& bus,
                               const AppConfig& config)
     : store_(store)
-    , providers_(providers)
+    , providers_(&providers, [](const ProviderRegistry*) {})
     , tools_(tools)
     , permissions_(permissions)
     , bus_(bus)
@@ -884,6 +884,16 @@ SessionEngine::SessionEngine(SessionStore& store,
         return lookup->engine ? lookup->engine->project_rules_for_session(sid)
                               : std::vector<PermissionRule>{};
     });
+}
+
+std::shared_ptr<const ProviderRegistry> SessionEngine::providers_snapshot() const {
+    std::lock_guard<std::mutex> lock(providers_mu_);
+    return providers_;
+}
+
+void SessionEngine::set_providers(std::shared_ptr<const ProviderRegistry> providers) {
+    std::lock_guard<std::mutex> lock(providers_mu_);
+    providers_.swap(providers);
 }
 
 std::shared_ptr<const ModelOverrides> SessionEngine::model_overrides() const {
@@ -1029,11 +1039,7 @@ void SessionEngine::shutdown() {
     for (auto& [provider, token] : title_streams)
         if (provider) provider->cancel(token);
 
-    // 3. Join the snapshotted runners. A worker blocked on a permission
-    // future cannot be waited out here; callers must not destroy a running
-    // engine while a permission dialog is pending (the GUI routes through
-    // _RecreateEngine(); the app-quit path calls exit() before destruction
-    // ever runs).
+    // 3. Join runners after cancelling broker waits and streams.
     for (auto& t : threads)
         t.join();
 
@@ -1085,10 +1091,11 @@ std::string SessionEngine::create_session(const std::string& project_dir,
     // Determine provider: use explicit arg, then fall back to registered providers
     std::string eff_provider = provider_id;
     if (eff_provider.empty()) {
-        if (providers_.get("anthropic"))      eff_provider = "anthropic";
-        else if (providers_.get("openai"))    eff_provider = "openai";
+        const auto registry = providers_snapshot();
+        if (registry->get("anthropic"))      eff_provider = "anthropic";
+        else if (registry->get("openai"))    eff_provider = "openai";
         else {
-            auto ids = providers_.available_ids();
+            auto ids = registry->available_ids();
             if (!ids.empty()) eff_provider = ids.front();
         }
     }
@@ -1381,9 +1388,7 @@ void SessionEngine::set_permission_broker(PermissionRequestBroker* broker) {
     perm_broker_ = broker;
     if (broker) {
         // Route unresolved gate Asks through the broker so they carry full
-        // context and become cancellable. The gate outlives any single
-        // engine instance (GUI recreates engines against the same gate), so
-        // reinstalling on each engine is safe.
+        // context and become cancellable.
         permissions_.set_ask_callback_ex(
             [broker](const ToolContext& ctx, const std::string& tool_name,
                      const std::string& action, const std::string& resource,
@@ -2047,7 +2052,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         }
     }
 
-    auto provider = providers_.get(provider_id);
+    auto provider = providers_snapshot()->get(provider_id);
     if (!provider) {
         publish_failure(session_id, "No provider available for: " + provider_id);
         return;
@@ -2259,7 +2264,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                 // overwriting the same session_providers_ key drops the stale
                 // entry. Unknown id: keep the old object and warn (review #7).
                 if (provider_id != fetched_provider_id) {
-                    auto next = providers_.get(provider_id);
+                    auto next = providers_snapshot()->get(provider_id);
                     if (next) {
                         provider = next;
                         fetched_provider_id = provider_id;
@@ -3756,25 +3761,25 @@ void SessionEngine::spawn_title_refinement(
 
 bool SessionEngine::vision_fallback_ready(const AppConfig& conf)
 {
-    if (conf.vision_fallback_model.empty())
-        return false;
-    // Resolve the fallback provider: explicit config wins; empty means "same
-    // provider as the session".
-    std::string pid = conf.vision_fallback_provider;
-    if (pid.empty()) pid = conf.provider;
-    if (!providers_.get(pid)) {
+    std::string pid;
+    return resolve_vision_fallback(conf, pid) != nullptr;
+}
+
+std::shared_ptr<Provider> SessionEngine::resolve_vision_fallback(
+    const AppConfig& conf, std::string& pid)
+{
+    if (conf.vision_fallback_model.empty()) return nullptr;
+    pid = conf.vision_fallback_provider.empty() ? conf.provider : conf.vision_fallback_provider;
+    auto provider = providers_snapshot()->get(pid);
+    if (!provider) {
         static std::atomic<bool> warned{false};
         if (!warned.exchange(true)) {
             fprintf(stderr, "[engine] vision fallback provider not registered: %s\n",
                     pid.c_str());
         }
-        return false;
     }
-    // No prefix-table check on the fallback model: it is an explicit user
-    // choice, trusted as-is. Local vision servers (llava, qwen-vl, custom
-    // names) are rarely in the kVisionModels table, and rejecting them here
-    // silently disabled the feature for exactly the setups that need it.
-    return true;
+    // The model is an explicit user choice and need not be in the vision table.
+    return provider;
 }
 
 std::string SessionEngine::describe_image(Provider& provider,
@@ -3850,11 +3855,8 @@ void SessionEngine::backfill_attachment_descriptions(
     const std::atomic<bool>* interrupted,
     const std::string& stream_token)
 {
-    if (!vision_fallback_ready(conf)) return;
-
-    std::string pid = conf.vision_fallback_provider;
-    if (pid.empty()) pid = conf.provider;
-    auto provider = providers_.get(pid);
+    std::string pid;
+    auto provider = resolve_vision_fallback(conf, pid);
     if (!provider) return;
     {
         std::lock_guard<std::mutex> lock(mu_);
@@ -3944,7 +3946,7 @@ void SessionEngine::compact_now(const std::string& session_id) {
     std::string model_id = model_json.value("id", cfg->merged.model);
     std::string provider_id = model_json.value("provider_id", "anthropic");
 
-    auto provider = providers_.get(provider_id);
+    auto provider = providers_snapshot()->get(provider_id);
     if (!provider) {
         nlohmann::json ev;
         ev["session_id"] = session_id;

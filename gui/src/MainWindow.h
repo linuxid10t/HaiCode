@@ -70,9 +70,6 @@ public:
     // posts to self; the approval window replies by request id via be_app.
     void PostPermissionRequest(const haicode::PermissionRequest& req);
 
-    // Called by HaiCodeApp while holding the window lock.
-    void SetEngine(haicode::SessionEngine& engine);
-
     // Called by HaiCodeApp once, before Show(). The window switches the
     // relay's active session itself, synchronously, right before loading a
     // transcript — a relay switch that lagged behind the load (it used to
@@ -228,7 +225,7 @@ private:
     std::set<std::string> open_perm_sessions_;
 
     // Engine & store (not owned — owned by HaiCodeApp)
-    haicode::SessionEngine* engine_;  // pointer so HaiCodeApp can swap it on settings change
+    haicode::SessionEngine* engine_;  // set at startup and stable for the window lifetime
     haicode::SessionStore&  store_;
     std::string             project_dir_;
     std::string             default_model_;

@@ -633,16 +633,15 @@ Verified:
 
 Spec:
 
-- Saving Settings, changing providers, or changing directory calls
-  `_RecreateEngine`, which shuts down the engine and interrupts every running
-  session. Warn and ask first, or defer the recreate until runs finish.
+- Saving Settings, changing providers, or changing directory originally shut
+  down the engine and interrupted every running session. The original fix
+  required warning and asking first, or deferring until runs finished.
 
-Verified:
+Current behavior:
 
-- `_ConfirmDisruptiveChange(...)` gates provider updates, settings saves, and
-  directory switches (`HaiCodeApp.cpp:461,556`); it lists every running session
-  including background ones, defaults to Cancel, and directory changes are
-  proposed (`MSG_DIR_PROPOSED` → `MSG_DIR_APPLY`) rather than applied.
+- Saves apply live and confirm only running sessions whose provider changed or
+  was removed. Directory changes are still proposed (`MSG_DIR_PROPOSED` →
+  `MSG_DIR_APPLY`) and confirm only the affected session. Cancel is the default.
 
 ### Task 17. Safe session deletion — **Done** (`72d376d`)
 
@@ -1098,7 +1097,7 @@ Outstanding:
    counter, and cancels + joins on any edit or close (`get()` is now cancellable); results
    go through `ErrorPresenter`. Discovered models are labeled "from server", per-type
    suggestions "suggested, not verified", and a manual id is always accepted. Finish posts
-   `MSG_SETUP_APPLY`; `HaiCodeApp` confirms through `_ConfirmDisruptiveChange`, merges the
+   `MSG_SETUP_APPLY`; `HaiCodeApp` confirms only affected running sessions, merges the
    entry into the global layer, and persists via the providers save and `sync_global_scope`
    (never through `MSG_SETTINGS_SAVED`, whose default-skills reset would wipe the list).
    Compiled and unit-tested; the live GUI flow still needs the manual checks in the

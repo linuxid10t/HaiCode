@@ -1323,24 +1323,6 @@ MainWindow::RebuildProviderMenu(const std::map<std::string, haicode::ProviderCon
 }
 
 void
-MainWindow::SetEngine(haicode::SessionEngine& engine)
-{
-    engine_ = &engine;
-    static_cast<SessionListView*>(session_list_)->SetEngine(engine_);
-    // Row generations and step ids are per engine; the new one starts over.
-    loaded_row_gen_ = 0;
-    stream_step_id_.clear();
-    engine_running_ = !active_session_id_.empty()
-        && engine_->is_running(active_session_id_);
-    queued_prompts_ = active_session_id_.empty()
-        ? 0 : static_cast<int>(engine_->queued_prompt_count(active_session_id_));
-    streaming_state_ = engine_running_ ? "thinking" : "idle";
-    current_tool_name_.clear();
-    chat_view_->EndStreaming();
-    _UpdateStatusStrip();
-}
-
-void
 MainWindow::SelectProvider(const std::string& provider_id)
 {
     if (provider_menu_->Select("provider_id", provider_id)) {
@@ -1620,7 +1602,7 @@ MainWindow::MessageReceived(BMessage* msg)
                 }
             }
             skills_list_->Invalidate();
-            char hdr[32];
+            char hdr[48];
             snprintf(hdr, sizeof(hdr), "Skills (%d/%zu on)", on,
                      skill_ids_.size());
             if (skills_header_) skills_header_->SetText(hdr);
@@ -1653,7 +1635,7 @@ MainWindow::MessageReceived(BMessage* msg)
             }
             break;
         case MSG_SETTINGS_SAVED:
-            // Engine was recreated with new config — refresh the context meter
+            // Config was pushed live — refresh the context meter
             // and the skills list (default skills may have changed).
             _UpdateMaxContext();
             _RefreshSkills();
@@ -2146,7 +2128,8 @@ MainWindow::_VisionAvailable()
     if (!conf.vision_fallback_model.empty()) {
         std::string fpid = conf.vision_fallback_provider.empty()
                          ? default_provider_ : conf.vision_fallback_provider;
-        return engine_->providers().get(fpid) != nullptr;
+        const auto registry = engine_->providers();
+        return registry->get(fpid) != nullptr;
     }
     return false;
 }
@@ -3699,7 +3682,7 @@ MainWindow::_RefreshSkills()
         if (is_on) ++on;
     }
 
-    char hdr[32];
+    char hdr[48];
     snprintf(hdr, sizeof(hdr), "Skills (%d/%zu on)", on, skills.size());
     if (skills_header_) skills_header_->SetText(hdr);
 }
@@ -4168,7 +4151,8 @@ MainWindow::_UpdateMaxContext()
 
     // Sync fast path: config override → provider cache (no I/O) → prefix
     // table. Shown immediately so the meter always tracks the selection.
-    auto provider = engine_->providers().get(pid);
+    const auto registry = engine_->providers();
+    auto provider = registry->get(pid);
     const auto overrides = engine_->model_overrides();
     int override_ctx = haicode::user_context_window(mid, overrides->contexts);
     int peeked = provider ? provider->peek_model_context(mid) : 0;
@@ -4187,8 +4171,7 @@ MainWindow::_UpdateMaxContext()
     if (override_ctx > 0 || !provider || peeked > 0)
         return;
 
-    // Capture the shared_ptr by value: engine_ may be swapped by SetEngine()
-    // while the fetch is in flight; the Provider object stays alive.
+    // Keep the provider alive even if a save swaps the registry during the fetch.
     std::shared_ptr<haicode::Provider> prov = provider;
     BMessenger msgr(this);
     std::thread([prov, pid, mid, msgr]() {

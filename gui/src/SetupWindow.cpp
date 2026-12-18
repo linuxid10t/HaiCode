@@ -299,8 +299,7 @@ void SetupWindow::_CancelTest()
 void SetupWindow::_Finish()
 {
     auto model = _SelectedModel();
-    if (model.empty()) return;
-    _CancelTest();
+    if (model.empty() || apply_pending_) return;
     std::string id, type;
     haicode::ProviderConfig cfg;
     _CollectDraft(id, cfg, type);
@@ -310,8 +309,8 @@ void SetupWindow::_Finish()
     apply.AddString("api_key", cfg.api_key.c_str());
     apply.AddString("base_url", cfg.base_url.c_str());
     apply.AddString("model", model.c_str());
-    app_.SendMessage(&apply);
-    Quit();
+    apply.AddMessenger("editor", BMessenger(this));
+    apply_pending_ = app_.SendMessage(&apply) == B_OK;
 }
 
 void SetupWindow::MessageReceived(BMessage* msg)
@@ -408,6 +407,14 @@ void SetupWindow::MessageReceived(BMessage* msg)
             }
             break;
         }
+        case MSG_CONFIG_APPLY_RESULT: {
+            bool accepted = false;
+            if (!apply_pending_) break;
+            apply_pending_ = false;
+            if (msg->FindBool("accepted", &accepted) == B_OK && accepted
+                && QuitRequested()) Quit();
+            break;
+        }
         case B_QUIT_REQUESTED:
             if (QuitRequested()) Quit();
             break;
@@ -418,6 +425,7 @@ void SetupWindow::MessageReceived(BMessage* msg)
 
 bool SetupWindow::QuitRequested()
 {
+    if (apply_pending_) return false;
     _CancelTest();
     return true;
 }

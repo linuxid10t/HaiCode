@@ -23,8 +23,11 @@ interruption. An accepted move clears temporary permission grants for the moved
 session, but keeps its permission toggles.
 
 A turn still winding down uses its original directory and project configuration.
-The next turn uses the new project. Settings and provider changes that replace
-the provider registry still ask before interrupting all running sessions.
+The next turn uses the new project. [Settings and provider saves](configuration.md#providers)
+apply live. A provider edit or removal only prompts to interrupt running
+sessions using that provider, and accepting discards only their queued prompts.
+Other sessions keep running. A session still set to a removed provider reports
+that no provider is available at its next turn; select another provider to continue.
 
 ## Auto-compaction (checkpoint-based)
 

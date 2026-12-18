@@ -94,6 +94,8 @@ add_executable(test_session_list_item tests/test_session_list_item.cpp src/Sessi
 target_include_directories(test_session_list_item PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(test_session_list_item PRIVATE ${BE_LIB} ${ROOT_LIB})
 add_test(NAME session_list_item COMMAND test_session_list_item)
+# Its fixed timestamp expectation is in UTC, not the machine's local zone.
+set_tests_properties(session_list_item PROPERTIES ENVIRONMENT "TZ=UTC0")
 
 # Status-strip glyph resolution: state glyphs must degrade to covered BMP
 # symbols (never missing-glyph boxes) when no emoji font is installed.

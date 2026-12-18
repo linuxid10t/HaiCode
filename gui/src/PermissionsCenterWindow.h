@@ -56,8 +56,7 @@ private:
 // Modeless, resizable Permissions center: Session (controls, pending queue,
 // grants), Policies (persistent rule editor + operation inspector),
 // Activity. One instance per application; HaiCodeApp owns everything it
-// references for the whole app lifetime (engine accessor is a stable
-// function since the engine object is recreatable).
+// references for the whole app lifetime.
 class PermissionsCenterWindow : public BWindow {
 public:
     PermissionsCenterWindow(haicode::PermissionGate& gate,

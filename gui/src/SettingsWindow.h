@@ -65,13 +65,19 @@ public:
                    bool start_new_session);
 
     void MessageReceived(BMessage* msg) override;
+    bool QuitRequested() override { return pending_apply_ == 0; }
 
 private:
     void _RepopulateList();
     std::string _SummaryFor(const haicode::ProviderConfig& p) const;
     void _OpenEditor(const std::string& editing_id);
     void _ApplyDialogResult(BMessage* msg);
-    void _SendProviderUpdate();
+    void _SendProviderUpdate(std::map<std::string, haicode::ProviderConfig> proposed,
+                             std::string edited_id = {});
+    void _AcceptProviderUpdate();
+    uint32 pending_apply_ = 0;
+    std::map<std::string, haicode::ProviderConfig> pending_providers_;
+    std::string pending_provider_id_;
     void _Save();
     void _FetchModelsForMarkedProvider();
     void _FetchFBModelsForMarkedProvider();  // fallback pair's model fetch

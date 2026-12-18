@@ -52,7 +52,8 @@ static const uint32 MSG_EXPORT_SAVE     = 'EXsv';  // save panel → window: "re
 static const uint32 MSG_EXPORT_RUN      = 'EXrn';  // window → be_app: "session_id","path","format" (0 md, 1 json)
 static const uint32 MSG_EXPORT_DONE     = 'EXdn';  // be_app → window: "ok","session_id","path"[,"reason"]
 static const uint32 MSG_SETTINGS_SAVED  = 'SVst';  // carries "providers" JSON string
-static const uint32 MSG_PROVIDERS_UPDATED = 'PVup'; // carries only "providers" JSON string
+static const uint32 MSG_PROVIDERS_UPDATED = 'PVup'; // carries "providers" JSON string
+static const uint32 MSG_CONFIG_APPLY_RESULT = 'CFar'; // app → editor: "accepted"
 
 // SettingsWindow internal
 static const uint32 MSG_PROVIDER_ADD    = 'PVad';  // add button

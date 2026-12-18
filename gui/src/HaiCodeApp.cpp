@@ -217,7 +217,10 @@ HaiCodeApp::ReadyToRun()
     // Housekeeping precedes all engine work; retry failures at a later idle pass.
     housekeeping_pending_ = !_RunHousekeeping();
     SetPulseRate(30LL * 1000 * 1000);
-    providers_ = make_provider_registry(config_.providers);
+    registered_configs_ = config_.providers;
+    chatgpt_was_signed_in_ = haicode::codex_auth_signed_in();
+    auto initial_providers = make_provider_registry(registered_configs_, nullptr, nullptr,
+                                                    chatgpt_was_signed_in_);
     tools_     = std::make_unique<haicode::ToolRegistry>();
     perm_gate_ = std::make_unique<haicode::PermissionGate>();
     bus_       = std::make_unique<haicode::SessionEventBus>();
@@ -279,7 +282,9 @@ HaiCodeApp::ReadyToRun()
 
     // --- 10. Create SessionEngine ---
     engine_ = std::make_unique<haicode::SessionEngine>(
-        *store_, *providers_, *tools_, *perm_gate_, *bus_, config_);
+        *store_, *initial_providers, *tools_, *perm_gate_, *bus_, config_);
+    providers_ = std::move(initial_providers);
+    engine_->set_providers(providers_);
     engine_->set_global_layer(global_layer_);
     engine_->set_permission_broker(perm_broker_.get());
 
@@ -403,9 +408,24 @@ HaiCodeApp::QuitRequested()
     _exit(0);
 }
 
+static void reply_config_apply(const BMessage& msg, bool accepted)
+{
+    BMessenger editor;
+    if (msg.FindMessenger("editor", &editor) != B_OK) return;
+    BMessage reply(MSG_CONFIG_APPLY_RESULT);
+    reply.AddBool("accepted", accepted);
+    editor.SendMessage(&reply);
+}
+
 void
 HaiCodeApp::MessageReceived(BMessage* msg)
 {
+    // The housekeeping worker can hold the engine and store locks across VACUUM.
+    if (housekeeping_running_ && (msg->what == MSG_SETTINGS_SAVED
+        || msg->what == MSG_PROVIDERS_UPDATED || msg->what == MSG_SETUP_APPLY)) {
+        deferred_saves_.push_back(*msg);
+        return;
+    }
     switch (msg->what) {
         case MSG_PERMISSION_DECISION: {
             // Approval-window reply routed by request id. Unknown/stale ids
@@ -495,7 +515,7 @@ HaiCodeApp::MessageReceived(BMessage* msg)
                 if (!session || session->directory == path) break;
             }
             bool running = *sid && engine_ && engine_->is_running(sid);
-            if (running && !_ConfirmSessionInterrupt(sid, "Changing the project directory"))
+            if (running && !_ConfirmSessionInterrupt({sid}, B_TRANSLATE("Changing the project directory")))
                 break;
             BMessage apply(MSG_DIR_APPLY);
             apply.AddString("path", path);
@@ -667,19 +687,28 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             const char* key = nullptr;
             const char* url = nullptr;
             const char* model = nullptr;
-            if (msg->FindString("provider_id", &pid) != B_OK || !pid || !*pid) break;
+            if (msg->FindString("provider_id", &pid) != B_OK || !pid || !*pid) {
+                reply_config_apply(*msg, false);
+                break;
+            }
             msg->FindString("type", &type);
             msg->FindString("api_key", &key);
             msg->FindString("base_url", &url);
             msg->FindString("model", &model);
-            if (!_ConfirmDisruptiveChange("Applying the provider setup")) break;
 
             haicode::ProviderConfig pcfg;
             pcfg.type = type ? type : "";
             pcfg.api_key = pcfg.type == "chatgpt" ? "" : (key ? key : "");
             pcfg.base_url = pcfg.type == "chatgpt" ? "" : (url ? url : "");
+            auto proposed = global_layer_.values.providers;
+            proposed[pid] = std::move(pcfg);
+            const bool signed_in = haicode::codex_auth_signed_in();
+            if (!_ConfirmProviderChanges(proposed, signed_in, B_TRANSLATE("Applying the provider setup"))) {
+                reply_config_apply(*msg, false);
+                break;
+            }
             haicode::AppConfig& g = global_layer_.values;
-            g.providers[pid] = pcfg;
+            g.providers = std::move(proposed);
             g.provider = pid;
             if (model && *model) g.model = model;
 
@@ -691,8 +720,8 @@ HaiCodeApp::MessageReceived(BMessage* msg)
                 if (!haicode::sync_global_scope(g, haicode::global_config_path(), err))
                     show_error_alert("Config save failed", present_config_error(err));
             }
-            _SyncMergedConfig();
-            _RefreshProviders();
+            _RefreshProviders(signed_in);
+            reply_config_apply(*msg, true);
             if (main_window_) {
                 main_window_->PostMessage(new BMessage(MSG_SETTINGS_SAVED));
                 BMessage fetch(MSG_FETCH_MODELS);
@@ -702,13 +731,20 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             break;
         }
         case MSG_PROVIDERS_UPDATED: {
-            if (!_ConfirmDisruptiveChange("Updating providers")) break;
-            if (!_ApplyProviders(msg)) break;
+            ProviderMap proposed;
+            const bool signed_in = haicode::codex_auth_signed_in();
+            if (!_ReadProviders(msg, proposed)
+                || !_ConfirmProviderChanges(proposed, signed_in, B_TRANSLATE("Updating providers"))) {
+                reply_config_apply(*msg, false);
+                break;
+            }
+            global_layer_.values.providers = std::move(proposed);
             auto providers = haicode::providers_to_json(
                 global_layer_.values.providers);
             save_config_at(haicode::global_config_path(), "providers",
                 [providers](nlohmann::json& j) { j["providers"] = providers; });
-            _RefreshProviders();
+            _RefreshProviders(signed_in);
+            reply_config_apply(*msg, true);
             break;
         }
         case MSG_DELETE_SESSION_CONFIRMED: {
@@ -805,6 +841,9 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             msg->FindBool("ok", &ok);
             housekeeping_running_ = false;
             if (!ok) housekeeping_pending_ = true;
+            std::vector<BMessage> saves;
+            saves.swap(deferred_saves_);
+            for (auto& save : saves) MessageReceived(&save);
             break;
         }
         case MSG_MODELS_DEV_REFRESHED:
@@ -857,8 +896,14 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             break;
         }
         case MSG_SETTINGS_SAVED: {
-            if (!_ConfirmDisruptiveChange("Applying new settings")) break;
-            if (!_ApplyProviders(msg)) break;
+            ProviderMap proposed;
+            const bool signed_in = haicode::codex_auth_signed_in();
+            if (!_ReadProviders(msg, proposed)
+                || !_ConfirmProviderChanges(proposed, signed_in, B_TRANSLATE("Applying new settings"))) {
+                reply_config_apply(*msg, false);
+                break;
+            }
+            global_layer_.values.providers = std::move(proposed);
 
             // Settings edits the GLOBAL layer; the merged config_ is
             // re-derived from it below. Applying here (not to config_) is
@@ -999,8 +1044,8 @@ HaiCodeApp::MessageReceived(BMessage* msg)
                 });
 
             // Re-derive the merged config the engine/UI read.
-            _SyncMergedConfig();
-            _RefreshProviders();
+            _RefreshProviders(signed_in);
+            reply_config_apply(*msg, true);
             main_window_->PostMessage(new BMessage(MSG_SETTINGS_SAVED));
 
             // Re-fetch models for the currently selected provider.
@@ -1044,7 +1089,7 @@ HaiCodeApp::_SyncMergedConfig()
         // Push the GLOBAL layer live: every session's per-directory config is
         // re-resolved from it (the cache is cleared), so a Settings save, a
         // trust accept, or a Model Database / policy save reaches running
-        // sessions on their next step or tool call — no engine restart.
+        // sessions on their next turn or permission check — no engine restart.
         engine_->set_global_layer(global_layer_);
     }
     // Configured rules are the GLOBAL ones only; a session's project rules
@@ -1083,51 +1128,57 @@ HaiCodeApp::_MaybePromptProjectTrust()
 }
 
 bool
-HaiCodeApp::_ConfirmDisruptiveChange(const char* what)
+HaiCodeApp::_ConfirmProviderChanges(const ProviderMap& proposed, bool signed_in,
+                                    const char* what)
 {
-    if (!engine_) return true;
-    auto running = engine_->running_sessions();
-    if (running.empty()) return true;
+    auto changed = changed_provider_ids(registered_configs_, proposed,
+                                       chatgpt_was_signed_in_, signed_in);
+    if (!engine_ || changed.empty()) return true;
 
-    // Name every running session — background ones included, not just the
-    // active window's. Titles over raw ids so the user recognizes their work.
-    std::string names;
-    int shown = 0;
-    for (const auto& sid : running) {
-        if (shown == 6) {
-            names += "…and " + std::to_string(running.size() - shown) + " more\n";
-            break;
-        }
-        auto si = store_->get(sid);
-        std::string title = (si && !si->title.empty()) ? si->title : sid;
-        if (!names.empty()) names += "\n";
-        names += "• " + title;
-        ++shown;
+    std::vector<std::string> affected;
+    for (const auto& sid : engine_->running_sessions()) {
+        auto session = store_->get(sid);
+        if (!session) continue;
+        auto model = nlohmann::json::parse(session->model_json, nullptr, false);
+        if (!model.is_object()) continue;
+        auto id = model.find("provider_id");
+        if (id == model.end() ? changed.contains("anthropic")
+                              : id->is_string() && changed.contains(id->get<std::string>()))
+            affected.push_back(sid);
     }
-
-    BString text;
-    text << what << " stops every running session:\n\n"
-         << names.c_str()
-         << "\n\nInterrupt them and apply anyway?";
-    // Cancel is the safe choice: Escape and the default button leave the app,
-    // the window, the DB, and the config files completely unchanged.
-    BAlert* alert = new BAlert( B_TRANSLATE("Running sessions") , text.String(), B_TRANSLATE("Cancel") , B_TRANSLATE("Interrupt and Apply") , nullptr,
-                               B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-    alert->SetShortcut(0, B_ESCAPE);
-    return alert->Go() == 1;
+    if (affected.empty()) return true;
+    if (!_ConfirmSessionInterrupt(affected, what)) return false;
+    for (const auto& sid : affected) engine_->interrupt(sid);
+    return true;
 }
 
 bool
-HaiCodeApp::_ConfirmSessionInterrupt(const std::string& session_id, const char* what)
+HaiCodeApp::_ConfirmSessionInterrupt(const std::vector<std::string>& sessions,
+                                     const char* what)
 {
-    auto si = store_->get(session_id);
-    std::string title = (si && !si->title.empty()) ? si->title : session_id;
+    const bool single = sessions.size() == 1;
     BString text;
-    text << what << " stops this running session:\n\n"
-         << "• " << title.c_str() << "\n\n"
-         << "Any queued prompts for this session will be discarded.\n\n"
-         << "Interrupt it and apply anyway?";
-    BAlert* alert = new BAlert(B_TRANSLATE("Running session"), text.String(),
+    text.SetToFormat(single ? B_TRANSLATE("%s stops this running session:")
+                            : B_TRANSLATE("%s stops these running sessions:"), what);
+    text << "\n\n";
+    constexpr size_t kMaxShown = 6;
+    for (size_t i = 0; i < sessions.size() && i < kMaxShown; ++i) {
+        const auto& sid = sessions[i];
+        auto si = store_->get(sid);
+        const auto& title = (si && !si->title.empty()) ? si->title : sid;
+        text << "• " << title.c_str() << "\n";
+    }
+    if (sessions.size() > kMaxShown) {
+        BString more;
+        more.SetToFormat(B_TRANSLATE("…and %zu more"), sessions.size() - kMaxShown);
+        text << more << "\n";
+    }
+    text << "\n" << (single ? B_TRANSLATE("Any queued prompts for this session will be discarded.")
+                            : B_TRANSLATE("Any queued prompts for these sessions will be discarded."))
+         << "\n\n" << (single ? B_TRANSLATE("Interrupt it and apply anyway?")
+                              : B_TRANSLATE("Interrupt them and apply anyway?"));
+    BAlert* alert = new BAlert(single ? B_TRANSLATE("Running session")
+                                     : B_TRANSLATE("Running sessions"), text.String(),
         B_TRANSLATE("Cancel"), B_TRANSLATE("Interrupt and Apply"), nullptr,
         B_WIDTH_AS_USUAL, B_WARNING_ALERT);
     alert->SetDefaultButton(alert->ButtonAt(0));
@@ -1136,14 +1187,13 @@ HaiCodeApp::_ConfirmSessionInterrupt(const std::string& session_id, const char* 
 }
 
 bool
-HaiCodeApp::_ApplyProviders(const BMessage* msg)
+HaiCodeApp::_ReadProviders(const BMessage* msg, ProviderMap& updated)
 {
     const char* text = nullptr;
     if (msg->FindString("providers", &text) != B_OK || !text) return false;
     try {
         auto j = nlohmann::json::parse(text);
         if (!j.is_object()) return false;
-        std::map<std::string, haicode::ProviderConfig> updated;
         for (auto& [id, v] : j.items()) {
             haicode::ProviderConfig p;
             p.id = id;
@@ -1155,10 +1205,6 @@ HaiCodeApp::_ApplyProviders(const BMessage* msg)
             p.base_url = v.value("base_url", "");
             updated[id] = std::move(p);
         }
-        // Providers are global-scope: edit the global layer, then re-merge
-        // so config_ (engine + UI) reflects global + project as loaded.
-        global_layer_.values.providers = std::move(updated);
-        _SyncMergedConfig();
         return true;
     } catch (...) {
         return false;
@@ -1398,55 +1444,23 @@ HaiCodeApp::_JoinLifecycleWorkers()
 }
 
 void
-HaiCodeApp::_RefreshProviders()
+HaiCodeApp::_RefreshProviders(bool signed_in)
 {
-    auto next_providers = make_provider_registry(config_.providers);
-    _RecreateEngine(std::move(next_providers));
-    if (main_window_) {
-        main_window_->Lock();
+    const auto& proposed = global_layer_.values.providers;
+    if (registered_configs_.size() != proposed.size()
+        || !changed_provider_ids(registered_configs_, proposed,
+                                 chatgpt_was_signed_in_, signed_in).empty()) {
+        providers_ = make_provider_registry(proposed, providers_.get(),
+                                            &registered_configs_, signed_in);
+        registered_configs_ = proposed;
+        engine_->set_providers(providers_);
+    }
+    chatgpt_was_signed_in_ = signed_in;
+    _SyncMergedConfig();
+    if (main_window_ && main_window_->Lock()) {
         main_window_->RebuildProviderMenu(config_.providers);
         main_window_->Unlock();
     }
-}
-
-void
-HaiCodeApp::_RecreateEngine(std::unique_ptr<haicode::ProviderRegistry> next_providers)
-{
-    // Deletion workers reference engine_; they must exit before it does.
-    _JoinLifecycleWorkers();
-    // That join is for an engine REPLACEMENT, not a quit: a models.dev fetch
-    // it cancelled is simply abandoned (the sticky-cancelled client is
-    // dropped; the next Pulse builds a fresh one and retries).
-    models_dev_quitting_ = false;
-    models_dev_http_.reset();
-    if (engine_) {
-        engine_->cancel_pending_asks();
-        // Accepted replacement stops every run deliberately — background
-        // sessions too, matching what the confirmation dialog promised.
-        for (auto& sid : engine_->running_sessions())
-            engine_->interrupt(sid);
-        engine_->shutdown();
-    }
-
-    // The retiring engine's shutdown() closed the broker (cancel_all); the
-    // shared broker must serve the new engine, so lift the block before the
-    // replacement starts running. Waits denied by the shutdown stay denied.
-    if (perm_broker_)
-        perm_broker_->reopen();
-
-    auto old_engine = std::move(engine_);
-    auto old_providers = next_providers ? std::move(providers_) : nullptr;
-    if (next_providers) providers_ = std::move(next_providers);
-    engine_ = std::make_unique<haicode::SessionEngine>(
-        *store_, *providers_, *tools_, *perm_gate_, *bus_, config_);
-    engine_->set_global_layer(global_layer_);
-    engine_->set_permission_broker(perm_broker_.get());
-    if (main_window_) {
-        main_window_->Lock();
-        main_window_->SetEngine(*engine_);
-        main_window_->Unlock();
-    }
-    old_engine.reset();
 }
 
 std::string

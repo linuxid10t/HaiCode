@@ -5,6 +5,7 @@
 
 #include "ProviderSetup.h"
 #include "SetupWindowState.h"
+#include "../../lib/tests/test_check.h"
 
 #include <haicode/codex_auth.h>
 #include <haicode/util.h>
@@ -161,7 +162,43 @@ int main() {
         CHECK(r2->available_ids() == std::vector<std::string>{"chatgpt"},
               "signed-in chatgpt registers");
         CHECK(!needs_setup(*r2), "signed-in chatgpt: no setup needed");
+        auto still_signed_in = make_provider_registry(c, r2.get(), &c);
+        TEST_REQUIRE(still_signed_in->get("chatgpt") == r2->get("chatgpt"),
+            "signed-in provider is reused");
         haicode::codex_auth_clear();
+        auto signed_out = make_provider_registry(c, r2.get(), &c);
+        TEST_REQUIRE(!signed_out->get("chatgpt"), "sign-out removes registered ChatGPT");
+        const std::set<std::string> chatgpt_only{"chatgpt"};
+        TEST_REQUIRE(changed_provider_ids(c, c, true, false) == chatgpt_only
+            && changed_provider_ids(c, c, false, true) == chatgpt_only,
+            "both sign-in transitions change the ChatGPT entry");
+    }
+    {
+        CFG old;
+        for (const char* id : {"same", "key", "url", "type", "removed"}) {
+            old[id].type = "openai";
+            old[id].api_key = "test-key";
+            old[id].base_url = "http://localhost:8080/v1";
+        }
+        auto previous = make_provider_registry(old);
+        CFG next = old;
+        next["key"].api_key = "new-test-key";
+        next["url"].base_url = "http://localhost:8081/v1";
+        next["type"].type = "llamacpp";
+        next.erase("removed");
+        next["added"] = old.at("same");
+        auto registry = make_provider_registry(next, previous.get(), &old);
+        TEST_REQUIRE(registry->get("same") && registry->get("same") == previous->get("same"),
+            "unchanged entry keeps the identical provider object");
+        for (const char* id : {"key", "url", "type"})
+            TEST_REQUIRE(registry->get(id) && registry->get(id) != previous->get(id),
+                "changing any provider field replaces the object");
+        TEST_REQUIRE(!registry->get("removed") && registry->get("added"),
+            "removed provider is absent; added provider is registered");
+        const std::set<std::string> expected{"key", "url", "type", "removed"};
+        TEST_REQUIRE(changed_provider_ids(old, next, false, false) == expected,
+            "the diff reports exactly changed and removed entries");
+        TEST_REQUIRE(changed_provider_ids(old, old, false, false).empty(), "no-op diff");
     }
     // Type inference from the id when type is empty.
     {
