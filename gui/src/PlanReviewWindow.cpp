@@ -1,6 +1,7 @@
 #include "PlanReviewWindow.h"
 #include "MarkdownView.h"
 #include "Messages.h"
+#include "FontScale.h"
 
 #include <Window.h>
 #include <View.h>
@@ -32,15 +33,14 @@ PlanReviewWindow::PlanReviewWindow(const std::string& plan_markdown,
     , session_id_(session_id)
 {
     BStringView* header = new BStringView("header", B_TRANSLATE("Proposed Plan") );
-    BFont bold_font(be_bold_font);
-    bold_font.SetSize(16.0f);
+    BFont bold_font = haicode_gui::ScaledFont(16.0f / 12.0f);
+    bold_font.SetFace(B_BOLD_FACE);
     header->SetFont(&bold_font);
 
     BStringView* path_label = nullptr;
     if (!plan_path.empty()) {
         path_label = new BStringView("path_label", plan_path.c_str());
-        BFont small_font(*be_plain_font);
-        small_font.SetSize(10.0f);
+        BFont small_font = haicode_gui::ScaledFont(10.0f / 12.0f);
         small_font.SetFace(B_ITALIC_FACE);
         path_label->SetFont(&small_font);
         path_label->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));

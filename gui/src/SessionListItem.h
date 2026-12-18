@@ -11,9 +11,6 @@ class BView;
 class BFont;
 struct rgb_color;
 
-// Horizontal gutter left of the title, reserved for the activity glyph.
-constexpr float kSpinnerGutter = 22.0f;
-
 // Activity glyph cycle, matching Claude Code: the six-frame base array
 // played forward, then reversed (12 frames total). The doubled frames at
 // the two turnarounds are intentional.
@@ -33,6 +30,12 @@ constexpr const char* kSpinnerFrames[12] = {
     "\xC2\xB7",             // ·
 };
 constexpr int kSpinnerFrameCount = 12;
+
+// Horizontal gutter left of the title, reserved for the activity glyph.
+// Derived from the spinner glyph's advance width so it scales with the UI
+// font (HiDPI): the fixed 22 px it used to be stayed tiny next to a glyph
+// that grows with the font.
+float SpinnerGutter(const BFont& font);
 
 // Section header row ("Today", "Yesterday", a project directory, …) between
 // session rows. It occupies a view index but has no corresponding session ID.

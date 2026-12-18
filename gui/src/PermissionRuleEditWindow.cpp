@@ -1,5 +1,6 @@
 #include "PermissionRuleEditWindow.h"
 #include "Messages.h"
+#include "FontScale.h"
 
 #include <Button.h>
 #include <LayoutBuilder.h>
@@ -55,8 +56,7 @@ PermissionRuleEditWindow::PermissionRuleEditWindow(BMessenger target,
         "A bash Allow pattern must cover every ;, &&, || and | segment of\n"
         "the command. A git Allow covers the subcommand's mutating forms\n"
         "too (e.g. branch also covers branch -D).");
-    BFont small(*be_plain_font);
-    small.SetSize(10.0f);
+    BFont small = haicode_gui::ScaledFont(10.0f / 12.0f);
     syntax->SetFont(&small);
 
     auto* save = new BButton("save", B_TRANSLATE("OK") , new BMessage(kBtnSave));

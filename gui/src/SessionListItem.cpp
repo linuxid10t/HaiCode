@@ -121,6 +121,12 @@ SessionListItem::SetModifiedTime(int64_t time_updated)
     return changed;
 }
 
+float
+SpinnerGutter(const BFont& font)
+{
+    return font.StringWidth(kSpinnerFrames[1]) + 12.0f;
+}
+
 const char*
 SessionListItem::SpinnerGlyph(int frame, const BFont& font)
 {
@@ -173,15 +179,16 @@ SessionListItem::DrawItem(BView* owner, BRect frame, bool complete)
     font.GetHeight(&metrics);
     if (running_) {
         const char* glyph = SpinnerGlyph(spinner_frame_, font);
+        float gutter = SpinnerGutter(font);
         float glyph_width = font.StringWidth(glyph);
-        float x = frame.left + 6 + (kSpinnerGutter - 6 - glyph_width) / 2;
+        float x = frame.left + 6 + (gutter - 6 - glyph_width) / 2;
         owner->DrawString(glyph, BPoint(x, frame.top + 4 + metrics.ascent));
     }
     // The gutter is always reserved so titles stay put when activity
     // starts or stops; only the glyph comes and goes.
-    frame.left += kSpinnerGutter;
+    frame.left += SpinnerGutter(font);
     float line = std::ceil(metrics.ascent + metrics.descent + metrics.leading);
-    float width = std::max(0.0f, frame.Width() - 12 - kSpinnerGutter);
+    float width = std::max(0.0f, frame.Width() - 12 - SpinnerGutter(font));
     BString title(Text());
     font.TruncateString(&title, B_TRUNCATE_END, width);
     owner->DrawString(title.String(), BPoint(frame.left + 6, frame.top + 4 + metrics.ascent));
