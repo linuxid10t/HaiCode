@@ -168,6 +168,9 @@ record the result here.
 10. ~~**Docs sweep** — the six stale statements listed under Phase 10.~~ Done.
 11. **Re-run the gate on the current tree** — 59 tests. No full run has been
     recorded since the five tests listed under "Status at a glance" were added.
+    Items 11 and 12, the Task 29 manual GUI checks, and the Task 28 tag
+    checksum are laid out step by step in
+    [`RELEASE_1.0_CHECKLIST.md`](RELEASE_1.0_CHECKLIST.md).
 12. ~~**Fix: a build command saved in Preferences is ignored**~~ **Fixed**
     (2026-12-18; covered by `test_config_trust`, run on Linux against
     stubbed Haiku headers, not yet on Haiku; the GUI part is untested).
