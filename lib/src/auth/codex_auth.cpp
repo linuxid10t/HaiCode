@@ -15,9 +15,13 @@
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <algorithm>
+#include <limits>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -173,20 +177,28 @@ CallbackResult wait_for_callback(int listen_fd, const std::string& expected_stat
     CallbackResult result;
     int64_t deadline = util::now_ms() + kLoginTimeoutMs;
 
-    while (util::now_ms() < deadline) {
-        fd_set readfds;
-        FD_ZERO(&readfds);
-        FD_SET(listen_fd, &readfds);
+    while (true) {
         int64_t remaining = deadline - util::now_ms();
-        timeval tv{};
-        tv.tv_sec = static_cast<long>(remaining / 1000);
-        tv.tv_usec = static_cast<long>((remaining % 1000) * 1000);
-        int ready = ::select(listen_fd + 1, &readfds, nullptr, nullptr, &tv);
-        if (ready <= 0) {
-            if (ready == 0) break;  // timed out
-            result.error = "select() failed on callback server";
+        if (remaining <= 0) break;  // timed out
+
+        // poll(), not select(): no FD_SETSIZE limit on the descriptor
+        // number, and the timeout is plain milliseconds.
+        pollfd pfd{};
+        pfd.fd = listen_fd;
+        pfd.events = POLLIN;
+        int ready = ::poll(&pfd, 1, static_cast<int>(
+            std::min<int64_t>(remaining, std::numeric_limits<int>::max())));
+        if (ready < 0) {
+            // A signal landing on this thread (e.g. SIGCHLD when the
+            // browser launched via BRoster — a child team — or any
+            // subprocess exits) interrupts the wait. That is not a
+            // failure: wait again until the deadline.
+            if (errno == EINTR) continue;
+            result.error = std::string("callback server wait failed: ")
+                + strerror(errno);
             return result;
         }
+        if (ready == 0) continue;  // loop re-checks the deadline
 
         int conn = ::accept(listen_fd, nullptr, nullptr);
         if (conn < 0) continue;
@@ -198,6 +210,7 @@ CallbackResult wait_for_callback(int listen_fd, const std::string& expected_stat
             timeval rtv{1, 0};
             setsockopt(conn, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof(rtv));
             ssize_t n = ::recv(conn, buf, sizeof(buf), 0);
+            if (n < 0 && errno == EINTR) continue;
             if (n <= 0) break;
             req.append(buf, static_cast<size_t>(n));
         }
