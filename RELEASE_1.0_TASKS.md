@@ -23,6 +23,12 @@ Release (83.1 s)** after a reboot, on the fourth consecutive full run — the
 three before it each failed exactly one loopback test (see "Status at a
 glance"). The Task 28 package was re-staged from this tree, and the recipe
 lints clean under HaikuPorter 1.5.3 as `dev-util/haicode`.
+Re-baselined 2026-12-18 against `c528fe5` by reading code only: the twelve
+commits since `e98be5f` change no task status. The suite grew from 54 to
+**59 tests**, and the gate has **not** been re-run on this tree (the audit ran
+in a Linux container, which cannot build HaiCode). Task 19's web-tool budget,
+Task 29's setup-window entry, the Phase 10 docs, and "Beyond the plan" were
+brought up to date.
 
 ## Status at a glance
 
@@ -71,6 +77,15 @@ neither HaiCode nor libcurl. The symptoms are reproducible externally, but
 the exact cause remains open; this does not establish that every HTTP test
 failure has the same cause.
 
+**2026-12-18 (`c528fe5`), not re-run.** Five tests were added after `e98be5f`:
+`test_models_dev`, `test_provider_swap`, `test_session_config`, and
+`test_tool_output` (library), and `compaction_status` (GUI). CTest now
+registers 59: 47 library tests from the `foreach` in `lib/CMakeLists.txt` and
+12 from `gui/CMakeLists.txt`. The last recorded full runs are from before
+these were added: 54/54 at `e98be5f`, then 53/54 (Release, `test_http_client`)
+in the setup-rework check. Next step: run a bounded full run on Haiku and
+record the result here.
+
 | Phase | Task | Status |
 |---|---|---|
 | 0 — Test gate | 1 CTest + build hardening | Done |
@@ -91,7 +106,7 @@ failure has the same cause.
 | | 16 Disruptive-change confirmation | Done |
 | | 17 Safe session deletion | Done |
 | 5 — Permissions | 18 Rules beat built-ins | Done |
-| | 19 Web bounds, visible screenshots | Done (revised scope) |
+| | 19 Web bounds, visible screenshots | Done (revised scope; budget now 50 KiB) |
 | | 20 Rule matching, read-only git | Done |
 | 6 — File system | 21 Attributes + symlinks | Done |
 | | 22 Non-destructive diff | Done |
@@ -103,7 +118,7 @@ failure has the same cause.
 | 8 — Smaller fixes | All six items | Done |
 | 9 — Packaging | 28 Identity + packaging | **Partly done** (identity, icon, version, About/`--version`, install rules, recipe, HaikuPorter lint done; clean-system install open) |
 | | 29 GUI completeness | **Done** (categorized errors, first-run setup, export + backup docs, localization infrastructure, performance pass added) |
-| 10 — Documentation | Docs match code | **Done** (all stale statements closed) |
+| 10 — Documentation | Docs match code | **Done** (all stale statements closed; drift since `e98be5f` closed 2026-12-18) |
 
 ### Remaining work, in dependency order
 
@@ -123,6 +138,7 @@ failure has the same cause.
    runtime vs development deps, clean-system install + first-launch check.
    (Task 28) Rules, recipe, `.hpkg` target, and the HaikuPorter lint exist and
    pass; the real tag checksum and the clean-system check are the open parts.
+   No release tag exists yet (as of `c528fe5`).
 5. ~~**First-run onboarding** — provider setup, connection test, model selection.~~
    **Done** — skippable `SetupWindow` on the first launch with no usable provider
    (and from Settings → Run setup), draft-provider connection test (GET /models,
@@ -142,6 +158,8 @@ failure has the same cause.
    **Done** — `chat_view_bench`; the quadratic shapes were fixed by coalescing
    deltas (numbers under Task 29).
 10. ~~**Docs sweep** — the six stale statements listed under Phase 10.~~ Done.
+11. **Re-run the gate on the current tree** — 59 tests. No full run has been
+    recorded since the five tests listed under "Status at a glance" were added.
 
 Baseline at `32155ce`: Haiku x86_64 configure and build succeeded; CTest
 passed 45/45 in 58.84 seconds. Task 25 is closed with notice-only behavior:
@@ -713,6 +731,10 @@ Verified:
 
 - `max_chars` clamped to the 100 KB shared budget (`web_tools.cpp:802-806,838`);
   download bounded by the Task 11 cap with `truncated` surfaced.
+  **Since `eb3355b`** the web tools' own `MAX_OUTPUT` is 50 KiB, matching the
+  default per-result tool-output limit, so `max_chars` is clamped to `[1, 51200]`
+  (`web_tools.cpp:19,815`). The web tools return JSON, so the shared middle cut
+  never touches them.
 - Screenshot captures emit a visible transcript line (`MainWindow.cpp:2155-2157`).
 - Documented in `docs/permissions.md:49-58,71,96`.
 - Test: `test_web_tools`.
@@ -1101,7 +1123,12 @@ Outstanding:
    entry into the global layer, and persists via the providers save and `sync_global_scope`
    (never through `MSG_SETTINGS_SAVED`, whose default-skills reset would wipe the list).
    Compiled and unit-tested; the live GUI flow still needs the manual checks in the
-   plan's verification list.
+   plan's verification list. **Reworked in `96692d3`:** provider and model controls
+   are grouped in aligned boxes, ChatGPT sign-in shows only for that type, the model
+   menu shows a disabled prompt until models load, manual model-id entry and an
+   Advanced disclosure were added, and field visibility and model selection moved
+   into `SetupWindowState.h`, which `test_provider_setup` covers. The manual GUI
+   checks are still outstanding for the reworked window.
 4. ~~**Export and backup/restore** — no Markdown/JSON session export; no documented
    `sessions.db` backup/restore procedure.~~ **Done** — `lib/include/haicode/export.h` +
    `lib/src/session/export.cpp` (`test_session_export`): one distilled entry list feeds both
@@ -1217,6 +1244,17 @@ hardcoded number (`-j$(nproc)`, with `sysinfo -cpu | grep -c 'CPU #'` as the
 fallback), and `docs/permissions.md` notes that a `make*` Allow rule cannot
 cover a `$(nproc)` substitution.
 
+**Drift since `e98be5f` (found and closed 2026-12-18):**
+
+1. Closed: `agents.md` said 54 tests (43 library + 8 GUI binaries + 3); it now
+   says 59 (47 library + 9 GUI binaries + `gui_version`, `saved_frame`,
+   `gui_catkeys_sync`).
+2. Closed: `CLAUDE.md` had neither a run-list line nor a table row for
+   `test_session_config` or `compaction_status`. Both were added, and run-list
+   lines were added for `test_provider_swap` too, which already had a table row.
+   `test_models_dev` and `test_tool_output` were already documented.
+3. Closed: Task 19 above still gave the 100 KB web budget.
+
 ---
 
 ## Beyond the plan
@@ -1231,3 +1269,25 @@ OpenAI strict-template role alternation (`2edf52a`, `17b9dfc`), `/retry`
 checkpoint drop (`2631c0f`), llama.cpp effort passthrough (`1e5d99d`, `5a50599`),
 sidebar repaint and scroll-follow fixes, and session-scoped `ask_user` replies
 (`3ff5e62`).
+
+Added after `e98be5f`:
+
+- models.dev catalog as a bottom-layer fallback for context window, output cap,
+  vision, and price, matched by exact id, cached, and refreshed daily
+  (`0641720`, `test_models_dev`).
+- HiDPI: GUI fonts scale with the system UI font size (`97e1073`).
+- Per-session project directory and config. Each session resolves its own
+  project layer, frozen for the turn. A directory switch or settings save
+  invalidates a cache instead of restarting the engine, so other sessions keep
+  running (`57429be`, `test_session_config`).
+- Settings and provider saves apply live, and only running sessions whose
+  provider changed or was removed are confirmed and interrupted (`683b378`,
+  `test_provider_swap`). Task 16 above describes the current behavior.
+- Tool output over 2,000 lines or 50 KiB is cut from the middle, and the full
+  result is saved per session. `read` pages the file, and the pages stream
+  past 1 MiB. Rows that predate the limits are shrunk once without changing
+  their `output` (`eb3355b`, `6bc1248`, `677e8f6`, `test_tool_output`).
+- Compaction status in the GUI is scoped to each session (`c528fe5`,
+  `compaction_status`).
+- Anthropic stream parser takes input tokens from `message_delta` (`79f470c`),
+  and the ChatGPT sign-in callback wait retries after a signal (`aeeffe5`).
