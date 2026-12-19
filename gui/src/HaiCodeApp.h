@@ -101,6 +101,9 @@ private:
     // is invalid (missing or not a directory); shown as a BAlert in
     // ReadyToRun and then cleared. Empty = nothing to report.
     std::string startup_arg_warning_;
+    // project_dir_ came from the command line: the window opens a session
+    // in that folder instead of resuming one from another project.
+    bool project_from_command_line_ = false;
 
     // Shared holder so the broker's delivery callback can capture MainWindow*
     // safely even if the callback outlives ReadyToRun scope

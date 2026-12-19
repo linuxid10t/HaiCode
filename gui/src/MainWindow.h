@@ -46,7 +46,8 @@ public:
                const std::string& default_model,
                const std::string& default_provider,
                const std::string& last_session_id = {},
-               bool start_new_session = false);
+               bool start_new_session = false,
+               bool project_from_command_line = false);
 
     void MessageReceived(BMessage* msg) override;
     bool QuitRequested() override;

@@ -168,7 +168,7 @@ record the result here.
 10. ~~**Docs sweep** — the six stale statements listed under Phase 10.~~ Done.
 11. **Re-run the gate on the current tree** — 59 tests. No full run has been
     recorded since the five tests listed under "Status at a glance" were added.
-    Items 11 and 12, the Task 29 manual GUI checks, and the Task 28 tag
+    Items 11–13, the Task 29 manual GUI checks, and the Task 28 tag
     checksum are laid out step by step in
     [`RELEASE_1.0_CHECKLIST.md`](RELEASE_1.0_CHECKLIST.md).
 12. ~~**Fix: a build command saved in Preferences is ignored**~~ **Fixed**
@@ -198,6 +198,16 @@ record the result here.
     typed it). Otherwise, show the trust prompt. Either way, fill the Settings
     field from the project file, not the stripped merge.
     `docs/configuration.md` describes the intended behavior.
+13. ~~**Fix: starting HaiCode on a folder opens the last session's folder
+    instead**~~ **Fixed** (2026-12-19; GUI only, not compiled — check on
+    Haiku with section 2 of the checklist). Reported on Haiku: `haicode-gui
+    /tmp/hc-clean` didn't open that folder. With **On startup** set to Resume
+    (the default), `MainWindow` reopened `last_session_id`, and the session
+    switch replaced `project_dir_` with that session's directory, so a folder
+    named on the command line was ignored. Now a first-launch directory
+    argument wins: the last session if it is in that folder, else the
+    folder's newest session, else a new session there. The argument is also
+    made absolute (a relative path was stored as typed).
 
 Baseline at `32155ce`: Haiku x86_64 configure and build succeeded; CTest
 passed 45/45 in 58.84 seconds. Task 25 is closed with notice-only behavior:

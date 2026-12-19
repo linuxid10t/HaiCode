@@ -165,6 +165,10 @@ When HaiCode starts, it reopens the session you had open last. To start with
 a new session instead, set **On startup** in **Settings → Preferences →
 General**.
 
+If you start HaiCode from Terminal with a folder, for example
+`haicode-gui ~/projects/myapp`, that folder wins: HaiCode reopens your most
+recent session in that folder, or starts a new session there if it has none.
+
 ### Session names
 
 New sessions name themselves. As soon as you send your first message, the

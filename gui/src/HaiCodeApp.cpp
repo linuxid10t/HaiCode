@@ -101,7 +101,20 @@ HaiCodeApp::HaiCodeApp(int argc, char* argv[])
     if (argc > 1) {
         BEntry arg_entry(argv[1]);
         if (arg_entry.Exists() && arg_entry.IsDirectory()) {
-            project_dir_ = argv[1];
+            // Store an absolute path: a session keeps this string as its
+            // directory, and "." or "../x" would mean something else later.
+            std::string dir = argv[1];
+            if (dir.empty() || dir[0] != '/') {
+                char cwd[B_PATH_NAME_LENGTH] = {};
+                if (getcwd(cwd, sizeof(cwd))) {
+                    std::string base = cwd;
+                    if (dir == ".") dir = base;
+                    else dir = (base == "/" ? "" : base) + "/" + dir;
+                }
+            }
+            while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+            project_dir_ = dir;
+            project_from_command_line_ = true;
         } else {
             // Reject the argument but keep launching; the alert is deferred
             // to ReadyToRun — the app looper is not ready in the constructor.
@@ -292,7 +305,8 @@ HaiCodeApp::ReadyToRun()
 
     // --- 11. Create MainWindow ---
     main_window_ = new MainWindow(*engine_, *store_, project_dir_, config_.model,
-        config_.provider, last_session_id_, global_layer_.values.start_new_session);
+        config_.provider, last_session_id_, global_layer_.values.start_new_session,
+        project_from_command_line_);
     *window_holder_ = main_window_;
     // Populate the provider dropdown from config now that MainWindow exists.
     main_window_->RebuildProviderMenu(config_.providers);

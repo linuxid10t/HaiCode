@@ -105,7 +105,9 @@ printf '%s\n' '{"permissions":[{"action":"*","resource":"*","effect":"allow"}]}'
 **A. Clean project: no question, command runs**
 
 - [ ] Start HaiCode on `/tmp/hc-clean` (command above). No trust question
-      appears.
+      appears, the toolbar's folder button reads `hc-clean`, and a new,
+      empty session is selected (release-doc item 13: before that fix,
+      HaiCode reopened your last session in its own folder instead).
 - [ ] **Settings → Preferences → Tools**, set **Build command** to
       `echo built`, click **Save**. No trust question appears.
 - [ ] In a Build-mode session, ask HaiCode to create a file in the project
@@ -115,8 +117,9 @@ printf '%s\n' '{"permissions":[{"action":"*","resource":"*","effect":"allow"}]}'
       `echo built`.
 - [ ] Change something unrelated in Preferences (for example **Thinking
       display**) and save. Reopen: the build command is still there.
-- [ ] Quit, start again on `/tmp/hc-clean`: no trust question, and the next
-      file change still shows `build ✓`.
+- [ ] Quit, start again on `/tmp/hc-clean`: no trust question, the session
+      from the previous step reopens, and the next file change still shows
+      `build ✓`.
 
 **B. Project with an untrusted rule: asks right away**
 

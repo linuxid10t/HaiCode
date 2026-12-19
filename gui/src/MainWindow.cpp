@@ -115,6 +115,17 @@ private:
 constexpr uint32 kMsgSpinnerTick = 'spnt';
 
 static bool session_is_chat_only(const haicode::SessionInfo& si);
+
+// Two spellings of one folder: equal strings, or the same real path (/tmp is
+// a link to /boot/system/cache/tmp on Haiku).
+static bool same_directory(const std::string& a, const std::string& b)
+{
+    if (a.empty() || b.empty()) return false;
+    if (a == b) return true;
+    char ra[PATH_MAX], rb[PATH_MAX];
+    return realpath(a.c_str(), ra) && realpath(b.c_str(), rb)
+        && std::strcmp(ra, rb) == 0;
+}
 static std::string session_display_title(const haicode::SessionInfo& si);
 
 // ---------------------------------------------------------------------------
@@ -846,7 +857,8 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
                        const std::string& default_model,
                        const std::string& default_provider,
                        const std::string& last_session_id,
-                       bool start_new_session)
+                       bool start_new_session,
+                       bool project_from_command_line)
     : BWindow(BRect(100, 100, 1100, 750),
               B_TRANSLATE("HaiCode"),
               B_TITLED_WINDOW,
@@ -1244,9 +1256,25 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
     } else {
         _RefreshSessionList();
         auto* list = static_cast<SessionListView*>(session_list_);
-        int32 row = last_session_id.empty() ? -1 : list->IndexOfSession(last_session_id);
-        if (row < 0 && !list->Sessions().empty())
-            row = list->IndexOfSession(list->Sessions().front().id);
+        int32 row = -1;
+        if (project_from_command_line) {
+            // A folder named on the command line wins over Resume: reopen
+            // the last session if it is in that folder, else that folder's
+            // newest session, else start a new one there. Resuming a session
+            // from another project would silently replace the folder.
+            std::string wanted;
+            for (const auto& si : list->Sessions()) {
+                if (!same_directory(si.directory, project_dir_)) continue;
+                if (si.id == last_session_id) { wanted = si.id; break; }
+                if (wanted.empty()) wanted = si.id;  // newest first
+            }
+            if (!wanted.empty())
+                row = list->IndexOfSession(wanted);
+        } else {
+            row = last_session_id.empty() ? -1 : list->IndexOfSession(last_session_id);
+            if (row < 0 && !list->Sessions().empty())
+                row = list->IndexOfSession(list->Sessions().front().id);
+        }
         if (row >= 0)
             _SwitchToSession(row);
         else
