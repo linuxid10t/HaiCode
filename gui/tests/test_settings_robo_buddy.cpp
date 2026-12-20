@@ -107,6 +107,54 @@ int main()
               && !*marked_provider);
     }
 
+    // The reported bug: enable, then pick a provider. The model picker must
+    // unlock from the provider change alone, without re-toggling the checkbox.
+    {
+        haicode::AppConfig cfg;
+        cfg.provider = "worker";
+        cfg.model = "worker-model";
+        cfg.providers["worker"] = {"worker", "openai", "k", ""};
+        cfg.providers["strong"] = {"strong", "anthropic", "k", ""};
+        SettingsWindow window(cfg, BMessenger(&app), "/tmp", false);
+        window.Hide();
+        auto* enabled = check_box(&window, "rb_enabled");
+        auto* provider = field(&window, "rb_provider_field");
+        auto* model = field(&window, "rb_model_field");
+        check(enabled && provider && model);
+        // Off: provider field disabled, model field disabled.
+        check(enabled->Value() == B_CONTROL_OFF);
+        check(!provider->IsEnabled() && !model->IsEnabled());
+
+        // Enable: provider unlocks, model stays locked until a provider exists.
+        enabled->SetValue(B_CONTROL_ON);
+        BMessage on(MSG_RB_ENABLED);
+        window.MessageReceived(&on);
+        check(provider->IsEnabled() && !model->IsEnabled());
+
+        // Pick a provider through the menu's own message so the snapshot
+        // revision matches what Publish() issued.
+        provider->Menu()->AddDynamicItem(BMenu::B_INITIAL_ADD);
+        BMessage* pick = nullptr;
+        for (int i = 0; i < provider->Menu()->CountItems(); ++i) {
+            auto* item = provider->Menu()->ItemAt(i);
+            const char* id = nullptr;
+            if (item && item->Message()
+                    && item->Message()->FindString("provider_id", &id) == B_OK
+                    && std::string(id) == "strong")
+                pick = item->Message();
+        }
+        check(pick != nullptr);
+        BMessage selected(*pick);
+        window.MessageReceived(&selected);
+        check(model->IsEnabled());
+
+        // Back to "(none)" locks the model picker again.
+        enabled->SetValue(B_CONTROL_OFF);
+        BMessage off(MSG_RB_ENABLED);
+        window.MessageReceived(&off);
+        check(!provider->IsEnabled() && !model->IsEnabled());
+    }
+
     std::printf("settings robo-buddy controls: all checks passed\n");
     return 0;
 }

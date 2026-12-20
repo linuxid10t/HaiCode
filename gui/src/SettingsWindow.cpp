@@ -1034,10 +1034,15 @@ SettingsWindow::MessageReceived(BMessage* msg)
                 rb_provider_menu_->UpdateLabel(rb_provider_field_);
             }
             _FetchRBModelsForMarkedProvider();
+            // Picking a provider must unlock the model picker immediately;
+            // the enabled state depends on the marked provider, not just the
+            // checkbox.
+            _UpdateRBEnabled();
             break;
         }
         case MSG_RB_MODELS_LOADED: {
             _LoadModelSnapshot(msg, 2);
+            _UpdateRBEnabled();
             break;
         }
         case MSG_SET_PROVIDER: {
