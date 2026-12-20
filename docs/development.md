@@ -113,10 +113,14 @@ The user-facing description is [Configuration](configuration.md). The code is
   `startup_session`, `models_dev_refresh`, `tool_output`, and `providers` are
   global-only and never read from a project layer.
 - **Per-session snapshots.** `SessionEngine::config_for()` caches each
-  project's merged config by realpath; a turn keeps the directory and config
-  it started with, and a refresh (`set_global_layer`) invalidates the cache
-  for the next turn. Provider registration and model-database overrides are
-  app-wide.
+  project's merged config by realpath. `agentic_loop` drops the directory's
+  entry and reloads it at every turn start, so edits to `agents.md` or
+  `.haicode/config.json` reach the next turn without a restart; the trust
+  boundary is re-applied on each reload. A turn keeps the directory and config
+  it started with, while permission checks during it share the cached entry
+  (a refresh from `set_global_layer` or another turn starting in the same
+  folder reaches them on the next check). Provider registration and
+  model-database overrides are app-wide.
 - **Writes.** Every config write goes through `update_config_file()`: read the
   existing document, refuse to touch one that doesn't parse, apply the
   mutation while preserving unknown keys, and write through

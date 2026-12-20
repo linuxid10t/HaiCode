@@ -28,7 +28,10 @@ add up instead of replacing each other: your permission rules, extra
 instructions, and default skills are combined with the project's.
 
 A setting you change takes effect from the next reply. A reply that is
-already being written finishes with the settings it started with.
+already being written finishes with the settings it started with. This
+includes a project's settings file and its `agents.md`: HaiCode reads them
+again at the start of every reply, so an edit to either reaches the next
+reply in every session for that project.
 
 **Editing the files by hand.** The files are plain JSON. Quit HaiCode before
 editing them and start it again afterwards; otherwise HaiCode may write over
@@ -233,9 +236,11 @@ your computer, so HaiCode ignores them until you agree:
 When you open a project whose settings include any of these, HaiCode shows
 exactly what they would do, including any rule that allows everything, and
 asks whether to trust the project. **Don't Trust** is the default. If you
-trust it, HaiCode remembers. If those settings change later, it asks again.
-Changes that don't alter what they do, such as reformatting the file, don't
-trigger a new question.
+trust it, HaiCode remembers. If those settings change later, HaiCode ignores
+them again from the next reply until you trust the new version. It asks the
+next time you start HaiCode or open the project, or when you save a build
+command for it in Preferences. Changes that don't alter what they do, such as
+reformatting the file, don't trigger a new question.
 
 Other project settings, such as the model or default mode, apply whether or
 not you trust the project. Providers never come from a project at all.
@@ -249,7 +254,9 @@ for that project. If there's no `agents.md`, HaiCode reads `claude.md`
 instead, so a project already set up for other assistants works too. Upper or
 lower case doesn't matter.
 
-HaiCode can write or update this file itself when you ask it to.
+HaiCode can write or update this file itself when you ask it to. Changes,
+whether yours or HaiCode's, apply from the next reply, in every session for
+the project; there's no need to restart or start a new session.
 
 ## Build command
 
