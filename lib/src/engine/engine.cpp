@@ -896,6 +896,168 @@ SessionEngine::SessionEngine(SessionStore& store,
         return lookup->engine ? lookup->engine->project_rules_for_session(sid)
                               : std::vector<PermissionRule>{};
     });
+    // One process-wide hook: the request_review tool resolves its reviewer
+    // through the session named in its ToolContext (see run_review).
+    set_review_runner([this](const ReviewRequest& req, const ToolContext& ctx) {
+        return run_review(req, ctx);
+    });
+}
+
+void SessionEngine::reset_review_turn(const std::string& session_id) {
+    std::lock_guard<std::mutex> lock(mu_);
+    review_turn_.erase(session_id);
+}
+
+ToolResult SessionEngine::run_review(const ReviewRequest& req, const ToolContext& ctx) {
+    const std::string& session_id = ctx.session_id;
+    auto conf = session_config_for(session_id);
+    if (!conf->merged.robo_buddy.ready()) {
+        return {false, "", "request_review: Robo-Buddy is not enabled for this "
+                           "session. Enable it in Settings and pick a reviewer "
+                           "provider and model.", false};
+    }
+    const RoboBuddyConfig& buddy = conf->merged.robo_buddy;
+
+    // Budget: one reviewer call per user turn; a clarification round only
+    // when the user allows it. Counted before the call so a failure cannot
+    // be retried for free.
+    const int max_calls = buddy.allow_clarification ? 2 : 1;
+    std::string dedup = review_dedup_key(req);
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        auto& state = review_turn_[session_id];
+        auto done = state.completed.find(dedup);
+        if (done != state.completed.end())
+            return {true, done->second, "", false};
+        if (state.calls >= max_calls) {
+            return {false, "", "request_review: the per-turn reviewer budget ("
+                               + std::to_string(max_calls) + " call"
+                               + (max_calls == 1 ? "" : "s")
+                               + ") is used. Finish the turn on your own, or "
+                                 "ask the user to send another prompt.", false};
+        }
+        ++state.calls;
+    }
+
+    // Input budget: refuse rather than silently trim what the worker chose
+    // to show. The error names the overage so the next packet is narrower.
+    const int input_tokens = review_input_tokens(req);
+    if (input_tokens > buddy.input_tokens) {
+        return {false, "", "request_review: the packet is about "
+                           + std::to_string(input_tokens) + " tokens, over the "
+                           + std::to_string(buddy.input_tokens)
+                           + "-token reviewer budget. Send only the hunks the "
+                             "question needs and try again.", false};
+    }
+
+    auto provider = providers_snapshot()->get(buddy.provider);
+    if (!provider) {
+        return {false, "", "request_review: reviewer provider '" + buddy.provider
+                           + "' is not registered.", false};
+    }
+    auto overrides = model_overrides();
+
+    // Scoped cancellation: this session's run token, registered before the
+    // call so interrupt()/shutdown()/delete cancel the reviewer too.
+    std::string stream_token;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (shutting_down_ || retiring_sessions_.count(session_id)
+                || (ctx.interrupt && ctx.interrupt->load()))
+            return {false, "", "not run: session is stopping", false};
+        auto tok = session_stream_tokens_.find(session_id);
+        if (tok == session_stream_tokens_.end())
+            return {false, "", "request_review: no active run for this session.", false};
+        stream_token = tok->second;
+        fallback_providers_[session_id] = provider;
+    }
+    auto release = [&] {
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = fallback_providers_.find(session_id);
+        if (it != fallback_providers_.end() && it->second == provider)
+            fallback_providers_.erase(it);
+    };
+
+    LLMRequest llm_req = make_review_llm_request(req, buddy);
+    if (overrides) llm_req.max_tokens = clamp_max_tokens(buddy.model, llm_req.max_tokens.value_or(0));
+
+    std::string text;
+    TokenUsage usage;
+    bool failed = false;
+    std::string err;
+    auto start = std::chrono::steady_clock::now();
+
+    StreamCallbacks cbs;
+    cbs.on_text_delta = [&](const std::string& /*tid*/, const std::string& delta) {
+        if (!(ctx.interrupt && ctx.interrupt->load())) text += delta;
+    };
+    cbs.on_finish = [&](FinishReason reason, TokenUsage tok, std::vector<ToolCall>) {
+        usage = tok;
+        if (reason == FinishReason::MaxTokens) {
+            failed = true;
+            err = "reviewer output hit its token cap";
+        } else if (reason == FinishReason::Error) {
+            failed = true;
+            err = "reviewer stream reported an error";
+        }
+    };
+    cbs.on_error = [&](const std::string& error) {
+        failed = true;
+        err = error;
+    };
+    cbs.on_usage = [&](const TokenUsage& so_far) { usage = so_far; };
+
+    try {
+        provider->stream(llm_req, cbs, stream_token);
+    } catch (const std::exception& e) {
+        failed = true;
+        err = e.what();
+    } catch (...) {
+        failed = true;
+        err = "unknown exception";
+    }
+    release();
+    auto latency_ms = static_cast<int>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start).count());
+
+    // The reviewer's usage is billed to the session but never sets the
+    // worker's context meter (sets_context=false), like the vision fallback.
+    double cost = compute_step_cost(usage, buddy.provider, provider->kind(),
+                                    buddy.model, overrides->pricing);
+    record_usage(session_id, cost, usage, /*sets_context=*/false);
+
+    if (ctx.interrupt && ctx.interrupt->load())
+        return {false, "", "not run: review interrupted before it completed", false};
+    if (failed) {
+        fprintf(stderr, "[engine] robo-buddy review failed: %s\n", err.c_str());
+        return {false, "", "request_review: the reviewer did not complete ("
+                           + err + "). The change is NOT reviewed.", false};
+    }
+
+    // A2A response handling: the model's reply is the review data part of a
+    // completed task. Extract JSON from the reply, tolerating a fenced block.
+    ReviewResult review;
+    std::string parse_error;
+    nlohmann::json data = nlohmann::json::parse(text, nullptr, false);
+    if (!data.is_object()) {
+        // Tolerate ```json fences and leading prose: find the outermost braces.
+        auto first = text.find('{');
+        auto last = text.rfind('}');
+        if (first != std::string::npos && last != std::string::npos && last > first)
+            data = nlohmann::json::parse(text.substr(first, last - first + 1), nullptr, false);
+    }
+    if (!data.is_object() || !parse_review_data(data, review)) {
+        return {false, "", "request_review: the reviewer's reply could not be "
+                           "read as a review. The change is NOT reviewed.", false};
+    }
+
+    std::string out = format_review_result(review, buddy.model, latency_ms);
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        review_turn_[session_id].completed[dedup] = out;
+    }
+    return {true, out, "", false};
 }
 
 std::shared_ptr<const ProviderRegistry> SessionEngine::providers_snapshot() const {
@@ -1710,6 +1872,7 @@ bool SessionEngine::delete_session(const std::string& session_id,
         fallback_providers_.erase(session_id);
         session_stream_tokens_.erase(session_id);
         turn_dirs_.erase(session_id);
+        review_turn_.erase(session_id);
         last_compaction_step_.erase(session_id);
         last_request_shape_.erase(session_id);
         pending_mode_notice_.erase(session_id);
@@ -2005,6 +2168,8 @@ bool SessionEngine::store_prompt_row(const std::string& session_id,
         std::lock_guard<std::mutex> lock(mu_);
         last_compaction_step_[session_id] = -1;
     }
+    // Robo-Buddy budget and completed-review reuse are per user turn.
+    reset_review_turn(session_id);
 
     auto todos = store_.load_todos(session_id);
     if (!todos.empty() && std::all_of(todos.begin(), todos.end(),
@@ -2207,12 +2372,21 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         chat_mode_block = kChatModeInstructions;
     }
 
+    // Robo-Buddy block: only when a reviewer is configured for this
+    // session's config. The tool is registered regardless, but its result
+    // is a clear "not enabled" failure without a reviewer, and the wire
+    // request offers it only when this block is present (see below).
+    std::string robo_buddy_block;
+    if (conf.robo_buddy.ready())
+        robo_buddy_block = kRoboBuddyInstructions;
+
     std::string system = render_prompt(prompt_tmpl, model_id, os_info, session.directory, max_steps)
                        + agents_md_block
                        + skills_block
                        + instructions_block
                        + plan_mode_block
-                       + chat_mode_block;
+                       + chat_mode_block
+                       + robo_buddy_block;
 
     // Dynamic per-step state ({{STEPS_LEFT}}, todos, offline note) is not
     // part of the system prompt: each step's changes ride the conversation
@@ -2427,6 +2601,10 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         std::erase_if(tool_defs, [&](const ToolDefinition& td) {
             return td.name == "screenshot"
                 && !primary_supports_vision && !vision_fallback_ready(conf);
+        });
+        // Robo-Buddy: offer request_review only with a configured reviewer.
+        std::erase_if(tool_defs, [&](const ToolDefinition& td) {
+            return td.name == "request_review" && !conf.robo_buddy.ready();
         });
         // Everything but the messages that shapes this step's request. Kept
         // per session so a manual compact_now can rebuild the request the

@@ -413,8 +413,40 @@ static bool build_save_refusals() {
     return true;
 }
 
+static bool robo_buddy_is_global_only() {
+    reset();
+    auto global = haicode::load_layer(store_path());
+    CHECK(!global.values.robo_buddy.ready(), "reviewer defaults to off");
+    write_file(store_path(), R"({"robo_buddy":{"enabled":true,"provider":"review","model":"strong","input_tokens":1200,"output_tokens":300,"allow_clarification":false}})");
+    write_file(proj_config(), R"({"build_command":"make","robo_buddy":{"enabled":true,"provider":"other","model":"other","input_tokens":15000,"output_tokens":1800}})");
+    global = haicode::load_layer(store_path());
+    haicode::ProjectTrust trust;
+    for (bool trusted : {false, true}) {
+        auto loaded = haicode::load_session_config(global, proj_dir(), store_path());
+        trust = loaded.trust;
+        CHECK(trust.granted == trusted, "exercise both trust states");
+        const auto& buddy = loaded.merged.robo_buddy;
+        CHECK(buddy.ready() && buddy.provider == "review" && buddy.model == "strong",
+              "project cannot change or enable reviewer");
+        CHECK(buddy.input_tokens == 1200 && buddy.output_tokens == 300
+              && !buddy.allow_clarification, "project cannot change reviewer limits");
+        if (!trusted) {
+            std::string err;
+            CHECK(haicode::store_trust_record(store_path(), proj_dir(), trust.fingerprint, err), err);
+        }
+    }
+    const auto off = haicode::load_session_config({}, proj_dir(), store_path());
+    CHECK(!off.merged.robo_buddy.ready(), "even a trusted project cannot opt in");
+    write_file(store_path(), R"({"robo_buddy":{"enabled":true,"provider":"review","input_tokens":18446744073709551615,"output_tokens":-1}})");
+    const auto malformed = haicode::load_layer(store_path()).values.robo_buddy;
+    CHECK(!malformed.ready() && malformed.input_tokens == 2000
+          && malformed.output_tokens == 400, "incomplete destination and invalid budgets");
+    return true;
+}
+
 int main() {
     bool ok = true;
+    ok &= robo_buddy_is_global_only();
     ok &= untrusted_project_is_stripped();
     ok &= untrusted_cannot_redirect_provider();
     ok &= trusted_project_gets_gated_keys();

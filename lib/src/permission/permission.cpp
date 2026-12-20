@@ -359,7 +359,7 @@ bool tool_allowed_in_mode(const std::string& tool_name, SessionMode mode) {
             "web_search", "web_extract",
             "diff", "todo_write", "ask_user",
             "propose_plan", "discard_plan",
-            "screenshot", "date_time",
+            "screenshot", "date_time", "request_review",
         };
         return plan_allowed.count(tool_name) > 0;
     }
@@ -389,7 +389,8 @@ bool offline_mode() {
 
 bool tool_available(const std::string& tool_name, SessionMode mode) {
     return tool_allowed_in_mode(tool_name, mode)
-        && !(offline_mode() && (tool_name == "web_search" || tool_name == "web_extract"));
+        && !(offline_mode() && (tool_name == "web_search" || tool_name == "web_extract"
+                                || tool_name == "request_review"));
 }
 
 // Long options that turn an otherwise read-only invocation into a file

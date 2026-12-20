@@ -222,6 +222,61 @@ In the settings file:
 { "vision_fallback": { "provider": "anthropic", "model": "claude-haiku-5-5" } }
 ```
 
+## Robo-Buddy reviewer
+
+Robo-Buddy pairs a second, stronger model with your main model. Your main
+model stays the **worker**: it reads the code, makes the edits, and runs the
+checks. The stronger model is a **reviewer** it can consult with the
+`request_review` tool. The reviewer never edits files or runs commands; it
+only answers one focused question about code the worker quotes to it, and the
+worker is told to verify every finding against the code before acting on it.
+
+This keeps the expensive model cheap. It never sees your transcript, your
+files, or your tool list, only the few hunks the worker chooses to send, so a
+review typically costs a couple of thousand tokens rather than a whole
+context.
+
+To turn it on, open **Settings → Preferences** and, under **Robo-Buddy
+reviewer**, tick **Enable Robo-Buddy reviewer**, then pick a reviewer
+provider and model. It is off until you do.
+
+Using it:
+
+- Ask for it directly: *"Use Robo-Buddy to check this fix."* The worker sends
+  the acceptance criterion, one question, the relevant hunks, and what its
+  local checks said.
+- **Every request is shown for approval first.** The permission window shows
+  exactly what the reviewer will receive, so nothing leaves your machine
+  unseen. A Deny rule on `request_review` in **Settings → Permissions** blocks
+  it entirely.
+- The worker gets **one review per turn**, plus a second if the reviewer asks
+  for more context. An identical packet isn't sent twice.
+- A review that fails, is denied, runs over budget, or can't be read is
+  reported as **not reviewed**. It is never treated as a pass.
+- The reviewer's tokens and cost are added to the session total and shown
+  separately from your main model's context meter.
+
+In the settings file (yours only; a project file cannot turn it on or point
+it elsewhere):
+
+```json
+{
+  "robo_buddy": {
+    "enabled": true,
+    "provider": "anthropic",
+    "model": "claude-opus-4-6",
+    "input_tokens": 2000,
+    "output_tokens": 400,
+    "allow_clarification": true
+  }
+}
+```
+
+`input_tokens` is the cap on one review packet (default 2,000, up to 16,000);
+an oversized packet is refused rather than trimmed, and the worker is asked
+to narrow it. `output_tokens` caps the reply (default 400, up to 2,000).
+`allow_clarification: false` limits the worker to a single call per turn.
+
 ## Project trust
 
 A project's settings file comes with the project, so it may have been written
@@ -389,6 +444,7 @@ file only; "Both" means a project file can set it too.
 | `models`, `max_output`, `vision`, `pricing` | Yours | — | Model database entries. See [Model database](#model-database). |
 | `models_dev_refresh` | Yours | `true` | `false` stops the daily models.dev download. |
 | `vision_fallback` | Yours | — | A model that describes images for models that can't see them. See [Images and vision](#images-and-vision). |
+| `robo_buddy` | Yours | off | A stronger model the worker can ask for a focused review. See [Robo-Buddy reviewer](#robo-buddy-reviewer). |
 | `skills` | Both, added together | — | Skills turned on in new sessions, by file name. |
 | `instructions` | Both, added together | — | A list of short instructions added to every session, for example `["Answer in British English."]`. |
 | `web_search` | Both | DuckDuckGo Lite, 5 results | Search engine, number of results, and API keys. Keys in a project file need trust. |

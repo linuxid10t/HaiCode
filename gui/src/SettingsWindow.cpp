@@ -359,6 +359,8 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     selected_model_ = config_.model;
     selected_fb_provider_ = config_.vision_fallback_provider;
     selected_fb_model_ = config_.vision_fallback_model;
+    selected_rb_provider_ = config_.robo_buddy.provider;
+    selected_rb_model_ = config_.robo_buddy.model;
     provider_menu_ = new SnapshotMenu("provider");
     provider_field_ = new BMenuField("provider_field", B_TRANSLATE("Default provider:") ,
                                      provider_menu_);
@@ -477,6 +479,19 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     fb_model_field_ = new ModelMenuField("fb_model_field",
                                          "Vision fallback model:",
                                          fb_model_menu_, MSG_FB_MODEL_REFRESH);
+
+    // Robo-Buddy reviewer pair: the stronger model that answers the worker's
+    // focused `request_review` questions. Opt-in; "(none)" provider = off.
+    rb_enabled_check_ = new BCheckBox("rb_enabled",
+        B_TRANSLATE("Enable Robo-Buddy reviewer"),
+        new BMessage(MSG_RB_ENABLED));
+    rb_enabled_check_->SetValue(config_.robo_buddy.enabled ? B_CONTROL_ON : B_CONTROL_OFF);
+    rb_provider_menu_ = new SnapshotMenu("rb_provider");
+    rb_provider_field_ = new BMenuField("rb_provider_field", B_TRANSLATE("Reviewer provider:") , rb_provider_menu_);
+    rb_model_menu_ = new SnapshotMenu("rb_model");
+    rb_model_field_ = new ModelMenuField("rb_model_field",
+                                         "Reviewer model:",
+                                         rb_model_menu_, MSG_RB_MODEL_REFRESH);
     _RebuildProviderMenus();
 
     auto* general_tab = new BGroupView(B_VERTICAL, B_USE_DEFAULT_SPACING);
@@ -497,6 +512,15 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         .Add(new BStringView("fb_hint",
             "(when the default model is text-only, this vision-capable pair"
             " describes images for it; (none) disables)"))
+        .Add(new BSeparatorView(B_HORIZONTAL))
+        .Add(new BStringView("rb_label", B_TRANSLATE("Robo-Buddy reviewer:") ))
+        .Add(rb_enabled_check_)
+        .Add(rb_provider_field_)
+        .Add(rb_model_field_)
+        .Add(new BStringView("rb_hint",
+            "(a stronger model the worker can ask for a focused review of a"
+            " change; it never edits files. Every request is shown for approval"
+            " and billed separately. (none) disables)"))
         .Add(new BSeparatorView(B_HORIZONTAL))
         .Add(new BStringView("mode_label", B_TRANSLATE("New Session Work Mode:") ))
         .AddGroup(B_VERTICAL)
@@ -694,9 +718,13 @@ SettingsWindow::_RebuildProviderMenus()
     std::vector<SnapshotMenu::Entry> primary;
     BMessage none(MSG_FB_PROVIDER_SET);
     none.AddString("provider_id", "");
+    BMessage rb_none(MSG_RB_PROVIDER_SET);
+    rb_none.AddString("provider_id", "");
     std::vector<SnapshotMenu::Entry> fallback = {{"(none)", none}};
+    std::vector<SnapshotMenu::Entry> reviewer = {{"(none)", rb_none}};
     int32 primary_index = -1;
     int32 fallback_index = 0;
+    int32 reviewer_index = 0;
     for (const auto& [id, provider] : config_.providers) {
         std::string type = provider.type.empty() ? id : provider.type;
         bool enabled = type != "chatgpt" || haicode::codex_auth_signed_in();
@@ -706,10 +734,14 @@ SettingsWindow::_RebuildProviderMenus()
         primary.push_back({label, message, enabled});
         message.what = MSG_FB_PROVIDER_SET;
         fallback.push_back({label, message, enabled});
+        message.what = MSG_RB_PROVIDER_SET;
+        reviewer.push_back({label, message, enabled});
         if (enabled && id == selected_provider_)
             primary_index = primary.size() - 1;
         if (enabled && id == selected_fb_provider_)
             fallback_index = fallback.size() - 1;
+        if (enabled && id == selected_rb_provider_)
+            reviewer_index = reviewer.size() - 1;
     }
     if (primary_index < 0) {
         selected_provider_.clear();
@@ -729,10 +761,51 @@ SettingsWindow::_RebuildProviderMenus()
     }
     if (fallback_index == 0)
         selected_fb_provider_.clear();
+    if (reviewer_index == 0)
+        selected_rb_provider_.clear();
     provider_menu_->Publish(std::move(primary), primary_index, "", BMessenger(this));
     fb_provider_menu_->Publish(std::move(fallback), fallback_index, "", BMessenger(this));
+    rb_provider_menu_->Publish(std::move(reviewer), reviewer_index, "", BMessenger(this));
     provider_menu_->UpdateLabel(provider_field_);
     fb_provider_menu_->UpdateLabel(fb_provider_field_);
+    rb_provider_menu_->UpdateLabel(rb_provider_field_);
+    _UpdateRBEnabled();
+}
+
+void
+SettingsWindow::_UpdateRBEnabled()
+{
+    const bool on = rb_enabled_check_ && rb_enabled_check_->Value() == B_CONTROL_ON;
+    const std::string provider = _MarkedRBProviderId();
+    // Provider menu stays reachable while on (so "(none)" can be picked);
+    // the model picker needs a provider to fetch from.
+    rb_provider_field_->SetEnabled(on);
+    rb_model_field_->SetEnabled(on && !provider.empty());
+}
+
+std::string
+SettingsWindow::_MarkedRBProviderId() const
+{
+    return selected_rb_provider_;
+}
+
+void
+SettingsWindow::_FetchRBModelsForMarkedProvider()
+{
+    std::string pid = _MarkedRBProviderId();
+    rb_models_load_failed_ = false;
+    rb_model_available_ = false;
+    rb_model_menu_->Publish({SnapshotMenu::Placeholder(pid.empty()
+        ? "(off)" : "(loading…)")}, 0, pid, BMessenger(this));
+    rb_model_menu_->UpdateLabel(rb_model_field_);
+    if (pid.empty()) return;
+    BMessage fetch(MSG_FETCH_MODELS);
+    fetch.AddString("provider_id", pid.c_str());
+    fetch.AddMessenger("reply", BMessenger(this));
+    // Distinct reply constant so the reviewer list doesn't clobber the
+    // primary or fallback model dropdowns.
+    fetch.AddInt32("reply_what", MSG_RB_MODELS_LOADED);
+    be_app->PostMessage(&fetch);
 }
 
 void
@@ -930,7 +1003,41 @@ SettingsWindow::MessageReceived(BMessage* msg)
             break;
         }
         case MSG_FB_MODELS_LOADED: {
-            _LoadModelSnapshot(msg, true);
+            _LoadModelSnapshot(msg, 1);
+            break;
+        }
+        case MSG_RB_ENABLED: {
+            _UpdateRBEnabled();
+            break;
+        }
+        case MSG_RB_MODEL_CHANGED: {
+            std::string model;
+            if (!rb_model_menu_->Accept(*msg, "model_id", model))
+                break;
+            selected_rb_model_ = model;
+            rb_model_menu_->Select("model_id", model);
+            rb_model_menu_->UpdateLabel(rb_model_field_);
+            break;
+        }
+        case MSG_RB_MODEL_REFRESH: {
+            if (rb_models_load_failed_)
+                _FetchRBModelsForMarkedProvider();
+            break;
+        }
+        case MSG_RB_PROVIDER_SET: {
+            if (rb_provider_menu_->HasRevision(*msg)) {
+                std::string provider;
+                if (!rb_provider_menu_->Accept(*msg, "provider_id", provider))
+                    break;
+                selected_rb_provider_ = provider;
+                rb_provider_menu_->Select("provider_id", provider);
+                rb_provider_menu_->UpdateLabel(rb_provider_field_);
+            }
+            _FetchRBModelsForMarkedProvider();
+            break;
+        }
+        case MSG_RB_MODELS_LOADED: {
+            _LoadModelSnapshot(msg, 2);
             break;
         }
         case MSG_SET_PROVIDER: {
@@ -944,7 +1051,7 @@ SettingsWindow::MessageReceived(BMessage* msg)
             break;
         }
         case MSG_MODELS_LOADED: {
-            _LoadModelSnapshot(msg, false);
+            _LoadModelSnapshot(msg, 0);
             break;
         }
         case MSG_WS_ENGINE_SELECTED: {
@@ -987,19 +1094,26 @@ SettingsWindow::MessageReceived(BMessage* msg)
 }
 
 void
-SettingsWindow::_LoadModelSnapshot(BMessage* message, bool fallback)
+SettingsWindow::_LoadModelSnapshot(BMessage* message, int picker)
 {
-    const std::string& provider = fallback ? selected_fb_provider_ : selected_provider_;
+    const bool fallback = picker == 1;
+    const bool reviewer = picker == 2;
+    const std::string& provider = reviewer ? selected_rb_provider_
+                                  : fallback  ? selected_fb_provider_
+                                              : selected_provider_;
+    const uint32 changed = reviewer ? MSG_RB_MODEL_CHANGED
+                        : fallback  ? MSG_FB_MODEL_CHANGED
+                                    : MSG_MODEL_CHANGED;
     const char* loaded = nullptr;
     if (message->FindString("provider_id", &loaded) == B_OK && provider != loaded)
         return;
-    if (fallback && provider.empty())
+    if ((fallback || reviewer) && provider.empty())
         return;
-    auto* menu = fallback ? fb_model_menu_ : model_menu_;
-    auto* field = fallback ? fb_model_field_ : model_field_;
-    auto& model = fallback ? selected_fb_model_ : selected_model_;
-    auto& failed = fallback ? fb_models_load_failed_ : models_load_failed_;
-    auto& available = fallback ? fb_model_available_ : model_available_;
+    auto* menu = reviewer ? rb_model_menu_ : fallback ? fb_model_menu_ : model_menu_;
+    auto* field = reviewer ? rb_model_field_ : fallback ? fb_model_field_ : model_field_;
+    auto& model = reviewer ? selected_rb_model_ : fallback ? selected_fb_model_ : selected_model_;
+    auto& failed = reviewer ? rb_models_load_failed_ : fallback ? fb_models_load_failed_ : models_load_failed_;
+    auto& available = reviewer ? rb_model_available_ : fallback ? fb_model_available_ : model_available_;
     failed = false;
     std::vector<SnapshotMenu::Entry> entries;
     int32 selected = 0;
@@ -1007,7 +1121,7 @@ SettingsWindow::_LoadModelSnapshot(BMessage* message, bool fallback)
     for (int32 i = 0; message->FindString("model", i, &id) == B_OK; ++i) {
         if (!*id)
             continue;
-        BMessage selection(fallback ? MSG_FB_MODEL_CHANGED : MSG_MODEL_CHANGED);
+        BMessage selection(changed);
         selection.AddString("model_id", id);
         entries.push_back({short_model_label(id), selection});
         if (model == id)
@@ -1114,6 +1228,15 @@ SettingsWindow::_Save()
     std::string fb_model = fb_model_available_ ? selected_fb_model_ : "";
     saved.AddString("vision_fallback_provider", fb_provider.c_str());
     saved.AddString("vision_fallback_model", fb_model.c_str());
+
+    // Robo-Buddy reviewer pair. Off unless the checkbox is on AND a provider
+    // and a real (fetched) model are chosen; a placeholder model never saves.
+    const bool rb_on = rb_enabled_check_ && rb_enabled_check_->Value() == B_CONTROL_ON;
+    std::string rb_provider = rb_on ? _MarkedRBProviderId() : "";
+    std::string rb_model = (rb_on && rb_model_available_) ? selected_rb_model_ : "";
+    saved.AddBool("robo_buddy_enabled", rb_on && !rb_provider.empty() && !rb_model.empty());
+    saved.AddString("robo_buddy_provider", rb_provider.c_str());
+    saved.AddString("robo_buddy_model", rb_model.c_str());
 
     // Default-enabled skills (Skills tab): repeated "default_skill" ids.
     for (auto& [id, chk] : skill_checks_)

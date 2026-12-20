@@ -1,0 +1,55 @@
+{
+  "protocol": "0.3.0",
+  "send": {
+    "jsonrpc": "2.0", "id": "request-1", "method": "message/send",
+    "params": {"configuration": {"blocking": true}, "message": {
+      "kind": "message", "messageId": "worker-1", "role": "user",
+      "parts": [{"kind": "data", "data": {
+        "criterion": "Clear the pending flag when a request stops.",
+        "question": "Does the cleanup run when the request is canceled?",
+        "evidence": [{"path": "src/job.cpp", "start_line": 11, "end_line": 13, "hunk": "+    clear_pending();"}],
+        "tests": "Normal completion passes."
+      }}]
+    }}
+  },
+  "input_required": {
+    "jsonrpc": "2.0", "id": "request-1", "result": {
+      "kind": "task", "id": "task-1", "contextId": "context-1",
+      "status": {"state": "input-required", "message": {
+        "kind": "message", "messageId": "reviewer-1", "role": "agent",
+        "taskId": "task-1", "contextId": "context-1",
+        "parts": [{"kind": "data", "data": {"status": "needs_context", "question": "Can you show the cancellation branch?"}}]
+      }}
+    }
+  },
+  "clarify": {
+    "jsonrpc": "2.0", "id": "request-2", "method": "message/send",
+    "params": {"configuration": {"blocking": true}, "message": {
+      "kind": "message", "messageId": "worker-2", "role": "user",
+      "taskId": "task-1", "contextId": "context-1",
+      "parts": [{"kind": "data", "data": {
+        "criterion": "Clear pending on stop.", "question": "Can you show the cancellation branch?",
+        "evidence": [{"path": "src/job.cpp", "start_line": 8, "end_line": 8, "hunk": " if (canceled) return;"}],
+        "tests": "Cancellation is not covered."
+      }}]
+    }}
+  },
+  "completed": {
+    "jsonrpc": "2.0", "id": "request-2", "result": {
+      "kind": "task", "id": "task-1", "contextId": "context-1", "status": {"state": "completed"},
+      "artifacts": [{"artifactId": "artifact-1", "parts": [{"kind": "data", "data": {
+        "status": "issues", "findings": [{"priority": "high", "location": "src/job.cpp:8", "consequence": "Cancellation leaves the flag set.", "suggestion": "Cover cancellation with a cleanup regression test."}]
+      }}]}]
+    }
+  },
+  "failed": {
+    "jsonrpc": "2.0", "id": "request-1", "result": {
+      "kind": "task", "id": "task-1", "contextId": "context-1", "status": {"state": "failed"}
+    }
+  },
+  "canceled": {
+    "jsonrpc": "2.0", "id": "request-1", "result": {
+      "kind": "task", "id": "task-1", "contextId": "context-1", "status": {"state": "canceled"}
+    }
+  }
+}

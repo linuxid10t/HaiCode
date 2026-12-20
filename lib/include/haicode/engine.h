@@ -6,6 +6,7 @@
 #include "config.h"
 #include "model_db.h"
 #include "error_report.h"
+#include "robo_buddy.h"
 #include <string>
 #include <map>
 #include <set>
@@ -395,6 +396,21 @@ private:
     bool vision_fallback_ready(const AppConfig& conf);
     std::shared_ptr<Provider> resolve_vision_fallback(const AppConfig& conf,
                                                       std::string& provider_id);
+
+    // Robo-Buddy: runs one reviewer-model call for a `request_review` tool
+    // call in `session_id`. Enforces the per-turn call budget, reuses an
+    // identical completed review within the turn, and registers the reviewer
+    // provider for scoped cancellation under the session's run token. Any
+    // failure is reported as "not reviewed"; it never becomes a pass.
+    ToolResult run_review(const ReviewRequest& req, const ToolContext& ctx);
+    // Per-turn review bookkeeping; reset when a new user turn starts and
+    // cleared when the session's state is torn down.
+    struct ReviewTurnState {
+        int calls = 0;
+        std::map<std::string, std::string> completed;  // dedup key → result text
+    };
+    std::map<std::string, ReviewTurnState> review_turn_;  // guarded by mu_
+    void reset_review_turn(const std::string& session_id);
 
     // Persists one request's cost/usage (SessionStore::update_cost) and
     // publishes CostUpdated with the session's new persisted totals, so a

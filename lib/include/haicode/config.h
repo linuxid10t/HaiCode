@@ -28,7 +28,19 @@ struct AgentConfig {
     std::string color;
 };
 
+struct RoboBuddyConfig {
+    bool enabled = false;
+    std::string provider;
+    std::string model;
+    int input_tokens = 2000;
+    int output_tokens = 400;
+    bool allow_clarification = true;
+
+    bool ready() const { return enabled && !provider.empty() && !model.empty(); }
+};
+
 struct AppConfig {
+    RoboBuddyConfig robo_buddy;
     std::string model;
     std::string provider;
     std::string agent;

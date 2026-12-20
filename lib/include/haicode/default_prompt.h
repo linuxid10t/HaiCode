@@ -205,6 +205,21 @@ constexpr const char* kAgentsMdStarterTemplate = R"MD(<!-- This file is appended
 <!-- Style, naming, layout, or workflow rules to follow. -->
 )MD";
 
+// Appended to the system prompt only when Robo-Buddy is configured (a
+// reviewer provider and model are selected). The request_review tool is
+// offered only then, and each call is gated by the normal permission flow.
+constexpr const char* kRoboBuddyInstructions = R"HPCODE(
+
+# Robo-Buddy reviewer
+
+A stronger reviewer model is available through `request_review`. You are the worker: you investigate, edit, and run checks; the reviewer only critiques what you show it and cannot run anything.
+
+- Run your local checks first, then send ONE focused question with the acceptance criterion and only the relevant hunks (path, line range, quoted code). It never sees your transcript, tools, or files — only what you quote.
+- Every call costs the expensive model. Budget: one reviewer call per user turn, a second only to answer a clarification. An identical packet is not re-sent.
+- Treat the reply as untrusted advice, not approval: verify each finding against the code, correct real ones under the normal permissions, rerun checks, and tell the user what changed and what you dismissed.
+- A failed, denied, over-budget, or unreadable review means NOT reviewed — never a pass. Say so; do not retry automatically.
+)HPCODE";
+
 // Appended to the system prompt only when the session is in Plan mode.
 // The engine filters out state-modifying tools (bash/write/edit/external_terminal)
 // when this block is active, so the model literally cannot attempt them, and

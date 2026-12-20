@@ -1,4 +1,4 @@
-1	English	application/x-vnd.haicode	3999730163
+1	English	application/x-vnd.haicode	3937174066
 Export Session…	MainWindow		Export Session…
 Model:	SetupWindow		Model:
 Check free disk space and that the settings directory is writable.	ErrorPresenter		Check free disk space and that the settings directory is writable.
@@ -40,6 +40,7 @@ The settings file is not valid JSON and was left unchanged.	ErrorPresenter		The 
 Type:	SettingsWindow		Type:
 Providers	SettingsWindow		Providers
 Deny	PermissionsCenterWindow		Deny
+Robo-Buddy reviewer:	SettingsWindow		Robo-Buddy reviewer:
 The turn stopped: the step budget was used up without completing a todo.	ErrorPresenter		The turn stopped: the step budget was used up without completing a todo.
 Vision:	SettingsWindow		Vision:
 vLLM	SetupWindow		vLLM
@@ -106,6 +107,7 @@ Allow reads everywhere	PermissionsCenterWindow		Allow reads everywhere
 Nothing to retry yet.	MainWindow		Nothing to retry yet.
 The turn stopped: the hard step ceiling was reached.	ErrorPresenter		The turn stopped: the hard step ceiling was reached.
 The provider reports a billing or quota problem.	ErrorPresenter		The provider reports a billing or quota problem.
+Enable Robo-Buddy reviewer	SettingsWindow		Enable Robo-Buddy reviewer
 Start a new session	SettingsWindow		Start a new session
 Error	HaiCodeApp		Error
 The saved permission policy conflicts with the new one.	ErrorPresenter		The saved permission policy conflicts with the new one.
@@ -213,6 +215,7 @@ About HaiCode	MainWindow		About HaiCode
 No providers configured. Click Add to create one.	SettingsWindow		No providers configured. Click Add to create one.
 Global configuration	PermissionsCenterWindow		Global configuration
 Interrupt them and apply anyway?	HaiCodeApp		Interrupt them and apply anyway?
+Reviewer provider:	SettingsWindow		Reviewer provider:
 A tool failed.	ErrorPresenter		A tool failed.
 Signed in	SetupWindow		Signed in
 Check free disk space and the permissions of the settings directory.	ErrorPresenter		Check free disk space and the permissions of the settings directory.

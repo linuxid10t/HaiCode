@@ -98,6 +98,13 @@ target_include_directories(test_snapshot_menu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
 target_link_libraries(test_snapshot_menu PRIVATE ${BE_LIB} ${ROOT_LIB})
 add_test(NAME snapshot_menu COMMAND test_snapshot_menu)
 
+# Robo-Buddy reviewer controls in Settings: saved state round-trips and the
+# enable checkbox gates the provider/model pickers.
+add_executable(test_settings_robo_buddy tests/test_settings_robo_buddy.cpp)
+target_include_directories(test_settings_robo_buddy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(test_settings_robo_buddy PRIVATE haicode-gui-core)
+add_test(NAME settings_robo_buddy COMMAND test_settings_robo_buddy)
+
 add_executable(test_session_list_item tests/test_session_list_item.cpp src/SessionListItem.cpp)
 target_include_directories(test_session_list_item PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(test_session_list_item PRIVATE ${BE_LIB} ${ROOT_LIB})

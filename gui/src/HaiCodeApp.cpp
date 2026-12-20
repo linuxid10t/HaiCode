@@ -1038,6 +1038,21 @@ HaiCodeApp::MessageReceived(BMessage* msg)
                 g.vision_fallback_model    = fb_model    ? fb_model    : "";
             }
 
+            // Robo-Buddy reviewer pair. The window sends enabled=false unless
+            // a provider and a fetched model are both chosen; limits keep
+            // their stored or default values (not edited in this tab).
+            bool rb_enabled = false;
+            const char* rb_provider = nullptr;
+            const char* rb_model = nullptr;
+            if (msg->FindString("robo_buddy_provider", &rb_provider) == B_OK
+                && msg->FindString("robo_buddy_model", &rb_model) == B_OK) {
+                msg->FindBool("robo_buddy_enabled", &rb_enabled);
+                g.robo_buddy.enabled  = rb_enabled && rb_provider && *rb_provider
+                                        && rb_model && *rb_model;
+                g.robo_buddy.provider = rb_provider ? rb_provider : "";
+                g.robo_buddy.model    = rb_model    ? rb_model    : "";
+            }
+
             // Default skills for new sessions (Settings Skills tab).
             // Repeated field: replace the whole list on every save.
             g.default_skills.clear();

@@ -43,6 +43,7 @@ std::string summarize(const haicode::PermissionRequest& req) {
     if (t == "web_extract") return "Fetch a web page";
     if (t == "screenshot")  return "Capture a screenshot";
     if (t == "external_terminal") return "Open a Terminal window";
+    if (t == "request_review") return "Send a code question to the Robo-Buddy reviewer model";
     if (t == "read")  return "Read a file";
     return "Use the '" + t + "' tool";
 }
@@ -134,6 +135,34 @@ PermissionWindow::PermissionWindow(const haicode::PermissionRequest& req,
                 if (a.is_string()) details += " " + a.get<std::string>();
             details += "\n";
         }
+    } else if (req.tool_name == "request_review") {
+        // The exact packet that leaves the machine, rendered for approval.
+        // Evidence is quoted verbatim so the user can judge what the
+        // reviewer will see; long hunks are capped and labelled.
+        details += "This is what the reviewer model will receive:\n\n";
+        field("criterion", "Acceptance criterion:\n");
+        field("question", "Question:\n");
+        if (in.contains("evidence") && in["evidence"].is_array()) {
+            details += "Evidence:\n";
+            for (const auto& e : in["evidence"]) {
+                if (!e.is_object() || !e.contains("path")) continue;
+                std::string where = e.value("path", "");
+                if (e.contains("start_line") && e["start_line"].is_number_integer())
+                    where += ":" + std::to_string(e["start_line"].get<int>());
+                details += "--- " + where + " ---\n";
+                std::string hunk = e.value("hunk", "");
+                const size_t cap = 800;
+                if (hunk.size() > cap) {
+                    size_t end = hunk.rfind('\n', cap);
+                    if (end == std::string::npos) end = cap;
+                    hunk = hunk.substr(0, end) + "\n... ("
+                         + std::to_string(e.value("hunk", "").size() - end)
+                         + " more bytes truncated)";
+                }
+                details += hunk + "\n";
+            }
+        }
+        field("tests", "Local checks:\n");
     } else if (req.tool_name == "process") {
         field("action", "Operation: ");
         if (in.contains("pid") && in["pid"].is_number_integer())

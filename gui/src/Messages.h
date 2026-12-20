@@ -73,6 +73,13 @@ static const uint32 MSG_FB_PROVIDER_SET = 'VBps';  // fallback provider dropdown
 static const uint32 MSG_FB_MODELS_LOADED = 'VBlm'; // be_app → SettingsWindow; repeated "model" strings
 static const uint32 MSG_FB_MODEL_CHANGED = 'VBmc'; // fallback model dropdown item selected
 
+// Robo-Buddy reviewer provider/model pair (SettingsWindow internal + app fetch)
+static const uint32 MSG_RB_PROVIDER_SET = 'RBps';  // reviewer provider dropdown changed (carries "provider_id")
+static const uint32 MSG_RB_MODELS_LOADED = 'RBlm'; // be_app → SettingsWindow; repeated "model" strings
+static const uint32 MSG_RB_MODEL_CHANGED = 'RBmc'; // reviewer model dropdown item selected
+static const uint32 MSG_RB_MODEL_REFRESH = 'RBfr'; // reviewer model dropdown clicked
+static const uint32 MSG_RB_ENABLED        = 'RBen'; // reviewer enable checkbox toggled
+
 static const uint32 MSG_FB_MODEL_REFRESH = 'VBfr';  // SettingsWindow internal; fallback model dropdown clicked
 
 // Model list

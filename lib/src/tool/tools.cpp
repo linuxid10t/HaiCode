@@ -3,6 +3,7 @@
 #include <haicode/subprocess.h>
 #include <haicode/config.h>
 #include <haicode/default_prompt.h>
+#include <haicode/robo_buddy.h>
 #include <haicode/tool_output.h>
 #include <cstdio>
 #include <cstring>
@@ -2483,6 +2484,7 @@ void register_builtin_tools(ToolRegistry& registry) {
     registry.register_tool(std::make_shared<SymbolsTool>());
     registry.register_tool(std::make_shared<ProcessTool>());
     registry.register_tool(std::make_shared<ScreenshotTool>());
+    register_robo_buddy_tools(registry);
     // web_search and web_extract live in web_tools.cpp; pull them in through
     // their own registration entry point so this file doesn't need to know
     // about HttpClient.

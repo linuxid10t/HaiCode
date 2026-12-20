@@ -304,6 +304,28 @@ ConfigLayer load_layer(const std::string& path) {
             }
         }
 
+        if (auto rb = j.find("robo_buddy"); rb != j.end() && rb->is_object()) {
+            auto& buddy = cfg.robo_buddy;
+            auto field = [&](const char* name) -> const nlohmann::json& {
+                static const nlohmann::json missing;
+                const auto it = rb->find(name);
+                return it == rb->end() ? missing : *it;
+            };
+            auto budget = [&](const char* name, int fallback, int ceiling) {
+                const auto& value = field(name);
+                if (!value.is_number_integer()) return fallback;
+                const double n = value.get<double>();
+                return n >= 1 && n <= ceiling ? static_cast<int>(n) : fallback;
+            };
+            buddy.enabled = field("enabled") == true;
+            if (field("provider").is_string()) buddy.provider = field("provider").get<std::string>();
+            if (field("model").is_string()) buddy.model = field("model").get<std::string>();
+            buddy.input_tokens = budget("input_tokens", buddy.input_tokens, 16000);
+            buddy.output_tokens = budget("output_tokens", buddy.output_tokens, 2000);
+            buddy.allow_clarification = field("allow_clarification") != false;
+            layer.present.insert("robo_buddy");
+        }
+
         // Per-model token-price overrides:
         // {"pricing": {"anthropic:claude-sonnet-4": {"input": 3.0, "output": 15.0,
         //   "cache_read": 0.30, "cache_write": 3.75}}}
@@ -554,6 +576,9 @@ AppConfig merge(const ConfigLayer& base, const ConfigLayer& overlay) {
     if (overlay.has("vision_fallback/model"))
         result.vision_fallback_model = ov.vision_fallback_model;
 
+    if (overlay.has("robo_buddy"))
+        result.robo_buddy = ov.robo_buddy;
+
     // web_search: per-subkey presence; api_keys per-engine.
     if (overlay.has("web_search/engine"))
         result.web_search_engine = ov.web_search_engine;
@@ -576,7 +601,7 @@ const std::vector<std::string>& global_scope_keys() {
     static const std::vector<std::string> keys = {
         "provider", "model", "default_mode", "thinking_display", "startup_session",
         "providers", "web_search", "skills", "models", "vision",
-        "max_output", "vision_fallback", "pricing",
+        "max_output", "vision_fallback", "robo_buddy", "pricing",
         "auto_compact", "auto_compact_threshold",
         "compaction_buffer", "compaction_recent_context",
         "compaction_summary_max_tokens",
@@ -637,6 +662,15 @@ nlohmann::json global_scope_json(const AppConfig& cfg) {
             {"provider", cfg.vision_fallback_provider},
             {"model",    cfg.vision_fallback_model},
         };
+    }
+    const auto& buddy = cfg.robo_buddy;
+    if (buddy.enabled || !buddy.provider.empty() || !buddy.model.empty()
+            || buddy.input_tokens != 2000 || buddy.output_tokens != 400
+            || !buddy.allow_clarification) {
+        j["robo_buddy"] = {{"enabled", buddy.enabled}, {"provider", buddy.provider},
+                           {"model", buddy.model}, {"input_tokens", buddy.input_tokens},
+                           {"output_tokens", buddy.output_tokens},
+                           {"allow_clarification", buddy.allow_clarification}};
     }
     if (!cfg.pricing.empty()) {
         nlohmann::json pricing_j = nlohmann::json::object();
@@ -942,9 +976,10 @@ void strip_untrusted(ConfigLayer& project) {
     }
 }
 
-// Credentials and endpoints are global-only: a project config can never
-// register, re-point, or re-key a provider — not even a trusted one.
-static void strip_project_providers(ConfigLayer& project) {
+// Provider credentials, endpoints, and reviewer configuration are global-only.
+static void strip_global_only(ConfigLayer& project) {
+    project.values.robo_buddy = {};
+    project.present.erase("robo_buddy");
     project.values.providers.clear();
     for (auto it = project.present.begin(); it != project.present.end();) {
         if (it->rfind("providers/", 0) == 0)
@@ -1042,7 +1077,7 @@ ConfigLayer load_project_layer(const std::string& project_dir,
                                const std::string& trust_store_path,
                                ProjectTrust* state_out) {
     ConfigLayer project = load_layer(project_dir + "/.haicode/config.json");
-    strip_project_providers(project);
+    strip_global_only(project);
 
     ProjectTrust state;
     if (has_gated_keys(project)) {
@@ -1084,7 +1119,7 @@ BuildCommandSave save_project_build_command(const std::string& project_dir,
     const std::string path = project_config_path(project_dir);
 
     ConfigLayer before = load_layer(path);
-    strip_project_providers(before);
+    strip_global_only(before);
     const std::string old_command =
         before.has("build_command") ? before.values.build_command : "";
     if (old_command == command)
@@ -1110,7 +1145,7 @@ BuildCommandSave save_project_build_command(const std::string& project_dir,
     // was already trusted (or there is nothing else). The user typed this
     // command, so it needs no prompt; anything else does.
     ConfigLayer after = load_layer(path);
-    strip_project_providers(after);
+    strip_global_only(after);
     ProjectTrust after_trust;
     load_project_layer(project_dir, trust_store_path, &after_trust);
     const std::string on_disk =

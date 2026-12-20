@@ -81,12 +81,17 @@ private:
     void _Save();
     void _FetchModelsForMarkedProvider();
     void _FetchFBModelsForMarkedProvider();  // fallback pair's model fetch
+    void _FetchRBModelsForMarkedProvider();  // reviewer pair's model fetch
     // Rebuild both provider dropdowns from config_.providers (add/remove),
     // preserving the marked ids when still present. Returns nothing; callers
     // compare marks before/after to decide whether a refetch is needed.
     void _RebuildProviderMenus();
     std::string _MarkedProviderId() const;
     std::string _MarkedFBProviderId() const; // fallback provider ("" = "(none)")
+    std::string _MarkedRBProviderId() const; // reviewer provider ("" = "(none)")
+    // Enable the reviewer pickers only when the feature is checked and a
+    // provider is marked.
+    void _UpdateRBEnabled();
     void _RefreshContextField();   // sync context field to marked model's window
     void _RefreshVisionMenu();     // sync vision dropdown to marked model's override
     std::string _MarkedVision() const;           // "auto"/"yes"/"no" of marked item
@@ -103,9 +108,12 @@ private:
     std::string selected_model_;
     std::string selected_fb_provider_;
     std::string selected_fb_model_;
+    std::string selected_rb_provider_;
+    std::string selected_rb_model_;
     bool model_available_ = false;
     bool fb_model_available_ = false;
-    void _LoadModelSnapshot(BMessage* message, bool fallback);
+    bool rb_model_available_ = false;
+    void _LoadModelSnapshot(BMessage* message, int picker);  // 0 primary, 1 fallback, 2 reviewer
 
     // Providers tab
     BListView*   list_       = nullptr;
@@ -127,11 +135,19 @@ private:
     BMenuField*  fb_provider_field_= nullptr;
     SnapshotMenu*  fb_model_menu_    = nullptr;
     BMenuField*  fb_model_field_   = nullptr;
+    // Robo-Buddy reviewer pair: the stronger model that critiques the
+    // worker's focused questions. "(none)" provider = feature off.
+    BCheckBox*     rb_enabled_check_   = nullptr;
+    SnapshotMenu*  rb_provider_menu_   = nullptr;
+    BMenuField*    rb_provider_field_  = nullptr;
+    SnapshotMenu*  rb_model_menu_      = nullptr;
+    BMenuField*    rb_model_field_     = nullptr;
     // Last model fetch errored (empty list + non-empty error). Clicking the
     // respective dropdown re-fetches; the no-key "(none available)" case is
     // not a failure and never arms these (matching MainWindow's rule).
     bool         models_load_failed_    = false;
     bool         fb_models_load_failed_ = false;
+    bool         rb_models_load_failed_ = false;
     BPopUpMenu*  startup_menu_      = nullptr;
     BRadioButton* mode_plan_radio_   = nullptr;
     BRadioButton* mode_build_radio_  = nullptr;

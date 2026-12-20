@@ -14,10 +14,10 @@ headlessly from a test binary.
 
 | Directory | Contents |
 |---|---|
-| `src/engine/` | The agentic loop: turn accounting, step budget, status updates, compaction triggering, plan seeding. |
+| `src/engine/` | The agentic loop: turn accounting, step budget, status updates, compaction triggering, plan seeding. Also `robo_buddy.cpp`: the Robo-Buddy reviewer packet, budget checks, and A2A wire shapes (see [Robo-Buddy](robo-buddy.md)). |
 | `src/provider/` | Anthropic, OpenAI-compatible (and the `ollama`/`vllm`/`openrouter`/`lmstudio`/`llamacpp` flavors), and the ChatGPT/Codex Responses-API provider, plus request-body building and error classification. |
 | `src/auth/` | ChatGPT OAuth (PKCE + loopback callback on port 1455, refresh-on-skew, token store). |
-| `src/tool/` | The 22 built-in tools and the `ToolRegistry` gate integration. |
+| `src/tool/` | The 23 built-in tools (including `request_review` in `robo_buddy_tool.cpp`) and the `ToolRegistry` gate integration. |
 | `src/permission/` | `PermissionGate` rule layers, bash pattern segmentation, git read-only classification, approval broker. |
 | `src/db/`, `src/session/` | SQLite storage (`Database`, `SessionStore`), migrations, bulk-query primitives. |
 | `src/compaction/` | Pure checkpoint logic: token budget, history splitting, serialization, summary validation. |
@@ -27,7 +27,7 @@ headlessly from a test binary.
 Public headers are in `lib/include/haicode/` — `engine.h`, `provider.h`,
 `tool.h`, `events.h`, `db.h`, `config.h`, `types.h`, `util.h`, `compaction.h`,
 `model_db.h`, `pricing.h`, `permission_requests.h`, `skills.h`, `subprocess.h`,
-`markdown.h`.
+`markdown.h`, `robo_buddy.h`.
 
 ## `gui/` layout
 
