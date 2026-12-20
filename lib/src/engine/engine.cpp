@@ -2046,6 +2046,15 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
     // instructions) always belong to the SAME project — a directory change
     // that lands mid-turn reaches the session's next turn, never half of
     // this one.
+    //
+    // Re-read the project from disk at EVERY turn start: the cache is a
+    // within-turn sharing device (the gate's per-check lookups reuse this
+    // entry), not a process-lifetime one. Without the drop, an agents.md
+    // edited on disk — by the user, or by this agent's own write_agents_md —
+    // stayed invisible to every later session in the project until a
+    // Settings save or restart. load_session_config re-applies the trust
+    // boundary, so a hand-edited gated key is stripped until re-trusted.
+    invalidate_project_config(session.directory);
     auto cfg = config_for(session.directory);
     const AppConfig& conf = cfg->merged;
     {
@@ -2160,7 +2169,8 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
             "up project instructions, or if you think a persistent record of "
             "build commands and conventions would help, use the "
             "`write_agents_md` tool to create one. It will be appended to "
-            "your system prompt for every future session in this project.";
+            "your system prompt from the next turn on, in every session in "
+            "this project.";
     }
 
     // Skills block: markdown files enabled for this session (persisted in

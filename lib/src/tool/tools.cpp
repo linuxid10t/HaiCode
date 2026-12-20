@@ -1216,7 +1216,7 @@ public:
 // Creates or overwrites agents.md in the project root. The file is
 // appended verbatim to HaiCode's system prompt for every session in the
 // project, so the agent can self-document the project description, build
-// commands, and conventions. Changes take effect from the next session.
+// commands, and conventions. Changes take effect from the next turn.
 
 class WriteAgentsMdTool : public Tool {
 public:
@@ -1230,7 +1230,7 @@ public:
                "project — use it to record the project description, build/run "
                "commands, and coding conventions so future sessions start with "
                "full context. Content replaces the whole file. "
-               "The file takes effect starting from the next session.";
+               "The file takes effect starting from the next turn.";
     }
     nlohmann::json input_schema() const override {
         return {
@@ -1276,7 +1276,7 @@ public:
             {"path",          path},
             {"bytes_written", static_cast<int>(content.size())},
             {"note", file + " written. It will be included in the system "
-                     "prompt starting from the next session."}
+                     "prompt starting from the next turn."}
         };
         return {true, out.dump(2), ""};
     }

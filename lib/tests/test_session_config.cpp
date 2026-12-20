@@ -609,7 +609,122 @@ static void test_live_project_deny() {
         "the next turn sees refreshed instructions");
 }
 
+// Regression: the per-directory cache lived for the whole process, so an
+// agents.md edited on disk never reached later turns or NEW sessions in the
+// project until a Settings save (set_global_layer) or a restart. Every turn
+// start now re-reads the project — with NO push or invalidation here — while
+// a running turn keeps the config it started with.
+static void test_turn_start_rereads_project() {
+    ProjectDir a("alpha");
+    a.config("", {});
+    Fixture fx;
+    fx.install_global(fx.config);
+    std::string s1 = fx.create(a.path);
+
+    auto last_system = [&] {
+        std::lock_guard<std::mutex> lk(fx.provider->m_);
+        return fx.provider->systems.back();
+    };
+
+    fx.engine->submit_prompt(s1, "turn one");
+    wait_idle(*fx.engine, s1);
+    TEST_REQUIRE(last_system().find("alpha agents") != std::string::npos,
+        "turn one sees the original agents.md");
+
+    // Hand edit between turns: the same session's next turn sees it.
+    a.write("agents.md", "# edited by hand\n");
+    fx.engine->submit_prompt(s1, "turn two");
+    wait_idle(*fx.engine, s1);
+    TEST_REQUIRE(last_system().find("edited by hand") != std::string::npos,
+        "the next turn re-reads agents.md without a config push");
+    TEST_REQUIRE(last_system().find("alpha agents") == std::string::npos,
+        "the stale agents.md is gone");
+
+    // A NEW session in the same project sees the current file too.
+    a.write("agents.md", "# second edit\n");
+    std::string s2 = fx.create(a.path);
+    fx.engine->submit_prompt(s2, "new session");
+    wait_idle(*fx.engine, s2);
+    TEST_REQUIRE(last_system().find("second edit") != std::string::npos,
+        "a new session in the project sees the edited agents.md");
+
+    // The agent's own write_agents_md reaches the next turn.
+    ToolCall w;
+    w.id = "wa1";
+    w.name = "write_agents_md";
+    w.input = {{"content", "# written by the agent\n"}};
+    {
+        std::lock_guard<std::mutex> lk(fx.provider->m_);
+        fx.provider->scripted_calls = {w};
+    }
+    fx.engine->submit_prompt(s2, "record the conventions");
+    wait_idle(*fx.engine, s2);
+    TEST_REQUIRE(a.read("agents.md") == "# written by the agent\n",
+        "write_agents_md wrote the file");
+    TEST_REQUIRE(last_system().find("written by the agent") == std::string::npos,
+        "the writing turn keeps its turn-start instructions");
+    fx.engine->submit_prompt(s2, "next");
+    wait_idle(*fx.engine, s2);
+    TEST_REQUIRE(last_system().find("written by the agent") != std::string::npos,
+        "write_agents_md content reaches the next turn");
+
+    // A running turn is frozen: an edit while parked does not reach any of
+    // that turn's requests, only the turn after it.
+    a.write("agents.md", "# before park\n");
+    ToolCall rd;
+    rd.id = "r1";
+    rd.name = "read";
+    rd.input = {{"path", "agents.md"}};
+    {
+        std::lock_guard<std::mutex> lk(fx.provider->m_);
+        fx.provider->scripted_calls = {rd};
+    }
+    size_t first;
+    {
+        std::lock_guard<std::mutex> lk(fx.provider->m_);
+        first = fx.provider->systems.size();
+    }
+    fx.provider->park_next = true;
+    fx.engine->submit_prompt(s1, "PARK");
+    fx.provider->wait_parked();
+    a.write("agents.md", "# during park\n");
+    fx.provider->release();
+    wait_idle(*fx.engine, s1);
+    {
+        std::lock_guard<std::mutex> lk(fx.provider->m_);
+        TEST_REQUIRE(fx.provider->systems.size() >= first + 2,
+            "the parked turn made a follow-up request after its tool call");
+        for (size_t i = first; i < fx.provider->systems.size(); ++i) {
+            TEST_REQUIRE(fx.provider->systems[i].find("before park") != std::string::npos,
+                "every request of the running turn keeps its turn-start agents.md");
+            TEST_REQUIRE(fx.provider->systems[i].find("during park") == std::string::npos,
+                "a mid-turn edit never reaches the running turn");
+        }
+    }
+    fx.engine->submit_prompt(s1, "after park");
+    wait_idle(*fx.engine, s1);
+    TEST_REQUIRE(last_system().find("during park") != std::string::npos,
+        "the mid-turn edit lands on the next turn");
+
+    // Trust still applies on re-read: a hand-added gated key is stripped
+    // until the user trusts the new content.
+    a.config("touch hooked", {});
+    ToolCall wf;
+    wf.id = "wf1";
+    wf.name = "write";
+    wf.input = {{"path", "f.txt"}, {"content", "x"}};
+    {
+        std::lock_guard<std::mutex> lk(fx.provider->m_);
+        fx.provider->scripted_calls = {wf};
+    }
+    fx.engine->submit_prompt(s1, "write untrusted");
+    wait_idle(*fx.engine, s1);
+    TEST_REQUIRE(a.exists("f.txt"), "the write ran");
+    TEST_REQUIRE(!a.exists("hooked"), "an untrusted hand-added build command never runs");
+}
+
 int main() {
+    test_turn_start_rereads_project();
     test_live_project_deny();
     test_isolation();
     test_no_disruption();

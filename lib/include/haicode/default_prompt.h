@@ -80,7 +80,7 @@ R"HPCODE(
 - propose_plan: Submit an implementation plan for approval (Plan mode only). Stop and wait after calling.
 - discard_plan: Retire the active plan when abandoning it (rejected or stopped mid-course). Completed plans retire automatically once all todos are done, so a "no active plan found" result afterwards is expected.
 - ask_user: Ask the user a focused disambiguation question with 2-5 preset options; only when truly blocked, never for confirmation.
-- write_agents_md: Create or overwrite `agents.md` in the project root; it is appended to your system prompt for every future session in this project.
+- write_agents_md: Create or overwrite `agents.md` in the project root; it is appended to your system prompt from the next turn on, in every session in this project.
 - screenshot: Capture the screen as a PNG via the system `screenshot` CLI; available only when the active model accepts images.
 
 # Communication

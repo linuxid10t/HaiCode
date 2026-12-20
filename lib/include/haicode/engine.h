@@ -293,11 +293,14 @@ public:
     //
     // A running turn freezes the pointer it resolved at turn start, so its
     // directory and its config always match; a directory change lands on the
-    // session's NEXT turn. set_global_layer() invalidates the cache, so a
-    // permission Deny added while a session runs reaches its next tool call
-    // (the gate pulls project rules per check), while prompt-shaping content
-    // (agents.md, instructions, build command) changes only at turn
-    // boundaries.
+    // session's NEXT turn. agentic_loop drops the directory's entry before
+    // resolving it, so every turn re-reads agents.md and .haicode/config.json
+    // from disk (trust re-applied); the cache only shares one load between a
+    // turn and the gate's per-check lookups. set_global_layer() invalidates
+    // the whole cache, so a permission Deny added while a session runs
+    // reaches its next tool call (the gate pulls project rules per check),
+    // while prompt-shaping content (agents.md, instructions, build command)
+    // changes only at turn boundaries.
     void set_global_layer(const ConfigLayer& global_layer);
     std::shared_ptr<const SessionConfig> config_for(const std::string& dir) const;
     void invalidate_project_config(const std::string& dir);
