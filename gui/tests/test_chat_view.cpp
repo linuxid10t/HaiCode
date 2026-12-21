@@ -516,6 +516,39 @@ main()
     }
 
     {
+        // A long result has its own ▶/▼ (the Robo-Buddy case): the call row
+        // can stay collapsed while the full reply is one click away, and the
+        // expanded body is rendered as markdown rather than raw text.
+        const std::string review = "Robo-Buddy review (strong, 9000 ms). Found 2 issues.\n\n"
+                                   "1. [high] a.cpp:12\n   **Bold** consequence.\n   ---\n"
+                                   "2. [low] a.cpp:40\n   Minor.";
+        live.Clear();
+        live.AppendToolCalled("request_review", "{}");
+        live.AppendToolResult(review, true);
+        const std::string collapsed = Snap(live).text;
+        CHECK(collapsed.find("[OK] \xe2\x96\xb6") != std::string::npos,
+              "long result gets its own collapsed indicator");
+        CHECK(collapsed.find("Found 2 issues") != std::string::npos
+                  && collapsed.find("a.cpp:12") == std::string::npos,
+              "collapsed result shows the first line only");
+        CHECK(collapsed.find("\xe2\x80\xa6") != std::string::npos, "truncated with an ellipsis");
+        // Find the result row's index (call is 0, result is 1) and toggle it.
+        live.ToggleBlock(1);
+        const std::string expanded = Snap(live).text;
+        CHECK(expanded.find("[OK] \xe2\x96\xbc") != std::string::npos, "indicator flips to expanded");
+        CHECK(expanded.find("a.cpp:12") != std::string::npos
+                  && expanded.find("a.cpp:40") != std::string::npos,
+              "expanding the result reveals the whole reply");
+        // Tool output is plain text, not markdown: a "---" a reviewer or shell
+        // command emits must never render as a full-width rule.
+        CHECK(expanded.find("\xe2\x94\x80") == std::string::npos, "no box-drawing rule");
+        CHECK(expanded.find("**Bold**") != std::string::npos, "markdown markers shown verbatim");
+        // Collapsing again returns to the one-line preview.
+        live.ToggleBlock(1);
+        CHECK(Snap(live).text.find("a.cpp:40") == std::string::npos, "re-collapse hides the body");
+    }
+
+    {
         const std::string output = R"({"local":"2026-01-01T00:15:00+05:45","utc":"2025-12-31T18:30:00Z","timezone":"","unix_timestamp":1767205800})";
         live.Clear();
         live.AppendToolCalled("date_time", "{}");

@@ -421,7 +421,16 @@ ChatView::_RenderEntry(int i, RenderBuf& out) const
     case ChatEntry::ToolResult: {
         std::string summary = e.text;
         const ChatEntry* tool = e.tool_call_index < 0 ? nullptr : &model_[e.tool_call_index];
-        const bool collapsed = !tool || tool->collapsed;
+        // Long results carry their own ▶/▼ toggle (below) and their own
+        // collapsed flag, but stay linked to the call row: expanding the call
+        // still reveals its result. date_time has its own expand format and
+        // keeps following the call row alone.
+        const bool toggled = e.success && tool && tool->name != "date_time"
+                             && (e.text.find('\n') != std::string::npos
+                                 || e.text.size() > 100);
+        const bool call_expanded = tool && !tool->collapsed;
+        const bool collapsed = toggled ? (e.collapsed && !call_expanded)
+                                       : (!tool || tool->collapsed);
         const bool formatted = tool && tool->name == "date_time" && e.success
             && FormatDateTimeResult(e.text, collapsed, summary);
         if (!formatted && collapsed) {
@@ -434,6 +443,22 @@ ChatView::_RenderEntry(int i, RenderBuf& out) const
         }
         rgb_color color = e.success ? kColorToolOk : kColorToolErr;
         separator(color);
+        // The header range is only the "[OK] ▼" prefix so the body stays
+        // selectable and the header is clickable whether collapsed or expanded.
+        if (toggled) {
+            std::string indicator = collapsed ? " \xe2\x96\xb6" : " \xe2\x96\xbc";
+            out.AddHeader((e.success ? "[OK]" : "[ERR]") + indicator, color, i);
+            if (!collapsed) {
+                // Plain text, like every other tool output (ToolCalled above):
+                // the body is tool-authored, not markdown. Rendering it as
+                // markdown drew any "---" a reviewer or shell command emitted
+                // as a full-width rule.
+                out.Add(" " + e.text, color);
+            } else {
+                out.Add(" " + summary, color);
+            }
+            break;
+        }
         out.Add((e.success ? "[OK] " : "[ERR] ") + summary, color);
         break;
     }
@@ -896,7 +921,10 @@ ChatView::AppendToolResult(const std::string& output, bool success,
             _ReplaceEntry(idx);
         }
     }
-    _AppendEntry(_PushEntry({ChatEntry::ToolResult, output, "", success, false,
+    // Results start collapsed: a one-line summary plus ▶. The full output is
+    // one click away (ToggleBlock), so a long review reply never floods the
+    // transcript on arrival.
+    _AppendEntry(_PushEntry({ChatEntry::ToolResult, output, "", success, true,
                              call_id, tool_call_index}));
     _FollowScroll(anchor);
 }
@@ -1153,7 +1181,8 @@ ChatView::ToggleBlock(int model_idx)
     if (model_idx < 0 || model_idx >= (int)model_.size()) return;
     if (model_[model_idx].kind != ChatEntry::ToolCalled
         && model_[model_idx].kind != ChatEntry::Reasoning
-        && model_[model_idx].kind != ChatEntry::CompactionSummary) return;
+        && model_[model_idx].kind != ChatEntry::CompactionSummary
+        && model_[model_idx].kind != ChatEntry::ToolResult) return;
     model_[model_idx].collapsed = !model_[model_idx].collapsed;
     // Same rule as live appends: a view that was showing the bottom keeps
     // showing it, so an expansion that grows past the bottom edge scrolls
@@ -1165,6 +1194,17 @@ ChatView::ToggleBlock(int model_idx)
             if (model_[i].kind == ChatEntry::ToolResult
                 && model_[i].tool_call_index == model_idx)
                 _ReplaceEntry(i);
+        }
+    } else if (model_[model_idx].kind == ChatEntry::ToolResult) {
+        // A result shown because its call is expanded is already fully
+        // visible; clicking it then collapses the call (and so the result),
+        // so the click always has a visible effect.
+        int ci = model_[model_idx].tool_call_index;
+        if (ci >= 0 && ci < (int)model_.size() && !model_[ci].collapsed) {
+            model_[model_idx].collapsed = true;
+            model_[ci].collapsed = true;
+            _ReplaceEntry(ci);
+            _ReplaceEntry(model_idx);
         }
     }
     _FollowScroll(anchor);
