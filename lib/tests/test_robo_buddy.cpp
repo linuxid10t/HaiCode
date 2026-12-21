@@ -2,6 +2,7 @@
 // wire shapes pinned to v0.3.0, and the reviewer's scoped cancellation and
 // separate usage accounting inside the engine.
 #include <haicode/compaction.h>
+#include <haicode/default_prompt.h>
 #include <haicode/engine.h>
 #include <haicode/haicode.h>
 #include <haicode/robo_buddy.h>
@@ -146,7 +147,11 @@ public:
     void cancel(const std::string& = "") override {}
     // Each scripted turn is one list of tool calls; then a final text turn.
     std::vector<std::vector<ToolCall>> script;
-    void stream(const LLMRequest&, StreamCallbacks cb, const std::string& = "") override {
+    // Last request the worker was sent, so tests can inspect the system
+    // prompt and the tool list the engine actually offered.
+    LLMRequest last_request;
+    void stream(const LLMRequest& req, StreamCallbacks cb, const std::string& = "") override {
+        last_request = req;
         cb.on_usage({10, 0, 0, 0, 0});
         if (turn < script.size()) {
             cb.on_finish(FinishReason::ToolUse, {10, 5, 0, 0, 0}, script[turn++]);
@@ -409,6 +414,34 @@ static bool interrupt_cancels_reviewer() {
     return true;
 }
 
+// Plan mode must offer request_review AND say so in the prompt. The
+// Plan-mode block's "Available tools this turn" line is static text that
+// predates the reviewer; without the reconciling note the model sees the tool
+// in the schema, reads that it is unavailable, and trusts the prose (observed
+// live: the worker answered that the tool was "defined but not listed").
+static bool plan_mode_offers_and_announces_review() {
+    Fixture fx;
+    fx.start();
+    fx.engine->set_mode(fx.sid, SessionMode::Plan);
+    fx.run({});   // no tool calls; the worker just replies
+    const LLMRequest& req = fx.worker->last_request;
+    bool offered = false;
+    for (const auto& t : req.tools)
+        if (t.name == "request_review") offered = true;
+    CHECK(offered, "request_review is on the wire in Plan mode");
+    CHECK(req.system.find(kRoboBuddyInstructions) != std::string::npos,
+          "reviewer block present");
+    CHECK(req.system.find(kRoboBuddyPlanModeNote) != std::string::npos,
+          "Plan-mode note reconciles the static tool list");
+    // The note is Plan-only: a Build turn must not carry it.
+    fx.engine->set_mode(fx.sid, SessionMode::Build);
+    fx.run({});
+    CHECK(fx.worker->last_request.system.find(kRoboBuddyPlanModeNote) == std::string::npos,
+          "Build mode has no Plan-mode note");
+    std::cout << "[OK] Plan mode offers request_review and says so\n";
+    return true;
+}
+
 int main() {
     bool ok = true;
     ok &= parse_rejects_malformed();
@@ -419,6 +452,7 @@ int main() {
     ok &= input_budget_and_disabled();
     ok &= denial_and_failure_are_not_passes();
     ok &= interrupt_cancels_reviewer();
+    ok &= plan_mode_offers_and_announces_review();
     if (ok) {
         std::cout << "\nAll robo-buddy tests passed!\n";
         return 0;

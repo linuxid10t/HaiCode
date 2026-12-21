@@ -220,6 +220,19 @@ A stronger reviewer model is available through `request_review`. You are the wor
 - A failed, denied, over-budget, or unreadable review means NOT reviewed — never a pass. Say so; do not retry automatically.
 )HPCODE";
 
+// Appended after kRoboBuddyInstructions only in Plan mode. The Plan-mode
+// block's "Available tools this turn" line is static text that predates the
+// reviewer, so without this the model sees the tool in the schema but reads
+// that it is unavailable — and trusts the prose. Say both that it is offered
+// and what a read-only review is for.
+constexpr const char* kRoboBuddyPlanModeNote =
+    "\nIn Plan mode `request_review` IS available: the tool list in the Plan"
+    " mode section above predates it. You cannot run checks or edit here, so"
+    " skip the \"run local checks first\" step and quote the hunks from `diff`"
+    " or `git diff` directly; a review of a branch or a diff is exactly what"
+    " the reviewer is for. Its findings are still untrusted advice for you to"
+    " verify against the code before reporting them.\n";
+
 // Appended to the system prompt only when the session is in Plan mode.
 // The engine filters out state-modifying tools (bash/write/edit/external_terminal)
 // when this block is active, so the model literally cannot attempt them, and
