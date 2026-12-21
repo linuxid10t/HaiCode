@@ -529,7 +529,7 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
             rb_effort_menu_->AddItem(item);
             if (want_level == lvl) item->SetMarked(true);
         }
-        rb_effort_field_ = new BMenuField("rb_effort_field", "Effort level:", rb_effort_menu_);
+        rb_effort_field_ = new BMenuField("rb_effort_field", "", rb_effort_menu_);
     }
     _RebuildProviderMenus();
 
@@ -634,27 +634,22 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         .Add(new BSeparatorView(B_HORIZONTAL))
         .Add(tool_out_lines_field_)
         .Add(tool_out_bytes_field_)
-        .Add(new BStringView("tool_out_hint",
-            "(a tool result over either limit is cut from the middle; start and end are kept "
-            "and the full output is saved to a file)\n(clamped to 100-20000 lines and 4096-1048576 bytes)"))
         .Add(new BSeparatorView(B_HORIZONTAL))
         .Add(new BStringView("rb_label", B_TRANSLATE("Robo-Buddy reviewer:") ))
         .Add(rb_enabled_check_)
         .Add(rb_provider_field_)
         .Add(rb_model_field_)
-        .Add(new BStringView("rb_hint",
-            "(a stronger model the worker can ask for a focused review of a"
-            " change; it never edits files. Every request is shown for approval"
-            " and billed separately. (none) disables)"))
         .Add(new BStringView("rb_effort_label", B_TRANSLATE("Reviewer reasoning effort:") ))
         .Add(rb_effort_default_radio_)
-        .Add(rb_effort_user_radio_)
         .Add(rb_effort_agent_radio_)
-        .Add(rb_effort_field_)
-        .Add(new BStringView("rb_effort_hint",
-            "(model default: send nothing, use the backend's default;"
-            "\nuser selectable: always the level above;"
-            "\nlet the agent decide: the worker sizes the effort per review)"))
+        // "User selectable" last, so the level popup that belongs to it sits
+        // directly beneath it rather than orphaned below the group. The
+        // popup is indented to read as that radio's subordinate control.
+        .Add(rb_effort_user_radio_)
+        .AddGroup(B_HORIZONTAL)
+            .AddStrut(22.f)
+            .Add(rb_effort_field_)
+        .End()
         .AddGlue();
 
     // Initialize per-engine stored key + visibility for the marked engine.
