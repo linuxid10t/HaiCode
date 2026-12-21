@@ -233,6 +233,18 @@ constexpr const char* kRoboBuddyPlanModeNote =
     " the reviewer is for. Its findings are still untrusted advice for you to"
     " verify against the code before reporting them.\n";
 
+// Appended after kRoboBuddyInstructions only when the reviewer's effort mode
+// is Agent (RoboBuddyConfig::EffortMode::Agent). In the other two modes the
+// `reasoning_effort` argument is ignored, so the worker is told nothing and
+// the schema's description alone carries the "only when the prompt says so"
+// contract. Here it IS said, so the worker sizes the deliberation per packet.
+constexpr const char* kRoboBuddyAgentEffortNote =
+    "\nYou choose how hard the reviewer thinks about each packet: pass"
+    " `reasoning_effort` to `request_review`. A one-hunk check wants `low`;"
+    " a multi-constraint audit wants `high` or `xhigh`. Omit it for the"
+    " model's default. You read the question — size the effort to it, not to"
+    " the size of the change.\n";
+
 // Appended to the system prompt only when the session is in Plan mode.
 // The engine filters out state-modifying tools (bash/write/edit/external_terminal)
 // when this block is active, so the model literally cannot attempt them, and

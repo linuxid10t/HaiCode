@@ -92,6 +92,9 @@ private:
     // Enable the reviewer pickers only when the feature is checked and a
     // provider is marked.
     void _UpdateRBEnabled();
+    // Enable the effort popup only for the "user" radio; called on every
+    // radio change and from _UpdateRBEnabled.
+    void _UpdateRBEffortEnabled();
     void _RefreshContextField();   // sync context field to marked model's window
     void _RefreshVisionMenu();     // sync vision dropdown to marked model's override
     std::string _MarkedVision() const;           // "auto"/"yes"/"no" of marked item
@@ -152,6 +155,13 @@ private:
     BMenuField*    rb_provider_field_  = nullptr;
     SnapshotMenu*  rb_model_menu_      = nullptr;
     BMenuField*    rb_model_field_     = nullptr;
+    // Who picks the reviewer's reasoning effort. The three radios are
+    // exclusive; the level popup is enabled only for the "user" radio.
+    BRadioButton*  rb_effort_default_radio_ = nullptr;
+    BRadioButton*  rb_effort_user_radio_    = nullptr;
+    BRadioButton*  rb_effort_agent_radio_   = nullptr;
+    BPopUpMenu*    rb_effort_menu_          = nullptr;
+    BMenuField*    rb_effort_field_         = nullptr;
     // Last model fetch errored (empty list + non-empty error). Clicking the
     // respective dropdown re-fetches; the no-key "(none available)" case is
     // not a failure and never arms these (matching MainWindow's rule).

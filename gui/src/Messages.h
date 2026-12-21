@@ -79,6 +79,8 @@ static const uint32 MSG_RB_MODELS_LOADED = 'RBlm'; // be_app → SettingsWindow;
 static const uint32 MSG_RB_MODEL_CHANGED = 'RBmc'; // reviewer model dropdown item selected
 static const uint32 MSG_RB_MODEL_REFRESH = 'RBfr'; // reviewer model dropdown clicked
 static const uint32 MSG_RB_ENABLED        = 'RBen'; // reviewer enable checkbox toggled
+static const uint32 MSG_RB_EFFORT_MODE    = 'RBem'; // reviewer effort-mode radio (carries "mode")
+static const uint32 MSG_RB_EFFORT_LEVEL   = 'RBel'; // reviewer effort-level popup item selected
 
 static const uint32 MSG_FB_MODEL_REFRESH = 'VBfr';  // SettingsWindow internal; fallback model dropdown clicked
 

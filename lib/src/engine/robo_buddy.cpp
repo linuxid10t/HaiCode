@@ -26,6 +26,30 @@ const char* kReviewerInstructions =
     "Review only what the evidence shows. If the evidence is insufficient to "
     "answer, say so instead of guessing. Do not restate the code.";
 
+bool review_effort_level_is_known(const std::string& level) {
+    return level == "off" || level == "low" || level == "medium"
+        || level == "high" || level == "xhigh" || level == "max";
+}
+
+// The effort actually sent for one review. "" means "send nothing" so the
+// backend applies its own default. Resolution:
+//   User   — the configured level, always.
+//   Agent  — the per-call argument, if the worker supplied one.
+//   Default — nothing.
+// An unknown level can only arrive via a hand-edited config (the tool
+// argument is validated on parse); that too maps to "" rather than risk a
+// provider rejection.
+std::string resolve_review_effort(const ReviewRequest& req,
+                                  const RoboBuddyConfig& cfg) {
+    std::string level;
+    switch (cfg.effort_mode) {
+    case RoboBuddyConfig::EffortMode::User:  level = cfg.effort; break;
+    case RoboBuddyConfig::EffortMode::Agent: level = req.reasoning_effort; break;
+    case RoboBuddyConfig::EffortMode::Default: return "";
+    }
+    return review_effort_level_is_known(level) ? level : "";
+}
+
 bool parse_review_input(const nlohmann::json& input, ReviewRequest& out,
                         std::string& error) {
     if (!input.is_object()) {
@@ -53,6 +77,16 @@ bool parse_review_input(const nlohmann::json& input, ReviewRequest& out,
     if (!read_text("criterion", req.criterion, true)) return false;
     if (!read_text("question", req.question, true)) return false;
     if (!read_text("tests", req.tests, false)) return false;
+    // Optional per-call effort. Validated here so a bad level never reaches
+    // a provider; whether it is honoured at all is run_review's decision
+    // (only Agent mode consults it).
+    if (!read_text("reasoning_effort", req.reasoning_effort, false)) return false;
+    if (!req.reasoning_effort.empty()
+            && !review_effort_level_is_known(req.reasoning_effort)) {
+        error = "request_review: 'reasoning_effort' must be one of "
+                "off, low, medium, high, xhigh, max.";
+        return false;
+    }
 
     if (input.contains("evidence")) {
         const auto& ev = input["evidence"];
@@ -171,7 +205,8 @@ LLMRequest make_review_llm_request(const ReviewRequest& req,
         out.max_tokens = cfg.output_tokens;
     // Review is deliberation, but the budget is bounded by the output cap;
     // let the model choose its effort rather than forcing the most expensive.
-    out.reasoning_effort = "";
+    // That is the Default mode; User/Agent override it via resolve_review_effort.
+    out.reasoning_effort = resolve_review_effort(req, cfg);
     return out;
 }
 

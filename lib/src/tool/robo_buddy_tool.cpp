@@ -36,7 +36,14 @@ public:
                             {"description", "The quoted code, unchanged."}}}
                     }}, {"required", nlohmann::json::array({"path", "hunk"})}}}}},
                 {"tests", {{"type", "string"},
-                    {"description", "Short result of the local checks you ran, if any."}}}
+                    {"description", "Short result of the local checks you ran, if any."}}},
+                {"reasoning_effort", {{"type", "string"},
+                    {"enum", nlohmann::json::array({"off", "low", "medium", "high", "xhigh", "max"})},
+                    {"description", "Optional. How hard the reviewer should think about THIS "
+                        "packet. Only honoured when the reviewer's effort mode is 'agent' "
+                        "(the system prompt says so); otherwise it is ignored. Size it to the "
+                        "question: a one-hunk check needs low; a multi-constraint audit needs "
+                        "high or xhigh. Omit to let the model use its default."}}}
             }},
             {"required", nlohmann::json::array({"criterion", "question"})}
         };

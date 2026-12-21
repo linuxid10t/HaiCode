@@ -1,4 +1,4 @@
-1	English	application/x-vnd.haicode	3937174066
+1	English	application/x-vnd.haicode	358390677
 Export Session…	MainWindow		Export Session…
 Model:	SetupWindow		Model:
 Check free disk space and that the settings directory is writable.	ErrorPresenter		Check free disk space and that the settings directory is writable.
@@ -208,6 +208,7 @@ Model ID or prefix:	ModelDatabaseWindow		Model ID or prefix:
 Welcome to HaiCode	SetupWindow		Welcome to HaiCode
 Check that the destination folder is writable and the disk has space.	ErrorPresenter		Check that the destination folder is writable and the disk has space.
 Plan mode (default)	SettingsWindow		Plan mode (default)
+Reviewer reasoning effort:	SettingsWindow		Reviewer reasoning effort:
 Save	PermissionsCenterWindow		Save
 The export file could not be written.	ErrorPresenter		The export file could not be written.
 Compact	MainWindow		Compact

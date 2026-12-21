@@ -26,6 +26,7 @@
 #include <nlohmann/json.hpp>
 
 #include <haicode/model_info.h>
+#include <haicode/robo_buddy.h>
 #include <haicode/skills.h>
 #include <haicode/codex_auth.h>
 
@@ -493,6 +494,43 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     rb_model_field_ = new ModelMenuField("rb_model_field",
                                          "Reviewer model:",
                                          rb_model_menu_, MSG_RB_MODEL_REFRESH);
+    // Effort: three exclusive radios (Default / User / Agent) plus a level
+    // popup that only the User radio enables. Same level vocabulary as the
+    // session effort menu so the two never diverge in what they accept.
+    {
+        auto radio = [&](const char* name, const char* label, uint32 what, const char* mode) {
+            auto* msg = new BMessage(what);
+            msg->AddString("mode", mode);
+            auto* r = new BRadioButton(name, label, msg);
+            r->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+            return r;
+        };
+        rb_effort_default_radio_ = radio("rb_effort_default", "Model default",
+                                         MSG_RB_EFFORT_MODE, "default");
+        rb_effort_user_radio_    = radio("rb_effort_user",    "User selectable",
+                                         MSG_RB_EFFORT_MODE, "user");
+        rb_effort_agent_radio_   = radio("rb_effort_agent",   "Let the agent decide",
+                                         MSG_RB_EFFORT_MODE, "agent");
+        using EM = haicode::RoboBuddyConfig::EffortMode;
+        switch (config_.robo_buddy.effort_mode) {
+        case EM::User:  rb_effort_user_radio_->SetValue(B_CONTROL_ON); break;
+        case EM::Agent: rb_effort_agent_radio_->SetValue(B_CONTROL_ON); break;
+        default:        rb_effort_default_radio_->SetValue(B_CONTROL_ON); break;
+        }
+        rb_effort_menu_ = new BPopUpMenu("rb_effort", true, false);
+        rb_effort_menu_->SetRadioMode(true);
+        rb_effort_menu_->SetLabelFromMarked(true);
+        std::string want_level = haicode::review_effort_level_is_known(config_.robo_buddy.effort)
+                                     ? config_.robo_buddy.effort : "high";
+        for (const char* lvl : {"off", "low", "medium", "high", "xhigh", "max"}) {
+            auto* msg = new BMessage(MSG_RB_EFFORT_LEVEL);
+            msg->AddString("level", lvl);
+            auto* item = new BMenuItem(lvl, msg);
+            rb_effort_menu_->AddItem(item);
+            if (want_level == lvl) item->SetMarked(true);
+        }
+        rb_effort_field_ = new BMenuField("rb_effort_field", "Effort level:", rb_effort_menu_);
+    }
     _RebuildProviderMenus();
 
     auto* general_tab = new BGroupView(B_VERTICAL, B_USE_DEFAULT_SPACING);
@@ -513,15 +551,6 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         .Add(new BStringView("fb_hint",
             "(when the default model is text-only, this vision-capable pair"
             " describes images for it; (none) disables)"))
-        .Add(new BSeparatorView(B_HORIZONTAL))
-        .Add(new BStringView("rb_label", B_TRANSLATE("Robo-Buddy reviewer:") ))
-        .Add(rb_enabled_check_)
-        .Add(rb_provider_field_)
-        .Add(rb_model_field_)
-        .Add(new BStringView("rb_hint",
-            "(a stronger model the worker can ask for a focused review of a"
-            " change; it never edits files. Every request is shown for approval"
-            " and billed separately. (none) disables)"))
         .Add(new BSeparatorView(B_HORIZONTAL))
         .Add(new BStringView("mode_label", B_TRANSLATE("New Session Work Mode:") ))
         .AddGroup(B_VERTICAL)
@@ -608,6 +637,24 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         .Add(ws_key_field_)
         .Add(ws_key_hint_)
         .Add(ws_max_field_)
+        .Add(new BSeparatorView(B_HORIZONTAL))
+        .Add(new BStringView("rb_label", B_TRANSLATE("Robo-Buddy reviewer:") ))
+        .Add(rb_enabled_check_)
+        .Add(rb_provider_field_)
+        .Add(rb_model_field_)
+        .Add(new BStringView("rb_hint",
+            "(a stronger model the worker can ask for a focused review of a"
+            " change; it never edits files. Every request is shown for approval"
+            " and billed separately. (none) disables)"))
+        .Add(new BStringView("rb_effort_label", B_TRANSLATE("Reviewer reasoning effort:") ))
+        .Add(rb_effort_default_radio_)
+        .Add(rb_effort_user_radio_)
+        .Add(rb_effort_agent_radio_)
+        .Add(rb_effort_field_)
+        .Add(new BStringView("rb_effort_hint",
+            "(model default: send nothing, use the backend's default;"
+            "\nuser selectable: always the level above;"
+            "\nlet the agent decide: the worker sizes the effort per review)"))
         .AddGlue();
 
     // Initialize per-engine stored key + visibility for the marked engine.
@@ -793,6 +840,17 @@ SettingsWindow::_UpdateRBEnabled()
     if (on && !provider.empty() && rb_was_on_ != on)
         _FetchRBModelsForMarkedProvider();
     rb_was_on_ = on;
+    _UpdateRBEffortEnabled();
+}
+
+void
+SettingsWindow::_UpdateRBEffortEnabled()
+{
+    // The level popup is only meaningful for the User radio, and the whole
+    // effort group only matters when the feature is on.
+    const bool on = rb_enabled_check_ && rb_enabled_check_->Value() == B_CONTROL_ON;
+    const bool user = rb_effort_user_radio_ && rb_effort_user_radio_->Value() == B_CONTROL_ON;
+    if (rb_effort_field_) rb_effort_field_->SetEnabled(on && user);
 }
 
 std::string
@@ -1035,6 +1093,15 @@ SettingsWindow::MessageReceived(BMessage* msg)
             _UpdateRBEnabled();
             break;
         }
+        case MSG_RB_EFFORT_MODE: {
+            // BRadioButton already flipped the group's exclusive state;
+            // only the level popup's enabled state depends on it.
+            _UpdateRBEffortEnabled();
+            break;
+        }
+        case MSG_RB_EFFORT_LEVEL:
+            // BPopUpMenu marks the item itself; nothing further to do.
+            break;
         case MSG_RB_MODEL_CHANGED: {
             std::string model;
             if (!rb_model_menu_->Accept(*msg, "model_id", model))
@@ -1286,6 +1353,22 @@ SettingsWindow::_Save()
     saved.AddBool("robo_buddy_enabled", rb_on && !rb_provider.empty() && !rb_model.empty());
     saved.AddString("robo_buddy_provider", rb_provider.c_str());
     saved.AddString("robo_buddy_model", rb_model.c_str());
+    // Effort preference persists whether or not the feature is currently
+    // enabled: it is a standing choice, not part of the on/off state.
+    {
+        const char* mode = "default";
+        if (rb_effort_user_radio_ && rb_effort_user_radio_->Value() == B_CONTROL_ON)
+            mode = "user";
+        else if (rb_effort_agent_radio_ && rb_effort_agent_radio_->Value() == B_CONTROL_ON)
+            mode = "agent";
+        saved.AddString("robo_buddy_effort_mode", mode);
+        std::string level;
+        if (rb_effort_menu_) {
+            if (auto* marked = rb_effort_menu_->FindMarked())
+                level = marked->Label();
+        }
+        saved.AddString("robo_buddy_effort", level.c_str());
+    }
 
     // Default-enabled skills (Skills tab): repeated "default_skill" ids.
     for (auto& [id, chk] : skill_checks_)

@@ -1052,6 +1052,20 @@ HaiCodeApp::MessageReceived(BMessage* msg)
                 g.robo_buddy.provider = rb_provider ? rb_provider : "";
                 g.robo_buddy.model    = rb_model    ? rb_model    : "";
             }
+            // Effort is a standing preference: apply it regardless of whether
+            // the feature is on, so turning the reviewer off and on again
+            // does not lose the choice. An unknown mode falls back to Default
+            // (the same rule as the config parser).
+            if (const char* mode = nullptr;
+                    msg->FindString("robo_buddy_effort_mode", &mode) == B_OK) {
+                using EM = haicode::RoboBuddyConfig::EffortMode;
+                g.robo_buddy.effort_mode = std::string(mode) == "user" ? EM::User
+                                        : std::string(mode) == "agent" ? EM::Agent
+                                                                       : EM::Default;
+            }
+            if (const char* level = nullptr;
+                    msg->FindString("robo_buddy_effort", &level) == B_OK)
+                g.robo_buddy.effort = level;
 
             // Default skills for new sessions (Settings Skills tab).
             // Repeated field: replace the whole list on every save.

@@ -11,6 +11,7 @@
 #include <Looper.h>
 #include <Menu.h>
 #include <MenuField.h>
+#include <RadioButton.h>
 #include <MenuItem.h>
 #include <MessageQueue.h>
 #include <Messenger.h>
@@ -376,6 +377,36 @@ int main()
         // pair empty (the checkbox, not the saved provider, gates it).
         BMessage saved = click_save(window, sink);
         check(!boolean(saved, "robo_buddy_enabled"));
+    }
+
+    // Effort radios + level popup reach the save message, and the preference
+    // persists even with the feature off (it is a standing choice).
+    {
+        SaveSink sink;
+        haicode::AppConfig cfg = reviewer_config();
+        cfg.robo_buddy.enabled = false;
+        SettingsWindow window(cfg, BMessenger(&sink), "/tmp", false);
+        window.Hide();
+        auto* agent = dynamic_cast<BRadioButton*>(window.FindView("rb_effort_agent"));
+        check(agent != nullptr);
+        agent->SetValue(B_CONTROL_ON);
+        BMessage saved = click_save(window, sink);
+        check(str(saved, "robo_buddy_effort_mode") == "agent");
+        check(!boolean(saved, "robo_buddy_enabled"));
+    }
+    {
+        SaveSink sink;
+        SettingsWindow window(reviewer_config(), BMessenger(&sink), "/tmp", false);
+        window.Hide();
+        auto* user = dynamic_cast<BRadioButton*>(window.FindView("rb_effort_user"));
+        check(user != nullptr);
+        user->SetValue(B_CONTROL_ON);
+        auto* field_menu = field(&window, "rb_effort_field");
+        check(field_menu != nullptr);
+        if (auto* item = field_menu->Menu()->FindItem("xhigh")) item->SetMarked(true);
+        BMessage saved = click_save(window, sink);
+        check(str(saved, "robo_buddy_effort_mode") == "user");
+        check(str(saved, "robo_buddy_effort") == "xhigh");
     }
 
     std::printf("settings robo-buddy controls: all checks passed\n");

@@ -2388,6 +2388,10 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         // existed; reconcile it explicitly or the model trusts the list.
         if (mode == SessionMode::Plan)
             robo_buddy_block += kRoboBuddyPlanModeNote;
+        // Only in Agent mode is the per-call effort argument honoured; the
+        // note is withheld otherwise so the worker never passes a dead field.
+        if (conf.robo_buddy.effort_mode == RoboBuddyConfig::EffortMode::Agent)
+            robo_buddy_block += kRoboBuddyAgentEffortNote;
     }
 
     std::string system = render_prompt(prompt_tmpl, model_id, os_info, session.directory, max_steps)

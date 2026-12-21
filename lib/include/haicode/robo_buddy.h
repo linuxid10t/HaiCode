@@ -40,6 +40,9 @@ struct ReviewRequest {
     std::string question;
     std::vector<ReviewEvidence> evidence;
     std::string tests;
+    // Optional per-call effort, only honoured when the config's effort_mode
+    // is Agent. Empty = "no opinion" (the backend default).
+    std::string reasoning_effort;
 };
 
 struct ReviewFinding {
@@ -64,6 +67,15 @@ struct ReviewResult {
 // addressed to the worker when the request is malformed or too large.
 bool parse_review_input(const nlohmann::json& input, ReviewRequest& out,
                         std::string& error);
+
+// True for a level the providers' effort tables know: off|low|medium|high|
+// xhigh|max. The same vocabulary as the session effort menu.
+bool review_effort_level_is_known(const std::string& level);
+
+// The effort one review is sent with; "" = send nothing (backend default).
+// Honours RoboBuddyConfig::effort_mode — see the enum for the three modes.
+std::string resolve_review_effort(const ReviewRequest& req,
+                                  const RoboBuddyConfig& cfg);
 
 // Estimated input tokens for one reviewer call: reviewer instructions plus
 // the rendered packet. Uses estimate_text_tokens (chars/4).

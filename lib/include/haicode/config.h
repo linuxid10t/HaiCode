@@ -38,6 +38,19 @@ struct RoboBuddyConfig {
     int input_tokens = 0;
     int output_tokens = 0;
     bool allow_clarification = true;
+    // Who picks the reviewer's reasoning effort:
+    //   Default — send none; the backend uses its own default for the model.
+    //   User    — send `effort` below, mapped by each provider's level table.
+    //   Agent   — the worker passes a per-call `reasoning_effort` argument to
+    //             request_review (it read the question, so it can size the
+    //             deliberation); absent argument means Default.
+    // Parsed from "effort_mode": "default" | "user" | "agent"; anything else
+    // falls back to Default so a typo can never reach the wire as a bad level.
+    enum class EffortMode { Default, User, Agent };
+    EffortMode effort_mode = EffortMode::Default;
+    // Only consulted when effort_mode == User. Same vocabulary as the
+    // session effort menu: off | low | medium | high | xhigh | max.
+    std::string effort;
 
     bool ready() const { return enabled && !provider.empty() && !model.empty(); }
 };

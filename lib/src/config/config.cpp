@@ -326,6 +326,16 @@ ConfigLayer load_layer(const std::string& path) {
             buddy.input_tokens = budget("input_tokens", buddy.input_tokens, 16000);
             buddy.output_tokens = budget("output_tokens", buddy.output_tokens, 2000);
             buddy.allow_clarification = field("allow_clarification") != false;
+            // "default" | "user" | "agent"; anything else is Default so a
+            // typo never reaches the wire as a bad level.
+            if (field("effort_mode").is_string()) {
+                const std::string m = field("effort_mode").get<std::string>();
+                if (m == "user")       buddy.effort_mode = RoboBuddyConfig::EffortMode::User;
+                else if (m == "agent") buddy.effort_mode = RoboBuddyConfig::EffortMode::Agent;
+                else                   buddy.effort_mode = RoboBuddyConfig::EffortMode::Default;
+            }
+            if (field("effort").is_string())
+                buddy.effort = field("effort").get<std::string>();
             layer.present.insert("robo_buddy");
         }
 
@@ -669,11 +679,22 @@ nlohmann::json global_scope_json(const AppConfig& cfg) {
     const auto& buddy = cfg.robo_buddy;
     if (buddy.enabled || !buddy.provider.empty() || !buddy.model.empty()
             || buddy.input_tokens != 0 || buddy.output_tokens != 0
-            || !buddy.allow_clarification) {
-        j["robo_buddy"] = {{"enabled", buddy.enabled}, {"provider", buddy.provider},
-                           {"model", buddy.model}, {"input_tokens", buddy.input_tokens},
-                           {"output_tokens", buddy.output_tokens},
-                           {"allow_clarification", buddy.allow_clarification}};
+            || !buddy.allow_clarification
+            || buddy.effort_mode != RoboBuddyConfig::EffortMode::Default
+            || !buddy.effort.empty()) {
+        nlohmann::json rb = {{"enabled", buddy.enabled}, {"provider", buddy.provider},
+                             {"model", buddy.model}, {"input_tokens", buddy.input_tokens},
+                             {"output_tokens", buddy.output_tokens},
+                             {"allow_clarification", buddy.allow_clarification}};
+        // Effort is written only when it departs from the default, so an
+        // untouched config round-trips byte-identically.
+        if (buddy.effort_mode != RoboBuddyConfig::EffortMode::Default) {
+            rb["effort_mode"] = buddy.effort_mode == RoboBuddyConfig::EffortMode::User ? "user"
+                              : buddy.effort_mode == RoboBuddyConfig::EffortMode::Agent ? "agent"
+                                                                                       : "default";
+            if (!buddy.effort.empty()) rb["effort"] = buddy.effort;
+        }
+        j["robo_buddy"] = rb;
     }
     if (!cfg.pricing.empty()) {
         nlohmann::json pricing_j = nlohmann::json::object();

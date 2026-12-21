@@ -87,6 +87,46 @@ static bool dedup_and_budget_are_stable() {
     return true;
 }
 
+// Effort resolution across the three modes, plus the parse-time guard that
+// keeps a bad level off the wire.
+static bool effort_modes_resolve() {
+    using EM = RoboBuddyConfig::EffortMode;
+    ReviewRequest r;
+    r.criterion = "c"; r.question = "q";
+    RoboBuddyConfig cfg;
+    cfg.provider = "p"; cfg.model = "m"; cfg.enabled = true;
+
+    // Default: nothing sent, regardless of what the worker asked for.
+    cfg.effort_mode = EM::Default;
+    r.reasoning_effort = "high";
+    CHECK(resolve_review_effort(r, cfg).empty(), "Default ignores the agent's level");
+    CHECK(make_review_llm_request(r, cfg).reasoning_effort.empty(), "…on the wire too");
+
+    // User: the configured level wins over the agent's.
+    cfg.effort_mode = EM::User; cfg.effort = "xhigh";
+    CHECK(resolve_review_effort(r, cfg) == "xhigh", "User wins over the agent");
+    // An unknown level from a hand-edited config maps to "send nothing".
+    cfg.effort = "ultra";
+    CHECK(resolve_review_effort(r, cfg).empty(), "unknown user level → default, not a 400");
+
+    // Agent: the per-call argument is used; absent → default.
+    cfg.effort_mode = EM::Agent;
+    r.reasoning_effort = "low";
+    CHECK(resolve_review_effort(r, cfg) == "low", "Agent honours the per-call level");
+    CHECK(make_review_llm_request(r, cfg).reasoning_effort == "low", "…and it reaches the wire");
+    r.reasoning_effort = "";
+    CHECK(resolve_review_effort(r, cfg).empty(), "Agent with no argument → default");
+
+    // Parse rejects an unknown level so it never even reaches resolution.
+    ReviewRequest parsed;
+    std::string err;
+    json bad = {{"criterion", "c"}, {"question", "q"}, {"reasoning_effort", "turbo"}};
+    CHECK(!parse_review_input(bad, parsed, err) && err.find("reasoning_effort") != std::string::npos,
+          "unknown level rejected at parse with a reason naming the field");
+    std::cout << "[OK] effort modes: Default/User/Agent resolve as specified\n";
+    return true;
+}
+
 static bool a2a_shapes_match_fixtures() {
     json fx = load_fixtures();
     ReviewRequest req;
@@ -467,6 +507,7 @@ int main() {
     bool ok = true;
     ok &= parse_rejects_malformed();
     ok &= dedup_and_budget_are_stable();
+    ok &= effort_modes_resolve();
     ok &= a2a_shapes_match_fixtures();
     ok &= review_tool_end_to_end();
     ok &= budget_and_dedup();

@@ -67,6 +67,7 @@ without changing the review logic.
 | Control | Default | Where |
 |---------|---------|-------|
 | Calls per user turn | 1, plus 1 clarification when `allow_clarification` | `run_review` |
+| Reasoning effort | `effort_mode`: `default` (backend default), `user` (fixed `effort`), `agent` (per-call `reasoning_effort` argument) | `resolve_review_effort` |
 | Input per call | no cap (`0`; a positive value is enforced, up to 16,000) | `RoboBuddyConfig::input_tokens` |
 | Output per call | no cap (`0`; a positive value is enforced, up to 2,000) | `RoboBuddyConfig::output_tokens` |
 | Evidence per packet | 12 hunks, 16,000 characters | `parse_review_input` |
