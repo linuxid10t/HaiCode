@@ -563,12 +563,6 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         .Add(new BSeparatorView(B_HORIZONTAL))
         .Add(startup_field)
         .Add(thinking_field_)
-        .Add(new BSeparatorView(B_HORIZONTAL))
-        .Add(tool_out_lines_field_)
-        .Add(tool_out_bytes_field_)
-        .Add(new BStringView("tool_out_hint",
-            "(a tool result over either limit is cut from the middle; start and end are kept "
-            "and the full output is saved to a file)\n(clamped to 100-20000 lines and 4096-1048576 bytes)"))
         .AddGlue();
 
     // ---- Tools tab ----
@@ -637,6 +631,12 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         .Add(ws_key_field_)
         .Add(ws_key_hint_)
         .Add(ws_max_field_)
+        .Add(new BSeparatorView(B_HORIZONTAL))
+        .Add(tool_out_lines_field_)
+        .Add(tool_out_bytes_field_)
+        .Add(new BStringView("tool_out_hint",
+            "(a tool result over either limit is cut from the middle; start and end are kept "
+            "and the full output is saved to a file)\n(clamped to 100-20000 lines and 4096-1048576 bytes)"))
         .Add(new BSeparatorView(B_HORIZONTAL))
         .Add(new BStringView("rb_label", B_TRANSLATE("Robo-Buddy reviewer:") ))
         .Add(rb_enabled_check_)
