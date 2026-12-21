@@ -520,14 +520,22 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         rb_effort_menu_ = new BPopUpMenu("rb_effort", true, false);
         rb_effort_menu_->SetRadioMode(true);
         rb_effort_menu_->SetLabelFromMarked(true);
+        // Same labels as MainWindow's effort menu (Off/Low/Medium/High/XHigh/
+        // Max), minus "Default" — that is what the Model-default radio is
+        // for. The wire id rides on each item's message so the saved value
+        // stays "xhigh", not the label.
         std::string want_level = haicode::review_effort_level_is_known(config_.robo_buddy.effort)
                                      ? config_.robo_buddy.effort : "high";
-        for (const char* lvl : {"off", "low", "medium", "high", "xhigh", "max"}) {
+        const struct { const char* label; const char* id; } kLevels[] = {
+            {"Off", "off"}, {"Low", "low"}, {"Medium", "medium"},
+            {"High", "high"}, {"XHigh", "xhigh"}, {"Max", "max"},
+        };
+        for (const auto& lv : kLevels) {
             auto* msg = new BMessage(MSG_RB_EFFORT_LEVEL);
-            msg->AddString("level", lvl);
-            auto* item = new BMenuItem(lvl, msg);
+            msg->AddString("level", lv.id);
+            auto* item = new BMenuItem(lv.label, msg);
             rb_effort_menu_->AddItem(item);
-            if (want_level == lvl) item->SetMarked(true);
+            if (want_level == lv.id) item->SetMarked(true);
         }
         rb_effort_field_ = new BMenuField("rb_effort_field", "", rb_effort_menu_);
     }
@@ -1359,8 +1367,12 @@ SettingsWindow::_Save()
         saved.AddString("robo_buddy_effort_mode", mode);
         std::string level;
         if (rb_effort_menu_) {
-            if (auto* marked = rb_effort_menu_->FindMarked())
-                level = marked->Label();
+            if (auto* marked = rb_effort_menu_->FindMarked()) {
+                // Read the wire id off the message, never the display label.
+                const char* id = nullptr;
+                if (marked->Message() && marked->Message()->FindString("level", &id) == B_OK)
+                    level = id;
+            }
         }
         saved.AddString("robo_buddy_effort", level.c_str());
     }

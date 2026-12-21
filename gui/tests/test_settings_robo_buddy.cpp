@@ -403,7 +403,9 @@ int main()
         user->SetValue(B_CONTROL_ON);
         auto* field_menu = field(&window, "rb_effort_field");
         check(field_menu != nullptr);
-        if (auto* item = field_menu->Menu()->FindItem("xhigh")) item->SetMarked(true);
+        // Items carry the main window's display labels; the saved value must
+        // still be the wire id.
+        if (auto* item = field_menu->Menu()->FindItem("XHigh")) item->SetMarked(true);
         BMessage saved = click_save(window, sink);
         check(str(saved, "robo_buddy_effort_mode") == "user");
         check(str(saved, "robo_buddy_effort") == "xhigh");
