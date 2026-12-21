@@ -523,6 +523,44 @@ static bool test_cancel_before_request_is_sticky() {
     return true;
 }
 
+// abort_inflight() is the INTERRUPT counterpart to cancel(): it must leave
+// the client usable. Regression: providers used to call the sticky cancel()
+// from their scoped interrupt path, so interrupting the only stream on a
+// provider poisoned its long-lived HttpClient — every later turn on that
+// one provider returned -1 ("network unavailable") until HaiCode restarted,
+// while other providers, each with their own client, kept working.
+static bool test_abort_inflight_is_not_sticky() {
+    int fd = -1;
+    int port = bind_ephemeral(fd);
+    CHECK(port > 0, "ephemeral bind failed");
+    std::atomic<bool> connected{false};
+    std::thread srv([&] {
+        int c = accept_bounded(fd, /*timeout_ms=*/3000);
+        if (c < 0) return;
+        connected = true;
+        drain_request(c);
+        std::string resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
+                           "Connection: close\r\n\r\nok";
+        (void)!write(c, resp.data(), resp.size());
+        close(c);
+    });
+
+    haicode::HttpClient http;
+    http.abort_inflight();  // nothing in flight; must NOT poison the client
+    long code = 0;
+    bool truncated = false;
+    std::string body = http.get("http://127.0.0.1:" + std::to_string(port) + "/",
+                                {}, 30, &code, &truncated);
+    srv.join();
+    close(fd);
+
+    CHECK(connected, "get() after abort_inflight() must open a connection");
+    CHECK(code == 200, "and succeed — abort_inflight is not sticky");
+    CHECK(body == "ok", "body received");
+    std::cout << "[OK] abort_inflight() leaves the client usable\n";
+    return true;
+}
+
 // Bodies over the 10 MB cap: the transfer aborts, the truncated prefix is
 // returned with the real HTTP code, and *truncated is set.
 static bool test_get_body_cap() {
@@ -928,6 +966,7 @@ int main() {
     ok &= test_cancel_aborts_silent_wait(false);
     ok &= test_cancel_aborts_silent_wait(true);
     ok &= test_cancel_before_request_is_sticky();
+    ok &= test_abort_inflight_is_not_sticky();
     ok &= test_get_body_cap();
     ok &= test_multiline_data_joins();
     ok &= test_get_same_host_redirect_followed();

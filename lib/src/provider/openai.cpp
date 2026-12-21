@@ -730,8 +730,9 @@ public:
 
     void cancel(const std::string& stream_token = "") override {
         // Token-scoped, mirroring AnthropicProvider::cancel: only the
-        // matching streams' flags fire; http_.cancel() only when no other
-        // stream is in flight (see comment there for the cross-session why).
+        // matching streams' flags fire; abort_inflight() (non-sticky, so an
+        // interrupt cannot poison this client) only when no other stream is
+        // in flight (see comment there for the cross-session why).
         std::lock_guard<std::mutex> lock(cancel_mu_);
         size_t total = 0, matching = 0;
         for (auto& [token, flags] : cancel_flags_) {
@@ -747,7 +748,7 @@ public:
             for (auto& f : it->second) f->store(true);
         }
         if (total == matching)
-            http_.cancel();
+            http_.abort_inflight();
     }
 
     // Lazily discover the context window for a model. For list-carries-context
