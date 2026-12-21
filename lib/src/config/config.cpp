@@ -311,11 +311,14 @@ ConfigLayer load_layer(const std::string& path) {
                 const auto it = rb->find(name);
                 return it == rb->end() ? missing : *it;
             };
+            // 0 = no cap; a positive value is accepted up to the ceiling.
+            // Anything else (negative, fractional, over the ceiling) falls
+            // back to the default rather than silently clamping.
             auto budget = [&](const char* name, int fallback, int ceiling) {
                 const auto& value = field(name);
                 if (!value.is_number_integer()) return fallback;
                 const double n = value.get<double>();
-                return n >= 1 && n <= ceiling ? static_cast<int>(n) : fallback;
+                return n >= 0 && n <= ceiling ? static_cast<int>(n) : fallback;
             };
             buddy.enabled = field("enabled") == true;
             if (field("provider").is_string()) buddy.provider = field("provider").get<std::string>();
@@ -665,7 +668,7 @@ nlohmann::json global_scope_json(const AppConfig& cfg) {
     }
     const auto& buddy = cfg.robo_buddy;
     if (buddy.enabled || !buddy.provider.empty() || !buddy.model.empty()
-            || buddy.input_tokens != 2000 || buddy.output_tokens != 400
+            || buddy.input_tokens != 0 || buddy.output_tokens != 0
             || !buddy.allow_clarification) {
         j["robo_buddy"] = {{"enabled", buddy.enabled}, {"provider", buddy.provider},
                            {"model", buddy.model}, {"input_tokens", buddy.input_tokens},

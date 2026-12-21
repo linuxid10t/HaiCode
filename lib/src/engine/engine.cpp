@@ -941,8 +941,9 @@ ToolResult SessionEngine::run_review(const ReviewRequest& req, const ToolContext
 
     // Input budget: refuse rather than silently trim what the worker chose
     // to show. The error names the overage so the next packet is narrower.
+    // 0 disables the cap.
     const int input_tokens = review_input_tokens(req);
-    if (input_tokens > buddy.input_tokens) {
+    if (buddy.input_tokens > 0 && input_tokens > buddy.input_tokens) {
         return {false, "", "request_review: the packet is about "
                            + std::to_string(input_tokens) + " tokens, over the "
                            + std::to_string(buddy.input_tokens)
@@ -979,7 +980,11 @@ ToolResult SessionEngine::run_review(const ReviewRequest& req, const ToolContext
     };
 
     LLMRequest llm_req = make_review_llm_request(req, buddy);
-    if (overrides) llm_req.max_tokens = clamp_max_tokens(buddy.model, llm_req.max_tokens.value_or(0));
+    // Clamp only a present cap. value_or(0) would re-materialize an unset
+    // max_tokens as 0, which every backend rejects — the no-cap sentinel
+    // must survive this path as "absent".
+    if (llm_req.max_tokens)
+        llm_req.max_tokens = clamp_max_tokens(buddy.model, *llm_req.max_tokens);
 
     std::string text;
     TokenUsage usage;

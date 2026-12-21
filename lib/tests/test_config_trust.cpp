@@ -439,8 +439,14 @@ static bool robo_buddy_is_global_only() {
     CHECK(!off.merged.robo_buddy.ready(), "even a trusted project cannot opt in");
     write_file(store_path(), R"({"robo_buddy":{"enabled":true,"provider":"review","input_tokens":18446744073709551615,"output_tokens":-1}})");
     const auto malformed = haicode::load_layer(store_path()).values.robo_buddy;
-    CHECK(!malformed.ready() && malformed.input_tokens == 2000
-          && malformed.output_tokens == 400, "incomplete destination and invalid budgets");
+    CHECK(!malformed.ready() && malformed.input_tokens == 0
+          && malformed.output_tokens == 0, "incomplete destination and invalid budgets");
+    // 0 is the explicit no-cap sentinel and must round-trip as 0, not be
+    // mistaken for a missing field.
+    write_file(store_path(), R"({"robo_buddy":{"enabled":true,"provider":"review","model":"m","input_tokens":0,"output_tokens":0}})");
+    const auto uncapped = haicode::load_layer(store_path()).values.robo_buddy;
+    CHECK(uncapped.input_tokens == 0 && uncapped.output_tokens == 0,
+          "0 round-trips as the no-cap sentinel");
     return true;
 }
 

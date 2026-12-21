@@ -265,16 +265,19 @@ it elsewhere):
     "enabled": true,
     "provider": "anthropic",
     "model": "claude-opus-4-6",
-    "input_tokens": 2000,
-    "output_tokens": 400,
+    "input_tokens": 0,
+    "output_tokens": 0,
     "allow_clarification": true
   }
 }
 ```
 
-`input_tokens` is the cap on one review packet (default 2,000, up to 16,000);
-an oversized packet is refused rather than trimmed, and the worker is asked
-to narrow it. `output_tokens` caps the reply (default 400, up to 2,000).
+`input_tokens` is the cap on one review packet (default `0` = no cap; a positive
+value is enforced, up to 16,000); an oversize packet is refused rather than
+trimmed, and the worker is asked to narrow it. `output_tokens` caps the reply
+(default `0` = no cap, so the provider's own default applies; a positive value
+is enforced, up to 2,000). On a reasoning model the output cap covers thinking
+as well as the reply, so a low value can make the reviewer fail to answer at all.
 `allow_clarification: false` limits the worker to a single call per turn.
 
 ## Project trust

@@ -164,7 +164,11 @@ LLMRequest make_review_llm_request(const ReviewRequest& req,
     out.messages       = {nlohmann::json{{"role", "user"},
         {"content", nlohmann::json::array({{{"type", "text"},
                                            {"text", render_review_prompt(req)}}})}}};
-    out.max_tokens     = cfg.output_tokens;
+    // 0 = no output cap: leave max_tokens unset so the provider applies its
+    // own default. A present-but-zero value would be sent verbatim and
+    // rejected by every backend, so the sentinel must clear the field.
+    if (cfg.output_tokens > 0)
+        out.max_tokens = cfg.output_tokens;
     // Review is deliberation, but the budget is bounded by the output cap;
     // let the model choose its effort rather than forcing the most expensive.
     out.reasoning_effort = "";

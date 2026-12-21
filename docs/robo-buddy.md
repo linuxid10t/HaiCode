@@ -67,8 +67,8 @@ without changing the review logic.
 | Control | Default | Where |
 |---------|---------|-------|
 | Calls per user turn | 1, plus 1 clarification when `allow_clarification` | `run_review` |
-| Input per call | 2,000 estimated tokens (cap 16,000) | `RoboBuddyConfig::input_tokens` |
-| Output per call | 400 tokens (cap 2,000) | `RoboBuddyConfig::output_tokens` |
+| Input per call | no cap (`0`; a positive value is enforced, up to 16,000) | `RoboBuddyConfig::input_tokens` |
+| Output per call | no cap (`0`; a positive value is enforced, up to 2,000) | `RoboBuddyConfig::output_tokens` |
 | Evidence per packet | 12 hunks, 16,000 characters | `parse_review_input` |
 | Findings per reply | 3 | `parse_review_data` |
 | Identical packets | Reused within the turn | `review_dedup_key` |

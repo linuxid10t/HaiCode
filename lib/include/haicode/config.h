@@ -32,8 +32,11 @@ struct RoboBuddyConfig {
     bool enabled = false;
     std::string provider;
     std::string model;
-    int input_tokens = 2000;
-    int output_tokens = 400;
+    // 0 disables the cap (the sentinel "infinite"); a positive value is a
+    // hard limit. Kept as a knob so a user can rein a reviewer in without a
+    // code change.
+    int input_tokens = 0;
+    int output_tokens = 0;
     bool allow_clarification = true;
 
     bool ready() const { return enabled && !provider.empty() && !model.empty(); }
