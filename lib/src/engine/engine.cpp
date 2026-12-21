@@ -2377,8 +2377,13 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
     // is a clear "not enabled" failure without a reviewer, and the wire
     // request offers it only when this block is present (see below).
     std::string robo_buddy_block;
-    if (conf.robo_buddy.ready())
+    if (conf.robo_buddy.ready()) {
         robo_buddy_block = kRoboBuddyInstructions;
+        // The Plan-mode tool list is static text written before the reviewer
+        // existed; reconcile it explicitly or the model trusts the list.
+        if (mode == SessionMode::Plan)
+            robo_buddy_block += kRoboBuddyPlanModeNote;
+    }
 
     std::string system = render_prompt(prompt_tmpl, model_id, os_info, session.directory, max_steps)
                        + agents_md_block
@@ -2526,10 +2531,14 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
 
         // Re-render the system prompt each step so {{MODEL}} and {{STEPS_LEFT}}
         // stay current. steps_left is renewable: a todo completion mid-turn
-        // refills it to max_steps, so it can move up as well as down.
+        // refills it to max_steps, so it can move up as well as down. Keep
+        // this concatenation in lockstep with the initial one above — the
+        // reviewer block was once dropped here, so every request the worker
+        // saw lacked the reviewer instructions while still offering the tool.
         system = render_prompt(prompt_tmpl, model_id, os_info, session.directory,
                                steps_left) + agents_md_block + skills_block
-                              + instructions_block + plan_mode_block + chat_mode_block;
+                              + instructions_block + plan_mode_block + chat_mode_block
+                              + robo_buddy_block;
         // steps_left changes each step (and resets on renewal) → re-render the
         // budget text too (empty outside the final stretch).
         step_status.budget = render_dynamic_prompt(model_id, os_info,
