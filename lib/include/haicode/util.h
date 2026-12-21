@@ -122,13 +122,19 @@ public:
     // cross-host. The unparsed stream buffer is capped at 2 MB — a larger
     // single line/stream aborts with transport_error "response line/stream
     // exceeded size cap".
+    // `external_cancel` (optional): a flag owned by the caller — a provider's
+    // per-stream cancel flag — polled by the transfer-progress callback in
+    // addition to this client's own flags. This is what makes an interrupt
+    // effective on a stream whose request has not been registered yet, or
+    // that is in a phase emitting no body data (connect, silent prefill).
     void post_sse(const std::string& url,
                   const std::map<std::string, std::string>& headers,
                   const std::string& body,
                   SSECallback callback,
                   long* response_code = nullptr,
                   std::string* transport_error = nullptr,
-                  std::string* retry_after = nullptr);
+                  std::string* retry_after = nullptr,
+                  const std::atomic<bool>* external_cancel = nullptr);
 
     // Simple GET. timeout_seconds caps the whole transfer (default 60s).
     // Redirects are followed SAME-HOST ONLY (<= 5 hops; hostname compared,

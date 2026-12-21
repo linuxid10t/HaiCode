@@ -406,6 +406,9 @@ struct RequestState {
     // Set from cancel() (caller's thread), read from write_cb (request
     // thread) — atomic to avoid a torn flag.
     std::atomic<bool> cancelled{false};
+    // Caller-owned per-stream flag, polled alongside `cancelled` so a stream
+    // interrupted before this request registered still aborts promptly.
+    const std::atomic<bool>* external_cancel = nullptr;
     std::string buffer;
     std::string event_type;
     std::string event_data;
@@ -570,12 +573,17 @@ void HttpClient::cancel() {
     // token, and implementations only route a token-scoped cancel here when no
     // other stream is in flight on the client — a blanket call would abort a
     // concurrent session's transfer too.
-    {
-        std::lock_guard<std::mutex> lock(state_->mu);
-        for (RequestState* req : state_->inflight)
-            req->cancelled = true;
-    }
-    // Requests registered after this point see the sticky flag instead.
+    //
+    // The sticky flag is set UNDER THE SAME LOCK as the sweep. Setting it
+    // after unlocking left a window where a request acquired the mutex,
+    // snapshotted false, and inserted after the sweep had passed — never
+    // flagged, and the later sticky store did not reach it. InflightGuard
+    // snapshots under this lock, so with both under one lock a request is
+    // either in the set (swept) or snapshots true (refused): never neither.
+    std::lock_guard<std::mutex> lock(state_->mu);
+    for (RequestState* req : state_->inflight)
+        req->cancelled = true;
+    // Requests registered after this point see this flag instead.
     state_->cancelled = true;
 }
 
@@ -602,7 +610,8 @@ static CURL* fresh_handle() {
 // connect and silent streams, where no write_cb ever fires.
 static int xfer_cb(void* userdata, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
     auto* s = static_cast<RequestState*>(userdata);
-    return s->cancelled ? 1 : 0;
+    if (s->cancelled.load()) return 1;
+    return s->external_cancel && s->external_cancel->load() ? 1 : 0;
 }
 
 void HttpClient::post_sse(const std::string& url,
@@ -611,7 +620,8 @@ void HttpClient::post_sse(const std::string& url,
                            SSECallback callback,
                            long* response_code,
                            std::string* transport_error,
-                           std::string* retry_after) {
+                           std::string* retry_after,
+                           const std::atomic<bool>* external_cancel) {
     if (response_code) *response_code = 0;
     if (transport_error) transport_error->clear();
     if (retry_after) retry_after->clear();
@@ -626,6 +636,9 @@ void HttpClient::post_sse(const std::string& url,
     // (set erase) runs while `req` is still alive.
     RequestState req;
     req.callback = std::move(callback);
+    // Set before registration: once InflightGuard inserts, xfer_cb may poll
+    // this on the transfer thread.
+    req.external_cancel = external_cancel;
     // cancelled snapshot happens under the lock, inside InflightGuard.
     InflightGuard guard(state_->mu, state_->inflight, &req, state_->cancelled);
 
