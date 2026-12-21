@@ -282,8 +282,8 @@ as well as the reply, so a low value can make the reviewer fail to answer at all
 
 `effort_mode` picks who chooses the reviewer's reasoning effort:
 `"default"` (send nothing; the backend's own default), `"user"` (always the
-level in `effort` — same vocabulary as the session menu: `off`, `low`,
-`medium`, `high`, `xhigh`, `max`), or `"agent"` (the worker passes a per-call
+level in `effort` — same vocabulary as the session menu: `off`, `minimal`,
+`low`, `medium`, `high`, `xhigh`, `max`), or `"agent"` (the worker passes a per-call
 `reasoning_effort` argument to `request_review`; an omitted argument means the
 default). An unknown mode or level falls back to the default rather than
 risking a provider rejection. In Settings this lives on the Tools tab.

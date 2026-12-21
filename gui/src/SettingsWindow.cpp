@@ -527,8 +527,8 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         std::string want_level = haicode::review_effort_level_is_known(config_.robo_buddy.effort)
                                      ? config_.robo_buddy.effort : "high";
         const struct { const char* label; const char* id; } kLevels[] = {
-            {"Off", "off"}, {"Low", "low"}, {"Medium", "medium"},
-            {"High", "high"}, {"XHigh", "xhigh"}, {"Max", "max"},
+            {"Off", "off"}, {"Minimal", "minimal"}, {"Low", "low"},
+            {"Medium", "medium"}, {"High", "high"}, {"XHigh", "xhigh"}, {"Max", "max"},
         };
         for (const auto& lv : kLevels) {
             auto* msg = new BMessage(MSG_RB_EFFORT_LEVEL);

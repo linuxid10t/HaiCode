@@ -27,8 +27,8 @@ const char* kReviewerInstructions =
     "answer, say so instead of guessing. Do not restate the code.";
 
 bool review_effort_level_is_known(const std::string& level) {
-    return level == "off" || level == "low" || level == "medium"
-        || level == "high" || level == "xhigh" || level == "max";
+    return level == "off" || level == "minimal" || level == "low"
+        || level == "medium" || level == "high" || level == "xhigh" || level == "max";
 }
 
 // The effort actually sent for one review. "" means "send nothing" so the
@@ -84,7 +84,7 @@ bool parse_review_input(const nlohmann::json& input, ReviewRequest& out,
     if (!req.reasoning_effort.empty()
             && !review_effort_level_is_known(req.reasoning_effort)) {
         error = "request_review: 'reasoning_effort' must be one of "
-                "off, low, medium, high, xhigh, max.";
+                "off, minimal, low, medium, high, xhigh, max.";
         return false;
     }
 

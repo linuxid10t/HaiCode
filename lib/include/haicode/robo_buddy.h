@@ -68,8 +68,8 @@ struct ReviewResult {
 bool parse_review_input(const nlohmann::json& input, ReviewRequest& out,
                         std::string& error);
 
-// True for a level the providers' effort tables know: off|low|medium|high|
-// xhigh|max. The same vocabulary as the session effort menu.
+// True for a level the providers' effort tables know: off|minimal|low|
+// medium|high|xhigh|max. The same vocabulary as the session effort menu.
 bool review_effort_level_is_known(const std::string& level);
 
 // The effort one review is sent with; "" = send nothing (backend default).

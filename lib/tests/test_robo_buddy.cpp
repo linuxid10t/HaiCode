@@ -114,6 +114,10 @@ static bool effort_modes_resolve() {
     r.reasoning_effort = "low";
     CHECK(resolve_review_effort(r, cfg) == "low", "Agent honours the per-call level");
     CHECK(make_review_llm_request(r, cfg).reasoning_effort == "low", "…and it reaches the wire");
+    // "minimal" is a real level (Codex native; others fold it to low) and
+    // must survive the whole path rather than be rejected at parse.
+    r.reasoning_effort = "minimal";
+    CHECK(resolve_review_effort(r, cfg) == "minimal", "minimal is accepted and passed through");
     r.reasoning_effort = "";
     CHECK(resolve_review_effort(r, cfg).empty(), "Agent with no argument → default");
 
