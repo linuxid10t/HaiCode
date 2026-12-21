@@ -70,8 +70,15 @@ static bool dedup_and_budget_are_stable() {
     CHECK(review_dedup_key(a) == review_dedup_key(b), "identical packet shares identity");
     RoboBuddyConfig cfg;
     LLMRequest r = make_review_llm_request(a, cfg);
-    CHECK(r.tools.empty() && r.max_tokens == std::make_optional(cfg.output_tokens),
-          "reviewer gets no tools and the output cap");
+    CHECK(r.tools.empty() && !r.max_tokens.has_value(),
+          "default: no tools and no output cap (max_tokens left unset)");
+    cfg.output_tokens = 400;
+    r = make_review_llm_request(a, cfg);
+    CHECK(r.max_tokens == std::make_optional(400), "a positive cap reaches the wire");
+    cfg.output_tokens = 0;
+    r = make_review_llm_request(a, cfg);
+    CHECK(!r.max_tokens.has_value(),
+          "0 is the no-cap sentinel: it must clear max_tokens, not send 0");
     CHECK(r.messages.size() == 1 && r.messages[0]["role"] == "user"
           && r.messages[0]["content"][0]["text"].get<std::string>().find("f.cpp") != std::string::npos,
           "packet rendered as one user message");
@@ -272,6 +279,10 @@ int Fixture::ids = 0;
 
 static bool review_tool_end_to_end() {
     Fixture fx;
+    // An explicit cap so this test proves a configured limit reaches the wire;
+    // the default (0 = no cap, max_tokens absent) is covered in
+    // input_budget_and_disabled.
+    fx.config.robo_buddy.output_tokens = 400;
     fx.start();
     fx.run({Fixture::review()});
     TEST_REQUIRE(fx.reviewer->requests.size() == 1, "exactly one reviewer call");
@@ -339,6 +350,16 @@ static bool input_budget_and_disabled() {
     CHECK(fx.reviewer->requests.empty(), "over-budget packet never reaches the reviewer");
     CHECK(json::parse(fx.results().back().data_json)["output"].get<std::string>()
           .find("token") != std::string::npos, "overage named");
+    // Sentinel 0: the same packet is admitted when no cap is configured.
+    fx.config.robo_buddy.input_tokens = 0;
+    fx.reviewer->requests.clear();
+    Fixture::ids = 0;
+    fx.engine = std::make_unique<SessionEngine>(fx.store, fx.registry, fx.tools,
+                                                fx.permissions, fx.bus, fx.config);
+    fx.run({Fixture::review()});
+    TEST_REQUIRE(fx.reviewer->requests.size() == 1, "input cap 0 admits the packet");
+    CHECK(!fx.reviewer->requests.back().max_tokens.has_value(),
+          "output cap 0 leaves max_tokens unset on the wire");
     // Disabled: tool hidden from the wire and refused if the model calls it.
     fx.config.robo_buddy.enabled = false;
     fx.engine = std::make_unique<SessionEngine>(fx.store, fx.registry, fx.tools,
