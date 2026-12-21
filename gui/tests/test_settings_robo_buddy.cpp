@@ -354,6 +354,30 @@ int main()
         check(boolean(saved, "robo_buddy_enabled"));
     }
 
+    // Internal names must never surface in the picker. An unpublished
+    // SnapshotMenu shows its own name ("rb_model") as the field label and as
+    // the marked popup item; with the feature off the field must read
+    // "(off)" instead, both in the field and when the popup is opened.
+    {
+        SaveSink sink;
+        haicode::AppConfig cfg = reviewer_config();
+        cfg.robo_buddy.enabled = false;
+        SettingsWindow window(cfg, BMessenger(&sink), "/tmp", false);
+        window.Hide();
+        auto* model = field(&window, "rb_model_field");
+        check(model != nullptr);
+        check(model->MenuItem() != nullptr);
+        check(std::string(model->MenuItem()->Label()) != "rb_model");
+        check(std::string(model->MenuItem()->Label()).find("off") != std::string::npos);
+        model->Menu()->AddDynamicItem(BMenu::B_INITIAL_ADD);
+        for (int32 i = 0; i < model->Menu()->CountItems(); ++i)
+            check(std::string(model->Menu()->ItemAt(i)->Label()) != "rb_model");
+        // Disabled with a saved provider: still no fetch, so Save keeps the
+        // pair empty (the checkbox, not the saved provider, gates it).
+        BMessage saved = click_save(window, sink);
+        check(!boolean(saved, "robo_buddy_enabled"));
+    }
+
     std::printf("settings robo-buddy controls: all checks passed\n");
     return 0;
 }

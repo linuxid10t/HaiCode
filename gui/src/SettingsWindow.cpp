@@ -486,6 +486,7 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         B_TRANSLATE("Enable Robo-Buddy reviewer"),
         new BMessage(MSG_RB_ENABLED));
     rb_enabled_check_->SetValue(config_.robo_buddy.enabled ? B_CONTROL_ON : B_CONTROL_OFF);
+    rb_was_on_ = config_.robo_buddy.enabled;
     rb_provider_menu_ = new SnapshotMenu("rb_provider");
     rb_provider_field_ = new BMenuField("rb_provider_field", B_TRANSLATE("Reviewer provider:") , rb_provider_menu_);
     rb_model_menu_ = new SnapshotMenu("rb_model");
@@ -685,10 +686,12 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     // so the Default model dropdown is populated on open.
     _FetchModelsForMarkedProvider();
     _FetchFBModelsForMarkedProvider();
-    // The reviewer pair too: without this rb_model_available_ stays false on
-    // open, and _Save() would write the saved reviewer model back as empty.
-    if (config_.robo_buddy.enabled && !selected_rb_provider_.empty())
-        _FetchRBModelsForMarkedProvider();
+    // Always, like the two above: an unpublished SnapshotMenu leaves its
+    // superitem showing the menu's own name ("rb_model") in the field and
+    // its popup. With the feature off this only publishes "(off)" and
+    // returns; with it on it fetches, so rb_model_available_ is also
+    // correct on open and _Save() keeps the saved reviewer model.
+    _FetchRBModelsForMarkedProvider();
 }
 
 std::string
@@ -785,6 +788,11 @@ SettingsWindow::_UpdateRBEnabled()
     // the model picker needs a provider to fetch from.
     rb_provider_field_->SetEnabled(on);
     rb_model_field_->SetEnabled(on && !provider.empty());
+    // Ticking the checkbox on with a provider already selected must load its
+    // models: nothing else does, and the picker would sit at "(off)".
+    if (on && !provider.empty() && rb_was_on_ != on)
+        _FetchRBModelsForMarkedProvider();
+    rb_was_on_ = on;
 }
 
 std::string
@@ -797,6 +805,11 @@ void
 SettingsWindow::_FetchRBModelsForMarkedProvider()
 {
     std::string pid = _MarkedRBProviderId();
+    // Feature off: show "(off)" and stop. A disabled reviewer with a saved
+    // provider must not fetch (a successful fetch would auto-select a model
+    // into a picker the user has not enabled).
+    const bool on = rb_enabled_check_ && rb_enabled_check_->Value() == B_CONTROL_ON;
+    if (!on) pid.clear();
     rb_models_load_failed_ = false;
     rb_model_available_ = false;
     rb_model_menu_->Publish({SnapshotMenu::Placeholder(pid.empty()

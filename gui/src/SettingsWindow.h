@@ -120,6 +120,9 @@ private:
     // Tracks the last reviewer fetch only; no longer a save gate (the saved
     // id must survive a failed fetch).
     bool rb_model_available_ = false;
+    // Previous checkbox state, so _UpdateRBEnabled fetches on the off->on
+    // transition only.
+    bool rb_was_on_ = false;
     void _LoadModelSnapshot(BMessage* message, int picker);  // 0 primary, 1 fallback, 2 reviewer
 
     // Providers tab
