@@ -1265,9 +1265,8 @@ SettingsWindow::_Save()
     saved.AddString("vision_fallback_model", fb_model.c_str());
 
     // Robo-Buddy reviewer pair. Off unless the checkbox is on AND a provider
-    // and a model are chosen. The model id is sticky: it is only ever the
-    // saved config value or an explicit user pick, never a placeholder, so
-    // a failed or absent fetch must not clear it on save.
+    // and a model are chosen. The model id is sticky: a placeholder never
+    // lands in it, so a failed or absent fetch must not clear it on save.
     const bool rb_on = rb_enabled_check_ && rb_enabled_check_->Value() == B_CONTROL_ON;
     std::string rb_provider = rb_on ? _MarkedRBProviderId() : "";
     std::string rb_model = rb_on ? selected_rb_model_ : "";

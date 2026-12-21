@@ -332,6 +332,28 @@ int main()
         check(str(saved, "robo_buddy_model").empty());
     }
 
+    // Empty saved model + successful fetch: like the primary picker, the
+    // first advertised id is auto-selected (visible in the picker before
+    // Save). This pins that behaviour deliberately — the sticky id is
+    // "never a placeholder", not "only ever an explicit pick".
+    {
+        SaveSink sink;
+        haicode::AppConfig cfg = reviewer_config();
+        cfg.robo_buddy.model = "";
+        SettingsWindow window(cfg, BMessenger(&sink), "/tmp", false);
+        window.Hide();
+        BMessage loaded(MSG_RB_MODELS_LOADED);
+        loaded.AddString("provider_id", "strong");
+        loaded.AddString("model", "advertised-a");
+        loaded.AddString("model", "advertised-b");
+        window.MessageReceived(&loaded);
+
+        BMessage saved = click_save(window, sink);
+        check(str(saved, "robo_buddy_model") == "advertised-a");
+        check(str(saved, "robo_buddy_provider") == "strong");
+        check(boolean(saved, "robo_buddy_enabled"));
+    }
+
     std::printf("settings robo-buddy controls: all checks passed\n");
     return 0;
 }

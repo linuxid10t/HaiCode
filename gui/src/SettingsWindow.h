@@ -109,8 +109,11 @@ private:
     std::string selected_fb_provider_;
     std::string selected_fb_model_;
     std::string selected_rb_provider_;
-    // Sticky: only ever the saved config value or an explicit user pick.
-    // _Save() writes it verbatim; a failed or absent fetch never clears it.
+    // Sticky: survives a failed or absent fetch (a placeholder never lands
+    // here). It is NOT strictly "saved value or explicit pick": like the
+    // primary picker, a successful fetch with nothing selected auto-selects
+    // the first advertised id, and the user sees that in the picker before
+    // Save.
     std::string selected_rb_model_;
     bool model_available_ = false;
     bool fb_model_available_ = false;
