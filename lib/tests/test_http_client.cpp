@@ -561,6 +561,120 @@ static bool test_abort_inflight_is_not_sticky() {
     return true;
 }
 
+// A stream interrupted BEFORE its HTTP request registers must still abort
+// promptly. The provider's per-stream flag is handed to post_sse as
+// external_cancel and polled by the progress callback, so this must not
+// ride the stall timeout (which, on a local server, is 30 minutes). The
+// server accepts and then sends nothing — the exact silent-prefill shape.
+static bool test_external_cancel_aborts_silent_stream() {
+    int fd = -1;
+    int port = bind_ephemeral(fd);
+    CHECK(port > 0, "ephemeral bind failed");
+    std::atomic<bool> connected{false};
+    std::thread srv([&] {
+        int c = accept_bounded(fd);
+        if (c < 0) return;
+        drain_request(c);
+        connected = true;
+        // Send headers, then silence: body-phase callbacks never fire, so
+        // only the progress callback can observe the flag.
+        (void)!write(c, "HTTP/1.1 200 OK\r\n"
+                        "Content-Type: text/event-stream\r\n\r\n", 56);
+        for (int i = 0; i < 100; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        close(c);
+    });
+
+    auto code = std::make_shared<long>(0);
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    // Interrupted before the request even starts: the flag is set first.
+    std::atomic<bool> external{true};
+    std::thread client([port, code, done, &external] {
+        haicode::HttpClient http;
+        http.set_stall_timeout(600);  // would be the bound WITHOUT the flag
+        http.post_sse("http://127.0.0.1:" + std::to_string(port), {}, "{}",
+                      [](const haicode::SSEEvent&) { return true; },
+                      code.get(), nullptr, nullptr, &external);
+        *done = true;
+    });
+    auto begin = std::chrono::steady_clock::now();
+    for (int i = 0; i < 100 && !*done; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    bool fast = std::chrono::steady_clock::now() - begin < std::chrono::seconds(5);
+    if (*done) client.join(); else client.detach();
+    srv.join();
+    close(fd);
+
+    CHECK(*done, "post_sse returns when external_cancel is already set");
+    CHECK(fast, "and promptly, not on the stall timeout");
+    CHECK(*code == -1, "reports transport code -1");
+    CHECK(connected, "the request did reach the server (so this tested the body phase)");
+    std::cout << "[OK] external_cancel aborts a silent stream before registration\n";
+    return true;
+}
+
+// cancel()'s sticky flag must be set under the same lock as the sweep.
+// Hammer register-vs-cancel: after cancel() returns, every request that
+// started before or during it must see -1 (swept, or refused by the sticky
+// flag) — none may sneak in unflagged. A regression here is probabilistic,
+// so the loop is wide.
+static bool test_sticky_cancel_races_registration() {
+    int fd = -1;
+    int port = bind_ephemeral(fd);
+    CHECK(port > 0, "ephemeral bind failed");
+    std::atomic<bool> stop{false};
+    std::atomic<bool> cancelled{false};
+    std::atomic<int> served_after_cancel{0};
+    std::thread srv([&] {
+        while (!stop) {
+            int c = accept_bounded(fd, /*timeout_ms=*/200);
+            if (c < 0) continue;
+            if (cancelled.load()) ++served_after_cancel;
+            drain_request(c);
+            std::string resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
+                               "Connection: close\r\n\r\nok";
+            (void)!write(c, resp.data(), resp.size());
+            close(c);
+        }
+    });
+
+    haicode::HttpClient http;
+    std::atomic<int> refused{0};              // requests that correctly returned -1
+    std::vector<std::thread> racers;
+    for (int t = 0; t < 4; ++t) {
+        racers.emplace_back([&] {
+            while (!stop) {
+                long code = 0;
+                http.get("http://127.0.0.1:" + std::to_string(port) + "/",
+                         {}, 10, &code);
+                if (code == -1) ++refused;
+            }
+        });
+    }
+    // Let requests flow, then cancel mid-stream and give the racers a moment
+    // to fire more requests against the now-sticky client.
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    http.cancel();
+    cancelled = true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    stop = true;
+    for (auto& r : racers) r.join();
+    stop = true;
+    srv.join();
+    close(fd);
+
+    // Generous allowance: a connection that was already in the accept queue
+    // when cancel() fired may still be drained. Anything beyond that is a
+    // request that slipped past the sweep AND the sticky flag.
+    CHECK(served_after_cancel <= 2,
+          "connections after cancel() must be refused, got "
+              + std::to_string(served_after_cancel));
+    CHECK(refused > 0, "post-cancel requests were refused with -1");
+    std::cout << "[OK] sticky cancel vs registration: refused=" << refused
+              << " accepted-after-cancel=" << served_after_cancel << "\n";
+    return true;
+}
+
 // Bodies over the 10 MB cap: the transfer aborts, the truncated prefix is
 // returned with the real HTTP code, and *truncated is set.
 static bool test_get_body_cap() {
@@ -967,6 +1081,8 @@ int main() {
     ok &= test_cancel_aborts_silent_wait(true);
     ok &= test_cancel_before_request_is_sticky();
     ok &= test_abort_inflight_is_not_sticky();
+    ok &= test_external_cancel_aborts_silent_stream();
+    ok &= test_sticky_cancel_races_registration();
     ok &= test_get_body_cap();
     ok &= test_multiline_data_joins();
     ok &= test_get_same_host_redirect_followed();

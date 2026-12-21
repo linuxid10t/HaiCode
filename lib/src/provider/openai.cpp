@@ -669,7 +669,7 @@ public:
                     }
                 } catch (...) {}
                 return true;
-            }, &code, &transport_err);
+            }, &code, &transport_err, nullptr, flag.get());
 
         // Interrupt: the consumer cancelled — stay quiet, no error event.
         if (flag->load()) return;

@@ -228,7 +228,7 @@ public:
                         return false;
                     }
                     return true;
-                }, &code, &transport_err);
+                }, &code, &transport_err, nullptr, flag.get());
 
             if (flag->load()) return;
 
