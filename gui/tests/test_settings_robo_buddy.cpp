@@ -1,18 +1,25 @@
 // Robo-Buddy Settings controls: the reviewer checkbox, provider menu, and
-// model field start from the saved config, and enabling the feature gates
-// the pickers. Constructed offscreen; no model fetch is performed.
+// model field start from the saved config, enabling the feature gates the
+// pickers, and the saved reviewer model survives the save round-trip even
+// when no model list arrives, the list omits it, or the fetch fails.
 #include "Messages.h"
 #include "SettingsWindow.h"
 
 #include <Application.h>
+#include <Button.h>
 #include <CheckBox.h>
+#include <Looper.h>
 #include <Menu.h>
 #include <MenuField.h>
 #include <MenuItem.h>
+#include <MessageQueue.h>
+#include <Messenger.h>
 #include <Window.h>
+#include <kernel/OS.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 static void check_at(bool value, int line)
 {
@@ -32,6 +39,86 @@ static BCheckBox* check_box(BWindow* w, const char* name)
 static BMenuField* field(BWindow* w, const char* name)
 {
     return dynamic_cast<BMenuField*>(w->FindView(name));
+}
+
+// Receives the MSG_SETTINGS_SAVED message _Save() posts to its target. A
+// BLooper is used only as a message port: it is deliberately NOT Run(),
+// because destroying a running BLooper crashes when BApplication::Run() was
+// never called (as in this harness). The post lands in the looper's queue
+// and the test drains it directly.
+class SaveSink : public BLooper {
+public:
+    SaveSink() : BLooper("save_sink") {}
+    // True once a MSG_SETTINGS_SAVED has been queued.
+    bool wait()
+    {
+        for (int i = 0; i < 500; ++i) {
+            if (Lock()) {
+                BMessage* m = MessageQueue()->FindMessage(MSG_SETTINGS_SAVED, 0);
+                Unlock();
+                if (m) return true;
+            }
+            snooze(10 * 1000);
+        }
+        return false;
+    }
+    // Hands the queued save message to the caller (ownership transferred).
+    BMessage take()
+    {
+        BMessage out{0u};
+        if (Lock()) {
+            BMessage* m = MessageQueue()->FindMessage(MSG_SETTINGS_SAVED, 0);
+            if (m) {
+                MessageQueue()->RemoveMessage(m);
+                out = *m;
+                delete m;
+            }
+            Unlock();
+        }
+        return out;
+    }
+};
+
+static std::string str(const BMessage& m, const char* name)
+{
+    const char* s = nullptr;
+    return m.FindString(name, &s) == B_OK && s ? std::string(s) : std::string();
+}
+
+static bool boolean(const BMessage& m, const char* name)
+{
+    bool b = false;
+    m.FindBool(name, &b);
+    return b;
+}
+
+// Drive Save and return what the window posted to its target. Without
+// app.Run() a BWindow's looper does not dispatch, so — like the other
+// scenarios here — deliver the button's own message straight to the window
+// from the main thread. MSG_SAVE is file-local to SettingsWindow.cpp, so the
+// message is taken from the button. _Save() posts to the sink asynchronously;
+// the sink's bounded wait covers that hop.
+static BMessage click_save(SettingsWindow& window, SaveSink& sink)
+{
+    auto* save = dynamic_cast<BButton*>(window.FindView("save"));
+    check(save != nullptr && save->Message() != nullptr);
+    BMessage click(*save->Message());
+    window.MessageReceived(&click);
+    check(sink.wait());
+    return sink.take();
+}
+
+static haicode::AppConfig reviewer_config()
+{
+    haicode::AppConfig cfg;
+    cfg.provider = "worker";
+    cfg.model = "worker-model";
+    cfg.providers["worker"] = {"worker", "openai", "k", ""};
+    cfg.providers["strong"] = {"strong", "anthropic", "k", ""};
+    cfg.robo_buddy.enabled = true;
+    cfg.robo_buddy.provider = "strong";
+    cfg.robo_buddy.model = "big-model";
+    return cfg;
 }
 
 int main()
@@ -153,6 +240,96 @@ int main()
         BMessage off(MSG_RB_ENABLED);
         window.MessageReceived(&off);
         check(!provider->IsEnabled() && !model->IsEnabled());
+    }
+
+    // ---- Saved reviewer model must survive the Settings round-trip ----
+    //
+    // Regression 1: open Settings, never receive a reviewer model list
+    // (offline, slow provider, or simply no fetch yet), change nothing,
+    // Save. Before the fix rb_model_available_ gated the save, so the saved
+    // reviewer model was written back as "" and the feature switched off.
+    {
+        SaveSink sink;
+        SettingsWindow window(reviewer_config(), BMessenger(&sink), "/tmp", false);
+        window.Hide();
+        BMessage saved = click_save(window, sink);
+        check(str(saved, "robo_buddy_provider") == "strong");
+        check(str(saved, "robo_buddy_model") == "big-model");
+        check(boolean(saved, "robo_buddy_enabled"));
+    }
+
+    // Regression 2: the provider's list does not advertise the saved id
+    // (Anthropic aliases, lmstudio's loaded-only list). The picker must keep
+    // the saved id as a selectable entry instead of swapping to entries[0].
+    {
+        SaveSink sink;
+        SettingsWindow window(reviewer_config(), BMessenger(&sink), "/tmp", false);
+        window.Hide();
+        BMessage loaded(MSG_RB_MODELS_LOADED);
+        loaded.AddString("provider_id", "strong");
+        loaded.AddString("model", "other-a");
+        loaded.AddString("model", "other-b");
+        window.MessageReceived(&loaded);
+
+        auto* model = field(&window, "rb_model_field");
+        check(model != nullptr);
+        model->Menu()->AddDynamicItem(BMenu::B_INITIAL_ADD);
+        auto* marked = model->Menu()->FindMarked();
+        check(marked != nullptr);
+        const char* marked_id = nullptr;
+        check(marked->Message() != nullptr
+              && marked->Message()->FindString("model_id", &marked_id) == B_OK
+              && std::string(marked_id) == "big-model");
+        // The kept entry is real and selectable, and the list is intact.
+        check(model->Menu()->CountItems() == 3);
+        check(model->Menu()->ItemAt(0)->IsEnabled());
+
+        BMessage saved = click_save(window, sink);
+        check(str(saved, "robo_buddy_model") == "big-model");
+        check(boolean(saved, "robo_buddy_enabled"));
+    }
+
+    // Regression 3: the fetch fails outright. The saved model is still the
+    // user's choice and must be written back unchanged.
+    {
+        SaveSink sink;
+        SettingsWindow window(reviewer_config(), BMessenger(&sink), "/tmp", false);
+        window.Hide();
+        BMessage failed(MSG_RB_MODELS_LOADED);
+        failed.AddString("provider_id", "strong");
+        failed.AddString("error", "network down");
+        window.MessageReceived(&failed);
+
+        auto* model = field(&window, "rb_model_field");
+        check(model != nullptr);
+        model->Menu()->AddDynamicItem(BMenu::B_INITIAL_ADD);
+        auto* marked = model->Menu()->FindMarked();
+        // The menu shows the failure, but the selection id is untouched.
+        check(marked != nullptr && marked->IsMarked());
+        check(std::string(marked->Label()).find("fetch failed") != std::string::npos);
+
+        BMessage saved = click_save(window, sink);
+        check(str(saved, "robo_buddy_model") == "big-model");
+        check(str(saved, "robo_buddy_provider") == "strong");
+        check(boolean(saved, "robo_buddy_enabled"));
+    }
+
+    // Turning the checkbox off still clears the pair on save, whatever the
+    // pickers hold: sticky must not mean "impossible to disable".
+    {
+        SaveSink sink;
+        SettingsWindow window(reviewer_config(), BMessenger(&sink), "/tmp", false);
+        window.Hide();
+        auto* enabled = check_box(&window, "rb_enabled");
+        check(enabled != nullptr);
+        enabled->SetValue(B_CONTROL_OFF);
+        BMessage off(MSG_RB_ENABLED);
+        window.MessageReceived(&off);
+
+        BMessage saved = click_save(window, sink);
+        check(!boolean(saved, "robo_buddy_enabled"));
+        check(str(saved, "robo_buddy_provider").empty());
+        check(str(saved, "robo_buddy_model").empty());
     }
 
     std::printf("settings robo-buddy controls: all checks passed\n");

@@ -685,6 +685,10 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
     // so the Default model dropdown is populated on open.
     _FetchModelsForMarkedProvider();
     _FetchFBModelsForMarkedProvider();
+    // The reviewer pair too: without this rb_model_available_ stays false on
+    // open, and _Save() would write the saved reviewer model back as empty.
+    if (config_.robo_buddy.enabled && !selected_rb_provider_.empty())
+        _FetchRBModelsForMarkedProvider();
 }
 
 std::string
@@ -858,9 +862,11 @@ SettingsWindow::_AcceptProviderUpdate()
     _RepopulateList();
     const auto prev_primary = _MarkedProviderId();
     const auto prev_fb = _MarkedFBProviderId();
+    const auto prev_rb = _MarkedRBProviderId();
     _RebuildProviderMenus();
     const auto primary = _MarkedProviderId();
     const auto fallback = _MarkedFBProviderId();
+    const auto reviewer = _MarkedRBProviderId();
     const auto& edited = pending_provider_id_;
     if (primary != prev_primary || (!edited.empty() && primary == edited)) {
         if (primary.empty()) {
@@ -874,6 +880,12 @@ SettingsWindow::_AcceptProviderUpdate()
     if (fallback != prev_fb || (!edited.empty() && fallback == edited)) {
         if (fallback.empty()) PostMessage(MSG_FB_PROVIDER_SET);
         else _FetchFBModelsForMarkedProvider();
+    }
+    // Re-keying the reviewer's own provider is exactly when its model list
+    // needs a refetch; without this the stale list survives to the next save.
+    if (reviewer != prev_rb || (!edited.empty() && reviewer == edited)) {
+        if (reviewer.empty()) PostMessage(MSG_RB_PROVIDER_SET);
+        else _FetchRBModelsForMarkedProvider();
     }
 }
 
@@ -1122,6 +1134,7 @@ SettingsWindow::_LoadModelSnapshot(BMessage* message, int picker)
     failed = false;
     std::vector<SnapshotMenu::Entry> entries;
     int32 selected = 0;
+    bool found = false;
     const char* id = nullptr;
     for (int32 i = 0; message->FindString("model", i, &id) == B_OK; ++i) {
         if (!*id)
@@ -1129,8 +1142,23 @@ SettingsWindow::_LoadModelSnapshot(BMessage* message, int picker)
         BMessage selection(changed);
         selection.AddString("model_id", id);
         entries.push_back({short_model_label(id), selection});
-        if (model == id)
+        if (model == id) {
             selected = entries.size() - 1;
+            found = true;
+        }
+    }
+    // The reviewer's saved id is sticky: many servers do not advertise the
+    // id the user chose (Anthropic aliases, lmstudio's loaded-only list).
+    // Keep it as a real selectable entry rather than silently swapping to
+    // the first advertised model. Scoped to the reviewer picker; the
+    // primary/fallback pickers keep their existing behaviour.
+    if (reviewer && !entries.empty() && !found && !model.empty()) {
+        BMessage selection(changed);
+        selection.AddString("model_id", model.c_str());
+        entries.insert(entries.begin(),
+            {short_model_label(model), selection, true, true});
+        selected = 0;
+        found = true;
     }
     available = !entries.empty();
     if (available) {
@@ -1147,7 +1175,9 @@ SettingsWindow::_LoadModelSnapshot(BMessage* message, int picker)
     }
     menu->Publish(std::move(entries), selected, provider, BMessenger(this));
     menu->UpdateLabel(field);
-    if (!fallback) {
+    // Only the PRIMARY picker drives the context-window and vision widgets.
+    // (Previously `!fallback` also ran them for the reviewer picker.)
+    if (picker == 0) {
         _RefreshContextField();
         _RefreshVisionMenu();
     }
@@ -1235,10 +1265,12 @@ SettingsWindow::_Save()
     saved.AddString("vision_fallback_model", fb_model.c_str());
 
     // Robo-Buddy reviewer pair. Off unless the checkbox is on AND a provider
-    // and a real (fetched) model are chosen; a placeholder model never saves.
+    // and a model are chosen. The model id is sticky: it is only ever the
+    // saved config value or an explicit user pick, never a placeholder, so
+    // a failed or absent fetch must not clear it on save.
     const bool rb_on = rb_enabled_check_ && rb_enabled_check_->Value() == B_CONTROL_ON;
     std::string rb_provider = rb_on ? _MarkedRBProviderId() : "";
-    std::string rb_model = (rb_on && rb_model_available_) ? selected_rb_model_ : "";
+    std::string rb_model = rb_on ? selected_rb_model_ : "";
     saved.AddBool("robo_buddy_enabled", rb_on && !rb_provider.empty() && !rb_model.empty());
     saved.AddString("robo_buddy_provider", rb_provider.c_str());
     saved.AddString("robo_buddy_model", rb_model.c_str());

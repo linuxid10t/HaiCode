@@ -109,9 +109,13 @@ private:
     std::string selected_fb_provider_;
     std::string selected_fb_model_;
     std::string selected_rb_provider_;
+    // Sticky: only ever the saved config value or an explicit user pick.
+    // _Save() writes it verbatim; a failed or absent fetch never clears it.
     std::string selected_rb_model_;
     bool model_available_ = false;
     bool fb_model_available_ = false;
+    // Tracks the last reviewer fetch only; no longer a save gate (the saved
+    // id must survive a failed fetch).
     bool rb_model_available_ = false;
     void _LoadModelSnapshot(BMessage* message, int picker);  // 0 primary, 1 fallback, 2 reviewer
 
