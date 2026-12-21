@@ -315,7 +315,7 @@ public:
             for (auto& f : it->second) f->store(true);
         }
         if (total == matching)
-            http_.cancel();
+            http_.abort_inflight();
     }
 
     std::vector<std::string> list_models(std::string& error) override {

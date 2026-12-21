@@ -262,10 +262,12 @@ public:
     void cancel(const std::string& stream_token = "") override {
         // Token-scoped: only the matching streams' flags are set — their
         // write_cb returns 0 at the next chunk and curl aborts that transfer.
-        // http_.cancel() would abort every transfer on the shared client
-        // (crossing sessions), so it fires only when this provider has no
-        // other stream in flight; otherwise the abort rides the next SSE
-        // chunk (providers emit keepalives/pings during generation).
+        // abort_inflight() is NOT sticky (unlike HttpClient::cancel, which is
+        // shutdown-only): it kills what is in flight now and leaves the
+        // client usable, so interrupting a turn does not take the provider
+        // down until restart. It still fires only when this provider has no
+        // other stream in flight, so a concurrent session's transfer is left
+        // to its own flag rather than aborted here.
         std::lock_guard<std::mutex> lock(cancel_mu_);
         size_t total = 0, matching = 0;
         for (auto& [token, flags] : cancel_flags_) {
@@ -281,7 +283,7 @@ public:
             for (auto& f : it->second) f->store(true);
         }
         if (total == matching)
-            http_.cancel();
+            http_.abort_inflight();
     }
 
     std::vector<std::string> list_models(std::string& error) override {

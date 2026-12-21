@@ -160,6 +160,14 @@ public:
     // immediately with response_code -1 (no network I/O). Callers that
     // cancel on shutdown must use a fresh client for later work.
 
+    // Non-sticky counterpart for INTERRUPT (not shutdown): aborts every
+    // request in flight right now and leaves the client usable, so the next
+    // turn on the same provider opens sockets as normal. A request that was
+    // mid-registration when this ran is caught too (it snapshots the
+    // generation after registering). Providers call this from their scoped
+    // cancel(); cancel() is reserved for shutdown.
+    void abort_inflight();
+
     // Silent-stream limit for post_sse(): seconds below 1 byte/s before the
     // transfer aborts. Default kDefaultStallTimeoutSec suits hosted APIs,
     // which send keep-alives; local servers (llama.cpp, Ollama, ...) stay

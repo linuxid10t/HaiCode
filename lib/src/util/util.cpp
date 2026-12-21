@@ -531,9 +531,15 @@ struct InflightGuard {
     std::mutex& mu;
     std::set<RequestState*>& set_;
     RequestState* req;
-    InflightGuard(std::mutex& mu_, std::set<RequestState*>& set_, RequestState* req_)
+    // `sticky` is the client's sticky-cancel flag. Snapshotting it under the
+    // same lock as the insert closes the window where abort_inflight() /
+    // cancel() ran between an unlocked load and the insert: the request would
+    // join the set after the abort loop and never see the flag.
+    InflightGuard(std::mutex& mu_, std::set<RequestState*>& set_, RequestState* req_,
+                  const std::atomic<bool>& sticky)
         : mu(mu_), set_(set_), req(req_) {
         std::lock_guard<std::mutex> lock(mu);
+        req->cancelled = sticky.load();
         set_.insert(req);
     }
     ~InflightGuard() {
@@ -571,6 +577,14 @@ void HttpClient::cancel() {
     }
     // Requests registered after this point see the sticky flag instead.
     state_->cancelled = true;
+}
+
+void HttpClient::abort_inflight() {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    for (RequestState* req : state_->inflight)
+        req->cancelled = true;
+    // Not sticky: nothing here sets state_->cancelled, so the next request
+    // on this client proceeds normally.
 }
 
 // Easy handles are not thread-safe, and a single provider client can serve
@@ -612,9 +626,8 @@ void HttpClient::post_sse(const std::string& url,
     // (set erase) runs while `req` is still alive.
     RequestState req;
     req.callback = std::move(callback);
-    // A cancel() that ran before this request registered is sticky.
-    req.cancelled = state_->cancelled.load();
-    InflightGuard guard(state_->mu, state_->inflight, &req);
+    // cancelled snapshot happens under the lock, inside InflightGuard.
+    InflightGuard guard(state_->mu, state_->inflight, &req, state_->cancelled);
 
     CURL* curl = fresh_handle();
     if (!curl) {
@@ -770,8 +783,8 @@ std::string HttpClient::get(const std::string& url,
         // Registered like a stream so cancel() aborts this transfer from
         // any phase (a provider's list_models() runs through get()).
         RequestState req;
-        req.cancelled = state_->cancelled.load();
-        InflightGuard guard(state_->mu, state_->inflight, &req);
+        // cancelled snapshot happens under the lock, inside InflightGuard.
+        InflightGuard guard(state_->mu, state_->inflight, &req, state_->cancelled);
         CURL* curl = fresh_handle();
         if (!curl) {
             if (response_code) *response_code = -1;
@@ -849,8 +862,8 @@ std::string HttpClient::post_json(const std::string& url,
         return sink.data;
     }
     RequestState req;
-    req.cancelled = state_->cancelled.load();
-    InflightGuard guard(state_->mu, state_->inflight, &req);
+    // cancelled snapshot happens under the lock, inside InflightGuard.
+    InflightGuard guard(state_->mu, state_->inflight, &req, state_->cancelled);
 
     CURL* curl = fresh_handle();
     if (!curl) {
