@@ -1,5 +1,6 @@
 #include <haicode/compaction.h>
 #include <haicode/engine.h>
+#include <haicode/model_context_parse.h>
 #include <haicode/util.h>
 #include "test_check.h"
 #include <chrono>
@@ -49,6 +50,7 @@ public:
     explicit FakeProvider(std::string name) : name_(std::move(name)) {}
     std::string id() const override { return name_; }
     std::vector<std::string> list_models(std::string&) override { return {}; }
+    bool replays_reasoning_text() const override { return replay_reasoning; }
     void cancel(const std::string& token = "") override {
         std::lock_guard<std::mutex> lock(mu);
         cancelled_token = token;
@@ -95,13 +97,16 @@ public:
             cb.on_error(*fail_with);
             return;
         }
-        cb.on_text_delta("t", "done");
+        if (cb.on_reasoning_delta) cb.on_reasoning_delta("thinking it over");
+        if (!empty_reply) cb.on_text_delta("t", "done");
         cb.on_finish(max_tokens_stop ? FinishReason::MaxTokens
                                      : FinishReason::EndTurn, {}, {});
     }
     std::string name_;
     bool overflow = false, fail_description = false, park = false;
     bool max_tokens_stop = false;
+    bool replay_reasoning = false;
+    bool empty_reply = false;  // finish with reasoning only
     // When set, every primary request fails with this on_error payload.
     std::optional<std::string> fail_with;
     int summaries = 0, descriptions = 0;
@@ -417,6 +422,54 @@ static void test_max_tokens_finish_reason() {
     TEST_REQUIRE(finish == "max_tokens", "StepEnded must report max_tokens stop");
 }
 
+// Stored reasoning goes back to a provider that asks for it, identically on
+// every later request, and to no other provider.
+static void test_reasoning_text_replay() {
+    for (bool replay : {true, false}) {
+        Fixture fx;
+        fx.primary->replay_reasoning = replay;
+        fx.start();
+        for (const char* p : {"one", "two", "three"}) {
+            fx.engine->submit_prompt(fx.sid, p);
+            wait_idle(*fx.engine, fx.sid);
+        }
+        const auto& reqs = fx.primary->requests;
+        TEST_REQUIRE(reqs.size() == 3, "one request per prompt");
+        const std::string wire = json(reqs[2].messages).dump();
+        TEST_REQUIRE((wire.find("thinking it over") != std::string::npos) == replay,
+                     "reasoning is replayed only when the provider asks");
+        if (!replay) continue;
+        const auto& content = reqs[1].messages[1]["content"];
+        TEST_REQUIRE(content.is_array() && content.size() == 2
+                     && content[0]["type"] == kReasoningTextBlock
+                     && content[1]["text"] == "done", "reasoning leads the reply text");
+        for (size_t i = 0; i < reqs[1].messages.size(); ++i)
+            TEST_REQUIRE(reqs[2].messages[i] == reqs[1].messages[i],
+                         "replayed history stays an exact prefix");
+    }
+}
+
+// A turn that finishes with neither text nor a tool call reports it instead
+// of going idle in silence; a normal reply and a max_tokens stop do not.
+static void test_empty_reply_reported() {
+    for (int kind = 0; kind < 3; ++kind) {
+        Fixture fx;
+        fx.primary->empty_reply = kind > 0;
+        fx.primary->max_tokens_stop = kind == 2;
+        fx.start();
+        std::vector<std::string> reasons;
+        fx.bus.subscribe(events::EventType::StepFailed, [&](const json& data) {
+            reasons.push_back(data.value("reason", ""));
+        });
+        fx.engine->submit_prompt(fx.sid, "hello");
+        wait_idle(*fx.engine, fx.sid);
+        TEST_REQUIRE(reasons == (kind == 1
+                         ? std::vector<std::string>{"provider.empty_reply"}
+                         : std::vector<std::string>{}),
+                     "only an empty finished reply is reported");
+    }
+}
+
 int main() {
     test_rebuild(false);
     test_rebuild(true);
@@ -429,5 +482,7 @@ int main() {
     test_no_provider();
     test_provider_failure_classified();
     test_max_tokens_finish_reason();
+    test_reasoning_text_replay();
+    test_empty_reply_reported();
     std::puts("engine correctness tests passed");
 }

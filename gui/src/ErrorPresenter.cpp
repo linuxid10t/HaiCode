@@ -68,6 +68,10 @@ const Wording& wording_for(const std::string& category, const std::string& reaso
         B_TRANSLATE("The server answered, but not with a usable model list."),
         B_TRANSLATE("Check that the base URL includes the API path (for example /v1), or enter the model id by hand.")
     };
+    static const Wording kEmptyReply = {
+        B_TRANSLATE("The model ended its turn without a reply."),
+        B_TRANSLATE("Send the message again. If it keeps happening, set the reasoning effort to Off or start a new session.")
+    };
     static const Wording kDatabase = {
         B_TRANSLATE("The session database rejected an operation."),
         B_TRANSLATE("Check free disk space and the permissions of the settings directory.")
@@ -145,6 +149,7 @@ const Wording& wording_for(const std::string& category, const std::string& reaso
     if (reason == "provider.invalid_request"
         || reason == "provider.http")                     return kInvalidRequest;
     if (reason == "provider.invalid_response")            return kInvalidResponse;
+    if (reason == "provider.empty_reply")                 return kEmptyReply;
     if (reason == "provider.error")                       return kProviderError;
     if (reason == "db.error")                             return kDatabase;
     if (reason == "db.open_failed")                       return kDatabaseOpen;

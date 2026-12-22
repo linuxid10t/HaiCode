@@ -38,7 +38,7 @@ static const char* kReasons[] = {
     "provider.auth", "provider.billing", "provider.not_found",
     "provider.rate_limited", "provider.transient", "provider.server_error",
     "provider.connection", "provider.overflow", "provider.invalid_request",
-    "provider.http", "provider.error",
+    "provider.http", "provider.error", "provider.empty_reply",
     "db.error",
     "config.no_provider", "config.read_failed", "config.unparseable",
     "config.permissions", "config.no_path", "config.no_settings_dir",
