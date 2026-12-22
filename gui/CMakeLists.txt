@@ -173,12 +173,11 @@ add_custom_command(
     COMMENT "Collecting catalog keys" VERBATIM)
 add_custom_target(haicode-catkeys DEPENDS "${HAICODE_SOURCE_CATKEYS}")
 add_test(NAME gui_catkeys_sync
-    COMMAND bash -c
-        "s=\"$1\"; c=\"$2\"; o=\"$3\"; r=\"$4\"; b=\"$5\"; k=\"$6\"; shift 6; bash \"$s\" \"$c\" \"$o\" \"$r\" \"$b\" \"$@\" && cmp \"$k\" \"$o\""
-        bash "${HAICODE_COLLECT_SCRIPT}" "${CMAKE_CXX_COMPILER}"
+    COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/locales/check-catkeys.sh"
+        "${CMAKE_CURRENT_SOURCE_DIR}/locales/haicode.catkeys"
+        "${HAICODE_COLLECT_SCRIPT}" "${CMAKE_CXX_COMPILER}"
         "${CMAKE_CURRENT_BINARY_DIR}/haicode.check.catkeys"
         "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/locales/haicode.catkeys"
         ${HAICODE_SOURCE_LIST})
 
 file(GLOB HAICODE_TRANSLATION_FILES CONFIGURE_DEPENDS
