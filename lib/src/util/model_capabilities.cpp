@@ -175,7 +175,11 @@ std::string llamacpp_map_effort(const std::string& model_id,
     if (ui_effort != "minimal" && ui_effort != "low" && ui_effort != "medium"
             && ui_effort != "high" && ui_effort != "xhigh" && ui_effort != "max")
         return "";
-    const bool low = ui_effort == "minimal" || ui_effort == "low";
+    // `minimal` and `low` are DISTINCT levels and must stay distinct: newer
+    // templates (Inkling 2 Mini) expose both, and collapsing them here would
+    // silently discard a choice the user made. Only the branches below whose
+    // templates genuinely lack `minimal` fold it — and each says so.
+    //
     // llama.cpp model ids are whatever the server was started with: an
     // alias, a GGUF file name, or an -hf repo ("unsloth/Mistral-Small-4-
     // 119B-2603-GGUF:Q4_K_M"), so match anywhere in the id. These templates
@@ -184,13 +188,18 @@ std::string llamacpp_map_effort(const std::string& model_id,
     if (contains_ci(model_id, "mistral-small-4")
             || contains_ci(model_id, "mistral-small-2603"))
         return "high";                       // template: none/high
-    if (contains_ci(model_id, "hy3"))
-        return low ? "low" : "high";         // template: no_think/low/high
-    if (contains_ci(model_id, "gpt-oss")) {
-        if (low) return "low";
-        if (ui_effort == "medium") return "medium";
-        return "high";                       // Reasoning: low/medium/high
+    if (contains_ci(model_id, "hy3")) {
+        // template: no_think/low/high — no minimal, so it is the nearest.
+        return (ui_effort == "minimal" || ui_effort == "low") ? "low" : "high";
     }
+    if (contains_ci(model_id, "gpt-oss")) {
+        // Reasoning: low/medium/high — no minimal, so it is the nearest.
+        if (ui_effort == "minimal" || ui_effort == "low") return "low";
+        if (ui_effort == "medium") return "medium";
+        return "high";
+    }
+    // Unlisted templates, including those that expose minimal natively, get
+    // the level verbatim so a distinct "minimal" survives to the server.
     return ui_effort;
 }
 

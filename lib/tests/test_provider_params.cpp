@@ -584,6 +584,21 @@ static bool test_openai_body_flavor_effort() {
     CHECK(llamacpp_map_effort("tencent/Hy3-A20B", "minimal") == "low", "Hy3 minimal → low");
     CHECK(llamacpp_map_effort("tencent/Hy3-A20B", "medium") == "high", "Hy3 medium → high");
     CHECK(llamacpp_map_effort("tencent/Hy3-A20B", "max") == "high", "Hy3 max → high");
+    // Newer templates (Inkling 2 Mini) expose minimal AND low as distinct
+    // levels. An unlisted model must receive each verbatim — collapsing
+    // minimal into low here would silently discard the user's choice.
+    CHECK(llamacpp_map_effort("Inkling-2-Mini-Q4_K_M", "minimal") == "minimal",
+          "unlisted model: minimal stays minimal");
+    CHECK(llamacpp_map_effort("Inkling-2-Mini-Q4_K_M", "low") == "low",
+          "unlisted model: low stays low");
+    {
+        LLMRequest ink = base_request("Inkling-2-Mini");
+        ink.reasoning_effort = "minimal";
+        json b = build_openai_body(ink, ServerFlavor::LlamaCpp);
+        CHECK(b["reasoning_effort"] == "minimal"
+                  && b["chat_template_kwargs"]["reasoning_effort"] == "minimal",
+              "minimal reaches an unlisted llama.cpp model on the wire, not low");
+    }
     CHECK(llamacpp_map_effort("whatever", "bogus").empty(), "unknown UI value omitted");
     std::cout << "[OK] openai body: flavor x effort matrix\n";
     return true;
