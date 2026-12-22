@@ -40,20 +40,14 @@ bool codex_developer_instructions(const std::string& model_id) {
     bool present = false;
     const int major = read_number(7, present);
     if (!present || major < 6) return false;
-    if (major > 6) return true;
-    // major == 6. The catalog names the generation both ways — "gpt-6.2-astra"
-    // and the bare "gpt-6-astra" / "gpt-6-sol" / "gpt-6-luna" — so a missing
-    // minor counts as 6.x. Only 6.0/6.1 predate the layout change, except the
-    // Sol / Terra variants, which moved to it early.
     if (pos >= lower.size() || lower[pos] == '-') return true;
-    if (lower[pos] != '.') return false;
+    if (lower[pos] != '.') return major > 6;
     ++pos;
     const int minor = read_number(2, present);
-    if (!present) return false;
-    if (minor >= 2) return true;
-    if (minor != 1 || (pos < lower.size() && lower[pos] != '-')) return false;
-    const std::string variant = pos < lower.size() ? lower.substr(pos) : "";
-    return variant == "-sol" || variant == "-terra";
+    if (!present || (pos < lower.size() && lower[pos] != '-')) return false;
+    if (major > 6 || minor >= 2) return true;
+    // Only the Sol and Terra variants of 6.1 moved to the new layout early.
+    return minor == 1 && (lower.substr(pos) == "-sol" || lower.substr(pos) == "-terra");
 }
 
 bool codex_cache_key_is_header_safe(const std::string& cache_key) {

@@ -123,6 +123,15 @@ static bool test_developer_instructions_62_family() {
         for (auto& item : b["input"])
             CHECK(item.value("role", "") != "developer", id);
     }
+    for (const char* id : {"gpt-6.2foo", "gpt-6.2.1", "gpt-7.", "gpt-7.foo", "gpt-7.1foo"}) {
+        CHECK(!codex_developer_instructions(id), id);
+        LLMRequest req = base_request(history, "");
+        req.model_id = id;
+        json b = build_codex_body(req);
+        CHECK(b["instructions"] == "STABLE SYSTEM PROMPT", id);
+        CHECK(b["input"].size() == history_items, id);
+        CHECK(!b.contains("include"), id);
+    }
 
     // Empty system prompt on 6.2+: no developer item, no instructions.
     LLMRequest blank = base_request(history, "");
