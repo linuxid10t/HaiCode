@@ -50,7 +50,7 @@ public:
     explicit FakeProvider(std::string name) : name_(std::move(name)) {}
     std::string id() const override { return name_; }
     std::vector<std::string> list_models(std::string&) override { return {}; }
-    bool replays_reasoning_text() const override { return replay_reasoning; }
+    bool replays_reasoning_text(const std::string&) const override { return replay_reasoning; }
     void cancel(const std::string& token = "") override {
         std::lock_guard<std::mutex> lock(mu);
         cancelled_token = token;

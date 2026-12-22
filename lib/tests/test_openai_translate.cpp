@@ -436,7 +436,7 @@ static bool test_reasoning_replay() {
         json{{"role", "user"}, {"content", "two"}},
         json{{"role", "user"}, {"content", "three"}},
     };
-    auto out = haicode::translate_messages("SYS", "", full, true);
+    auto out = haicode::translate_messages("SYS", "", full, "reasoning_content");
     std::string why;
     CHECK(alternates(out, &why), "roles must alternate: " + why);
     CHECK(out.size() == 8, "one stub inserted between the two prompts");
@@ -452,15 +452,22 @@ static bool test_reasoning_replay() {
     std::vector<json> prev;
     for (size_t n = 1; n <= full.size(); ++n) {
         auto step = haicode::translate_messages("SYS", "",
-            std::vector<json>(full.begin(), full.begin() + n), true);
+            std::vector<json>(full.begin(), full.begin() + n), "reasoning_content");
         for (size_t i = 0; i < prev.size(); ++i)
             CHECK(step[i] == prev[i], "reasoning replay must stay append-only");
         prev = step;
     }
 
-    auto plain = haicode::translate_messages("SYS", "", {full[4], full[5]});
-    CHECK(json(plain).dump().find("reasoning_content") == std::string::npos,
-          "without replay the stub has no reasoning_content");
+    // Ollama's field name; no other key carries it.
+    auto ollama = haicode::translate_messages("SYS", "", full, "reasoning");
+    CHECK(ollama[4].at("reasoning") == "Now answer."
+          && ollama[6].at("reasoning") == haicode::kAlternationStubReasoning
+          && json(ollama).dump().find("reasoning_content") == std::string::npos,
+          "the reasoning goes into the named field only");
+
+    auto plain = haicode::translate_messages("SYS", "", full);
+    CHECK(json(plain).dump().find("reasoning") == std::string::npos,
+          "without a field no reasoning is sent");
     std::cout << "[OK] stored reasoning is replayed as reasoning_content\n";
     return true;
 }
