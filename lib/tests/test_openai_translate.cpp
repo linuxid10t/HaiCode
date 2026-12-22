@@ -420,6 +420,51 @@ static bool test_alternation_fix_is_prefix_stable() {
     return true;
 }
 
+static bool test_reasoning_replay() {
+    // Regression: stored reasoning never went back to llama.cpp, so the chat
+    // template rendered every earlier turn as an empty thought and the model
+    // learned to answer with nothing.
+    const std::string kBlock = haicode::kReasoningTextBlock;
+    std::vector<json> full = {
+        json{{"role", "user"}, {"content", "one"}},
+        json{{"role", "assistant"}, {"content", json::array({
+            json{{"type", kBlock}, {"text", "Look first."}}, tool_use("x")})}},
+        json{{"role", "user"}, {"content", json::array({tool_result("x")})}},
+        json{{"role", "assistant"}, {"content", json::array({
+            json{{"type", kBlock}, {"text", "Now answer."}},
+            json{{"type", "text"}, {"text", "answer"}}})}},
+        json{{"role", "user"}, {"content", "two"}},
+        json{{"role", "user"}, {"content", "three"}},
+    };
+    auto out = haicode::translate_messages("SYS", "", full, true);
+    std::string why;
+    CHECK(alternates(out, &why), "roles must alternate: " + why);
+    CHECK(out.size() == 8, "one stub inserted between the two prompts");
+    CHECK(out[2].at("reasoning_content") == "Look first."
+          && out[2].at("content") == "" && out[2].contains("tool_calls"),
+          "tool-calling turn carries its reasoning");
+    CHECK(out[4].at("reasoning_content") == "Now answer."
+          && out[4].at("content") == "answer", "text turn carries its reasoning");
+    CHECK(out[6].at("content") == haicode::kAlternationAssistantStub
+          && out[6].at("reasoning_content") == haicode::kAlternationStubReasoning,
+          "the stub is not an empty thought either");
+
+    std::vector<json> prev;
+    for (size_t n = 1; n <= full.size(); ++n) {
+        auto step = haicode::translate_messages("SYS", "",
+            std::vector<json>(full.begin(), full.begin() + n), true);
+        for (size_t i = 0; i < prev.size(); ++i)
+            CHECK(step[i] == prev[i], "reasoning replay must stay append-only");
+        prev = step;
+    }
+
+    auto plain = haicode::translate_messages("SYS", "", {full[4], full[5]});
+    CHECK(json(plain).dump().find("reasoning_content") == std::string::npos,
+          "without replay the stub has no reasoning_content");
+    std::cout << "[OK] stored reasoning is replayed as reasoning_content\n";
+    return true;
+}
+
 int main() {
     bool ok = true;
     ok &= test_message0_is_stable_system();
@@ -438,6 +483,7 @@ int main() {
     ok &= test_empty_assistant_dropped();
     ok &= test_tool_image_followup_alternates();
     ok &= test_alternation_fix_is_prefix_stable();
+    ok &= test_reasoning_replay();
     std::cout << (ok ? "ALL PASS\n" : "FAILURES\n");
     return ok ? 0 : 1;
 }

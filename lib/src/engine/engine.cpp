@@ -4,6 +4,7 @@
 #include <haicode/default_prompt.h>
 #include <haicode/pricing.h>
 #include <haicode/model_info.h>
+#include <haicode/model_context_parse.h>
 #include <haicode/provider_error.h>
 #include <haicode/compaction.h>
 #include <haicode/skills.h>
@@ -355,6 +356,7 @@ LLMRequest build_step_request(const StepRequestShape& shape,
                                                last_status_update(messages));
     ContextBuilder builder;
     builder.replay_reasoning_model = shape.replay_reasoning_model;
+    builder.replay_reasoning_text = shape.replay_reasoning_text;
     LLMRequest r = builder.build(messages, shape.system, "", shape.tools,
                                  shape.model_id, shape.provider_id,
                                  shape.accepts_images);
@@ -682,6 +684,18 @@ std::vector<nlohmann::json> ContextBuilder::assemble_messages(
                         });
                     }
                 }
+                // Plain reasoning text, for providers whose chat template
+                // renders it (llama.cpp). Every row, like the items above.
+                if (replay_reasoning_text) {
+                    std::string reasoning = data.contains("reasoning")
+                            && data["reasoning"].is_string()
+                        ? data["reasoning"].get<std::string>() : "";
+                    if (reasoning.find_first_not_of(" \t\r\n") != std::string::npos)
+                        thinking_pre.push_back({
+                            {"type", kReasoningTextBlock},
+                            {"text", reasoning}
+                        });
+                }
                 bool has_tools = data.contains("tool_calls")
                               && data["tool_calls"].is_array()
                               && !data["tool_calls"].empty();
@@ -703,14 +717,15 @@ std::vector<nlohmann::json> ContextBuilder::assemble_messages(
                         content.push_back(block);
                     }
                     m["content"] = content;
-                } else if (!replay_reasoning_model.empty()
+                } else if ((!replay_reasoning_model.empty() || replay_reasoning_text)
                            && !thinking_pre.empty()) {
                     // Text-only row carrying replayable reasoning (only
                     // reachable for a replaying provider). Anthropic thinking
                     // blocks stay dropped on text-only rows, as before.
                     nlohmann::json content = nlohmann::json::array();
                     for (auto& tb : thinking_pre)
-                        if (tb.value("type", "") == kOpenAIReasoningBlock)
+                        if (std::string t = tb.value("type", "");
+                                t == kOpenAIReasoningBlock || t == kReasoningTextBlock)
                             content.push_back(tb);
                     if (!text.empty())
                         content.push_back({{"type","text"},{"text",text}});
@@ -2637,6 +2652,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         shape.accepts_images = primary_supports_vision;
         if (provider->replays_reasoning_items())
             shape.replay_reasoning_model = model_id;
+        shape.replay_reasoning_text = provider->replays_reasoning_text();
         shape.status = step_status;
         if (mj_now.is_object()) {
             for (const char* key : {"max_tokens", "temperature", "top_p",
@@ -3103,6 +3119,18 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                 {"cost_usd",    step_cost}
             };
             bus_.publish(events::EventType::StepEnded, ev);
+        }
+
+        // The stream finished normally with nothing to show: no text, no tool
+        // call (reasoning alone doesn't answer the user). Say so instead of
+        // going idle in silence. A max_tokens stop has its own notice.
+        if (usage_final && full_text.empty() && tool_calls.empty()
+                && finish_reason != FinishReason::MaxTokens
+                && !(interrupt_flag && interrupt_flag->load())) {
+            fprintf(stderr, "[engine] empty reply (reasoning: %zu bytes)\n",
+                    full_reasoning.size());
+            publish_failure(session_id, "The model returned an empty reply",
+                            ErrorCategory::Provider);
         }
 
         // Break unless the model wanted to call tools and we have at least one

@@ -1,10 +1,11 @@
-1	English	application/x-vnd.haicode	358390677
+1	English	application/x-vnd.haicode	3189775424
 Export Session…	MainWindow		Export Session…
 Model:	SetupWindow		Model:
 Check free disk space and that the settings directory is writable.	ErrorPresenter		Check free disk space and that the settings directory is writable.
 +	MainWindow		+
 Compact the context with /compact or start a new session.	ErrorPresenter		Compact the context with /compact or start a new session.
 Send the message again; if it persists, check the provider's status page.	ErrorPresenter		Send the message again; if it persists, check the provider's status page.
+The model ended its turn without a reply.	ErrorPresenter		The model ended its turn without a reply.
 Applying the provider setup	HaiCodeApp		Applying the provider setup
 	PermissionsCenterWindow		
 Question	AskUserWindow		Question
@@ -106,6 +107,7 @@ Send the message again in a moment.	ErrorPresenter		Send the message again in a 
 Allow reads everywhere	PermissionsCenterWindow		Allow reads everywhere
 Nothing to retry yet.	MainWindow		Nothing to retry yet.
 The turn stopped: the hard step ceiling was reached.	ErrorPresenter		The turn stopped: the hard step ceiling was reached.
+Send the message again. If it keeps happening, set the reasoning effort to Off or start a new session.	ErrorPresenter		Send the message again. If it keeps happening, set the reasoning effort to Off or start a new session.
 The provider reports a billing or quota problem.	ErrorPresenter		The provider reports a billing or quota problem.
 Enable Robo-Buddy reviewer	SettingsWindow		Enable Robo-Buddy reviewer
 Start a new session	SettingsWindow		Start a new session

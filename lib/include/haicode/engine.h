@@ -63,6 +63,11 @@ public:
     // when the active provider replays_reasoning_items(); empty (default)
     // keeps those blocks off every other provider's wire.
     std::string replay_reasoning_model;
+
+    // Replay each assistant row's plain reasoning text as a leading
+    // kReasoningTextBlock. Set by the engine only when the active provider
+    // replays_reasoning_text(); no other provider sees these blocks.
+    bool replay_reasoning_text = false;
 };
 
 // Per-step status the agentic loop keeps the model anchored to: the
@@ -95,6 +100,7 @@ struct StepRequestShape {
     std::string provider_id;
     bool accepts_images = true;
     std::string replay_reasoning_model;  // ContextBuilder::replay_reasoning_model
+    bool replay_reasoning_text = false;  // ContextBuilder::replay_reasoning_text
     StepStatus status;
     // Session inference overrides (model_json subset): max_tokens,
     // temperature, top_p, reasoning_effort. Absent keys leave defaults.

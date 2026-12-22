@@ -84,6 +84,12 @@ setup. It also gives the server more time to start answering, because a
 local server can take minutes to read a long conversation before it sends
 anything.
 
+For a provider of type llama.cpp, HaiCode sends the model's earlier reasoning
+back with the conversation. Many thinking models stop answering after a few
+turns without it. The reasoning takes up room in the context window. If a
+model still ends its turn without a reply, the chat says so; setting the
+reasoning effort to *Off* usually gets it answering again.
+
 **What llama.cpp discovery covers.** For a provider of type llama.cpp,
 HaiCode reads the server's own description of itself (its `GET /props`
 endpoint, which needs no API key) and acts on three things it finds there:

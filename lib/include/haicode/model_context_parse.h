@@ -71,17 +71,29 @@ inline constexpr const char* kAlternationUserStub      = "Continue.";
 inline constexpr const char* kAlternationLeadStub =
     "(A summary of the earlier conversation follows.)";
 
+// The reasoning that goes with kAlternationAssistantStub when reasoning is
+// replayed: a stub without any is itself an empty thought (see
+// Provider::replays_reasoning_text).
+inline constexpr const char* kAlternationStubReasoning =
+    "The previous turn ended before I wrote a reply.";
+
+// Assistant content block {type, text} carrying a row's plain reasoning text.
+inline constexpr const char* kReasoningTextBlock = "reasoning_text";
+
 // Translate Anthropic-shaped messages (see openai.cpp block comment) to the
 // OpenAI chat format. The stable `system` prompt becomes message[0] (the
 // cacheable prefix); a non-empty `system_dynamic` is appended at the tail so
 // it never disturbs the prefix (the engine sends it empty — see
 // LLMRequest::system_dynamic). The result always satisfies strict chat
 // templates' alternation check (user / tool-call-free assistant messages
-// alternate, starting with user), with the stubs below filling gaps.
+// alternate, starting with user), with the stubs above filling gaps.
+// kReasoningTextBlock blocks become the message's `reasoning_content`;
+// `replay_reasoning` also gives the assistant stub its reasoning.
 // Pure function, unit-testable.
 std::vector<nlohmann::json> translate_messages(
     const std::string& system,
     const std::string& system_dynamic,
-    const std::vector<nlohmann::json>& src);
+    const std::vector<nlohmann::json>& src,
+    bool replay_reasoning = false);
 
 } // namespace haicode

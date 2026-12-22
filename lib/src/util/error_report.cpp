@@ -199,6 +199,9 @@ ErrorReport classify_failure(const std::string& raw,
     if (starts_with(raw, "Turn step budget exhausted"))
         return report(ErrorCategory::Budget, "budget.steps");
 
+    if (starts_with(raw, "The model returned an empty reply"))
+        return report(ErrorCategory::Provider, "provider.empty_reply");
+
     if (starts_with(raw, "HTTP ")) return classify_http(raw);
 
     if (starts_with(raw, "connection failed: "))

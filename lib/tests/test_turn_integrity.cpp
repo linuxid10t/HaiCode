@@ -1,5 +1,6 @@
 #include <haicode/compaction.h>
 #include <haicode/engine.h>
+#include <haicode/model_context_parse.h>
 #include <haicode/haicode.h>
 #include <haicode/permission_requests.h>
 #include <haicode/util.h>
@@ -12,10 +13,6 @@
 #include <set>
 #include <thread>
 
-namespace haicode {
-std::vector<nlohmann::json> translate_messages(const std::string&, const std::string&,
-    const std::vector<nlohmann::json>&);
-}
 using namespace haicode;
 using json = nlohmann::json;
 

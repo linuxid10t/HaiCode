@@ -162,6 +162,12 @@ public:
     // items replayed (as "openai_reasoning" content blocks) on later
     // requests. Other providers never see those blocks.
     virtual bool replays_reasoning_items() const { return false; }
+    // True when the reasoning text stored on assistant rows should be sent
+    // back (as kReasoningTextBlock content blocks) with every later request.
+    // Templates that open the reply with a thinking tag render a turn sent
+    // without its reasoning as an empty thought; after a few such turns the
+    // model copies the pattern and ends its turn without a reply.
+    virtual bool replays_reasoning_text() const { return false; }
 };
 
 class ProviderRegistry {

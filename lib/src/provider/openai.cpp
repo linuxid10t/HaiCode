@@ -77,7 +77,8 @@ bool is_empty_plain_assistant(const nlohmann::json& m) {
         || (c->is_array() && c->empty());
 }
 
-void enforce_alternation(std::vector<nlohmann::json>& out, size_t first) {
+void enforce_alternation(std::vector<nlohmann::json>& out, size_t first,
+                         bool replay_reasoning) {
     std::vector<nlohmann::json> fixed(out.begin(), out.begin() + first);
     fixed.reserve(out.size() + 2);
     std::string last;  // role of the last counted message ("" = none yet)
@@ -97,10 +98,12 @@ void enforce_alternation(std::vector<nlohmann::json>& out, size_t first) {
             } else if (role == last) {
                 // Non-empty: Mistral templates also reject an assistant
                 // message with empty content and no tool calls.
-                if (role == "user")
+                if (role == "user") {
                     fixed.push_back({{"role", "assistant"},
                                      {"content", kAlternationAssistantStub}});
-                else
+                    if (replay_reasoning)
+                        fixed.back()["reasoning_content"] = kAlternationStubReasoning;
+                } else
                     fixed.push_back({{"role", "user"},
                                      {"content", kAlternationUserStub}});
             }
@@ -128,7 +131,8 @@ bool fold_into_tool(nlohmann::json& m, const std::string& text) {
 std::vector<nlohmann::json> translate_messages(
     const std::string& system,
                    const std::string& system_dynamic,
-                   const std::vector<nlohmann::json>& src)
+                   const std::vector<nlohmann::json>& src,
+                   bool replay_reasoning)
 {
     std::vector<nlohmann::json> out;
 
@@ -155,11 +159,14 @@ std::vector<nlohmann::json> translate_messages(
                 // Assistant content array: may contain text + tool_use blocks.
                 // Convert to OpenAI format: content string + tool_calls array.
                 std::string text_acc;
+                std::string reasoning_acc;
                 nlohmann::json tc_arr = nlohmann::json::array();
                 for (auto& block : content) {
                     std::string btype = block.value("type", "");
                     if (btype == "text") {
                         text_acc += block.value("text", "");
+                    } else if (btype == kReasoningTextBlock) {
+                        reasoning_acc += block.value("text", "");
                     } else if (btype == "tool_use") {
                         nlohmann::json tc;
                         tc["id"]   = block.value("id", "");
@@ -188,6 +195,8 @@ std::vector<nlohmann::json> translate_messages(
                 // must alternate" failure. An empty string is universally safe.
                 asst["content"] = text_acc.empty() ? nlohmann::json(std::string(""))
                                                     : nlohmann::json(text_acc);
+                if (!reasoning_acc.empty())
+                    asst["reasoning_content"] = reasoning_acc;
                 if (!tc_arr.empty())
                     asst["tool_calls"] = tc_arr;
                 out.push_back(asst);
@@ -347,7 +356,7 @@ std::vector<nlohmann::json> translate_messages(
         if (!absorbed)
             out.push_back({ {"role", "user"}, {"content", system_dynamic} });
     }
-    enforce_alternation(out, first);
+    enforce_alternation(out, first, replay_reasoning);
     return out;
 }
 
@@ -584,6 +593,13 @@ public:
             case ServerFlavor::Generic:   break;
         }
         return "openai";
+    }
+
+    // llama-server passes `reasoning_content` on assistant messages to the
+    // chat template. The other flavors disagree on the field (or, on hosted
+    // APIs, reject it), so they keep getting the text only.
+    bool replays_reasoning_text() const override {
+        return flavor_ == ServerFlavor::LlamaCpp;
     }
 
     void stream(const LLMRequest& request, StreamCallbacks callbacks,

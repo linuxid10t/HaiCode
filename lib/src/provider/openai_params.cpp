@@ -94,7 +94,8 @@ nlohmann::json build_openai_body(const LLMRequest& request, ServerFlavor flavor,
 
     // Translate messages (system is prepended inside)
     body["messages"] = translate_messages(request.system, request.system_dynamic,
-                                          request.messages);
+                                          request.messages,
+                                          flavor == ServerFlavor::LlamaCpp);
 
     // Tools — wrap each as {"type":"function","function":{...}}
     if (!request.tools.empty()) {

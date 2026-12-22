@@ -126,6 +126,10 @@ int main() {
         check(r, ErrorCategory::Provider, "provider.billing", "", "sse credit balance");
     }
     {
+        auto r = classify_failure("The model returned an empty reply", ErrorCategory::Provider);
+        check(r, ErrorCategory::Provider, "provider.empty_reply", "", "empty reply");
+    }
+    {
         auto r = classify_failure("The model does not exist", ErrorCategory::Provider);
         check(r, ErrorCategory::Provider, "provider.not_found", "", "sse model missing");
     }
