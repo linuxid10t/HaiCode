@@ -5,6 +5,9 @@
 #include <haicode/haicode.h>
 #include <haicode/provider.h>
 #include <haicode/robo_buddy.h>
+#include <haicode/codex_auth.h>
+#include <haicode/codex_params.h>
+#include <algorithm>
 #include <condition_variable>
 #include <memory>
 #include <cstdlib>
@@ -1608,6 +1611,161 @@ static bool test_reviewer_request_uses_discovered_effort() {
     return true;
 }
 
+// Accept one request, record everything the client sent, reply with a
+// minimal Codex `response.completed` SSE stream, close.
+static bool codex_serve_capture(int listen_fd, std::string& captured) {
+    int c = accept_bounded(listen_fd);
+    if (c < 0) return false;
+    timeval tv{5, 0};
+    setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    captured.clear();
+    char buf[4097];
+    size_t body_start = std::string::npos, content_length = 0;
+    while (true) {
+        ssize_t n = recv(c, buf, sizeof(buf) - 1, 0);
+        if (n <= 0) break;
+        buf[n] = '\0';
+        captured += buf;
+        if (body_start == std::string::npos) {
+            body_start = captured.find("\r\n\r\n");
+            if (body_start != std::string::npos) {
+                body_start += 4;
+                size_t h = captured.find("Content-Length:");
+                if (h == std::string::npos) h = captured.find("content-length:");
+                if (h != std::string::npos)
+                    content_length = std::strtoull(captured.c_str() + h + 15,
+                                                   nullptr, 10);
+            }
+        }
+        if (body_start != std::string::npos
+                && captured.size() - body_start >= content_length)
+            break;
+    }
+    const std::string ev =
+        "event: response.completed\n"
+        "data: {\"type\":\"response.completed\",\"response\":{\"usage\":"
+        "{\"input_tokens\":10,\"output_tokens\":2,\"input_tokens_details\":"
+        "{\"cached_tokens\":0},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n";
+    const std::string resp = "HTTP/1.1 200 OK\r\n"
+                             "Content-Type: text/event-stream\r\n"
+                             "Connection: close\r\n\r\n" + ev;
+    (void)!write(c, resp.data(), resp.size());
+    close(c);
+    return true;
+}
+
+static std::string header_value(const std::string& req, const std::string& name) {
+    // Case-insensitive lookup over the request head only.
+    std::string head = req.substr(0, req.find("\r\n\r\n"));
+    std::string lower = head, needle = "\n" + name + ":";
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    std::transform(needle.begin(), needle.end(), needle.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    size_t p = lower.find(needle);
+    if (p == std::string::npos) return "";
+    p += needle.size();
+    size_t e = lower.find("\r\n", p);
+    std::string v = head.substr(p, e == std::string::npos ? std::string::npos : e - p);
+    while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.erase(v.begin());
+    while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
+    return v;
+}
+
+// The ChatGPT backend routes prompt-cache affinity from the session-id
+// header, not the body's prompt_cache_key. CodexProvider must send the
+// cache key on session-id / thread-id / x-client-request-id (as the Codex
+// CLI does) and omit them when there is no key.
+static bool test_codex_cache_routing_headers() {
+    const std::string tmpl = "/tmp/haicode-test-codex-routing-XXXXXX";
+    std::string store;
+    int tfd = haicode::util::make_secure_temp(tmpl, store);
+    CHECK(tfd >= 0, "auth store temp file created");
+    ::close(tfd);
+    ::remove(store.c_str());
+    haicode::codex_auth_set_store_path_for_testing(store);
+    haicode::CodexAuth auth;
+    auth.access = "test-access-token";
+    auth.account_id = "acc-routing";
+    auth.expires_at_ms = haicode::util::now_ms() + 3600 * 1000;
+    std::string err;
+    CHECK(haicode::codex_auth_save(auth, err), ("auth save failed: " + err).c_str());
+
+    auto run = [&](const std::string& cache_key, std::string& captured) {
+        int fd = -1;
+        int port = bind_ephemeral(fd);
+        CHECK(port > 0, "ephemeral bind failed");
+        std::string cap;
+        std::thread t([&]() { codex_serve_capture(fd, cap); });
+        auto provider = haicode::make_codex_provider(
+            "chatgpt", "http://127.0.0.1:" + std::to_string(port));
+        haicode::LLMRequest req;
+        req.model_id = "gpt-6.3-astra";
+        req.system = "SYS";
+        req.cache_key = cache_key;
+        req.messages = {nlohmann::json{{"role", "user"}, {"content", "hi"}}};
+        bool finished = false;
+        haicode::StreamCallbacks cbs;
+        cbs.on_error = [&](const std::string& e) {
+            std::cout << "  (on_error: " << e << ")\n";
+        };
+        cbs.on_finish = [&](haicode::FinishReason, haicode::TokenUsage,
+                            std::vector<haicode::ToolCall>) { finished = true; };
+        provider->stream(req, cbs);
+        t.join();
+        close(fd);
+        captured = cap;
+        return finished;
+    };
+
+    std::string captured;
+    CHECK(run("sess_abc", captured), "stream finished against the loopback server");
+    CHECK(captured.rfind("POST /codex/responses ", 0) == 0,
+          "request hit the codex responses path");
+    CHECK(header_value(captured, "session-id") == "sess_abc",
+          "session-id carries the cache key");
+    CHECK(header_value(captured, "thread-id") == "sess_abc",
+          "thread-id carries the cache key");
+    CHECK(header_value(captured, "x-client-request-id") == "sess_abc",
+          "x-client-request-id carries the cache key");
+    CHECK(header_value(captured, "chatgpt-account-id") == "acc-routing",
+          "account header still sent");
+    CHECK(captured.find("\"prompt_cache_key\":\"sess_abc\"") != std::string::npos,
+          "prompt_cache_key stays in the body");
+    CHECK(captured.find("\"instructions\"") == std::string::npos
+          && captured.find("\"role\":\"developer\"") != std::string::npos,
+          "6.2+ system prompt rides as a developer item on the wire");
+
+    CHECK(run("", captured), "no-key stream finished");
+    CHECK(header_value(captured, "session-id").empty()
+          && header_value(captured, "thread-id").empty()
+          && header_value(captured, "x-client-request-id").empty(),
+          "no cache key → no routing headers");
+    CHECK(captured.find("prompt_cache_key") == std::string::npos,
+          "no cache key → no prompt_cache_key");
+
+    // A key that cannot ride a header line must not be injected into the
+    // request head; the body field is still sent (JSON-escaped there).
+    CHECK(run("ses_1\r\nX-Injected: 1", captured), "unsafe-key stream finished");
+    CHECK(header_value(captured, "session-id").empty()
+          && header_value(captured, "x-client-request-id").empty(),
+          "CR/LF in the cache key → routing headers withheld");
+    CHECK(captured.find("X-Injected") == std::string::npos
+          || captured.find("X-Injected") > captured.find("\r\n\r\n"),
+          "the injected header never reaches the request head");
+    CHECK(captured.find("prompt_cache_key") != std::string::npos,
+          "prompt_cache_key still rides the body for an unsafe key");
+    CHECK(!haicode::codex_cache_key_is_header_safe("a:b")
+          && !haicode::codex_cache_key_is_header_safe("a\x7f")
+          && haicode::codex_cache_key_is_header_safe("ses_0123abcdef"),
+          "header-safety check: colon/DEL rejected, generated ids accepted");
+
+    ::remove(store.c_str());
+    haicode::codex_auth_set_store_path_for_testing("");
+    std::cout << "[OK] codex: cache-affinity routing headers follow the cache key\n";
+    return true;
+}
+
 int main() {
     std::cout.setf(std::ios::unitbuf);
     // Servers here write after the client deliberately aborts (body cap,
@@ -1642,6 +1800,7 @@ int main() {
     ok &= test_llamacpp_stream_during_foreign_probe();
     ok &= test_llamacpp_props_malformed_then_valid();
     ok &= test_reviewer_request_uses_discovered_effort();
+    ok &= test_codex_cache_routing_headers();
     std::cout << (ok ? "\nAll http client tests passed!\n"
                      : "\nSome tests FAILED.\n");
     return ok ? 0 : 1;

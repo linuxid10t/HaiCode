@@ -24,8 +24,10 @@ namespace haicode {
 //
 //   POST {base}/codex/responses
 //   headers: Authorization, chatgpt-account-id, originator,
-//            OpenAI-Beta: responses=experimental
-//   body:    instructions / input items / flat tools / stream:true
+//            OpenAI-Beta: responses=experimental,
+//            session-id / thread-id / x-client-request-id (= cache key)
+//   body:    instructions (pre-6.2) or a leading developer item (6.2+),
+//            input items / flat tools / stream:true
 //
 // Message translation (translate_to_responses_items in codex_params.cpp)
 // mirrors translate_messages() in openai.cpp (same Anthropic-shaped context
@@ -128,7 +130,18 @@ public:
             };
             if (!account_id.empty())
                 headers["chatgpt-account-id"] = account_id;
-
+            // The ChatGPT backend derives cache affinity from the session-id
+            // header, not the body's prompt_cache_key, so without these a
+            // session's consecutive steps can land on servers holding no copy
+            // of the prefix. The Codex CLI sends the conversation id on all
+            // three; prompt_cache_key stays in the body for the public API.
+            // The key is a generated session id, but it lands on a header
+            // line, so only a value made of header-safe characters rides.
+            if (codex_cache_key_is_header_safe(request.cache_key)) {
+                headers["session-id"]           = request.cache_key;
+                headers["thread-id"]            = request.cache_key;
+                headers["x-client-request-id"]  = request.cache_key;
+            }
             item_tool.clear();
             item_order.clear();
             reasoning_items.clear();

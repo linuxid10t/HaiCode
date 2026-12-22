@@ -19,6 +19,20 @@ inline constexpr const char* kOpenAIReasoningBlock = "openai_reasoning";
 // non-reasoning models reject.
 bool codex_model_reasons(const std::string& model_id);
 
+// True for the GPT-6.2+ Codex family (Astra / Sol / Terra and the bare
+// gpt-6.x ids). On these models the backend appends top-level `instructions`
+// AFTER `input`, beyond the cache breakpoints, and bills them uncached on
+// every request — so build_codex_body sends the system prompt as a leading
+// developer message inside `input` instead.
+bool codex_developer_instructions(const std::string& model_id);
+
+// True when `cache_key` can ride an HTTP header line as-is: non-empty,
+// printable ASCII, no colon, CR, LF or NUL. CodexProvider sends the cache
+// key as session-id / thread-id / x-client-request-id, and the transport
+// serializes header values verbatim, so anything else skips those headers
+// (the body's prompt_cache_key is unaffected).
+bool codex_cache_key_is_header_safe(const std::string& cache_key);
+
 // Reasoning-effort levels a Codex catalog entry lists for its model
 // (`supported_reasoning_levels: [{effort, description}]`, entries may also be
 // bare strings). Empty when the entry carries no list.
@@ -56,7 +70,10 @@ std::vector<nlohmann::json> translate_to_responses_items(
     const std::vector<nlohmann::json>& src);
 
 // Builds the /codex/responses request body. Cache-relevant layout:
-//   - `instructions` carries only the byte-stable system prompt;
+//   - the byte-stable system prompt is `instructions` (older models: it heads
+//     the cached prefix) or, on GPT-6.2+ (codex_developer_instructions), the
+//     FIRST input item as a developer message, because those models append
+//     `instructions` after `input` and bill it uncached on every request;
 //   - a non-empty `system_dynamic` is the LAST input item, so the whole
 //     history before it stays a reusable cached prefix (the engine sends it
 //     empty — per-step state rides `messages` as persisted status updates);

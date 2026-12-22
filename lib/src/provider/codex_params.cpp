@@ -11,7 +11,49 @@ bool codex_model_reasons(const std::string& model_id) {
     std::string lower = model_id;
     std::transform(lower.begin(), lower.end(), lower.begin(),
                    [](unsigned char c) { return std::tolower(c); });
-    return lower.find("codex") != std::string::npos;
+    return lower.find("codex") != std::string::npos
+        || codex_developer_instructions(model_id);
+}
+
+bool codex_developer_instructions(const std::string& model_id) {
+    // "gpt-<major>.<minor>[-<variant>]": case-insensitive, dotted version
+    // compared numerically so gpt-6.10 does not read as gpt-6.1. A bare
+    // "gpt-6" (no minor) is not matched. Digits saturate rather than
+    // accumulate without bound (a long numeric run would overflow int).
+    std::string lower = model_id;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    if (lower.rfind("gpt-", 0) != 0) return false;
+    size_t pos = 4;
+    auto read_number = [&lower, &pos](int cap, bool& present) {
+        present = pos < lower.size() && isdigit((unsigned char)lower[pos]);
+        if (!present) return 0;
+        int value = 0;
+        while (pos < lower.size() && isdigit((unsigned char)lower[pos])) {
+            if (value <= cap) value = value * 10 + (lower[pos] - '0');
+            ++pos;
+        }
+        return value > cap ? cap : value;
+    };
+    bool present = false;
+    const int major = read_number(7, present);
+    if (!present || major < 6) return false;
+    if (pos >= lower.size() || lower[pos] != '.') return major > 6;
+    ++pos;
+    const int minor = read_number(2, present);
+    if (!present) return false;
+    if (pos < lower.size() && lower[pos] != '-') return false;
+    if (major > 6 || minor >= 2) return true;
+    // gpt-6.1: only the named Sol / Terra variants moved instructions to the tail.
+    return minor == 1 && (lower.substr(pos) == "-sol"
+                          || lower.substr(pos) == "-terra");
+}
+
+bool codex_cache_key_is_header_safe(const std::string& cache_key) {
+    if (cache_key.empty()) return false;
+    for (unsigned char c : cache_key)
+        if (c <= 0x20 || c >= 0x7f || c == ':') return false;
+    return true;
 }
 
 std::vector<std::string> parse_codex_reasoning_levels(const nlohmann::json& model) {
@@ -250,11 +292,16 @@ nlohmann::json build_codex_body(const LLMRequest& request,
     // Codex sends store:false — conversation history lives client-side.
     body["store"] = false;
 
-    // Instructions = the byte-stable system prompt ONLY. The Responses
-    // prompt is laid out tools → instructions → input, so anything that
-    // varies here invalidates the cached prefix for the entire conversation
-    // history behind it.
-    if (!request.system.empty())
+    // The system prompt must be byte-identical between steps. Older models
+    // lay the prompt out tools → instructions → input, so `instructions`
+    // heads the cached prefix. GPT-6.2+ append `instructions` AFTER input,
+    // beyond the cache breakpoints, and bill it uncached every request; there
+    // the prompt rides as a leading developer message inside `input` so it
+    // sits in the cached prefix ahead of the history (inserted below, after
+    // the history is translated, so it stays item 0).
+    const bool developer_instructions =
+        codex_developer_instructions(request.model_id);
+    if (!request.system.empty() && !developer_instructions)
         body["instructions"] = request.system;
 
     if (request.max_tokens)
@@ -290,6 +337,14 @@ nlohmann::json build_codex_body(const LLMRequest& request,
     // state rides `input` as persisted status updates.)
     if (!request.system_dynamic.empty())
         input.push_back({{"role", "user"}, {"content", request.system_dynamic}});
+    if (developer_instructions && !request.system.empty()) {
+        // Built explicitly: an initializer list would be swallowed by
+        // vector::insert's initializer_list overload into two 1-element
+        // arrays instead of one two-key object.
+        nlohmann::json dev = {{"role", "developer"},
+                              {"content", request.system}};
+        input.insert(input.begin(), std::move(dev));
+    }
     body["input"] = input;
 
     if (!request.tools.empty()) {

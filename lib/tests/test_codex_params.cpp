@@ -9,6 +9,7 @@
 #include <haicode/engine.h>
 #include <haicode/db.h>
 #include <iostream>
+#include <string>
 #include <vector>
 
 #define CHECK(cond, msg) \
@@ -67,6 +68,121 @@ static bool test_dynamic_tail_keeps_prefix_stable() {
     json b3 = build_codex_body(base_request(step1, ""));
     CHECK(b3["input"].size() == 1, "empty dynamic content adds no item");
     std::cout << "[OK] dynamic content trails input; instructions stable\n";
+    return true;
+}
+
+static const char* const kCodex62Family[] = {
+    "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol",
+    "gpt-6.1-terra", "gpt-6.3", "gpt-6.2", "GPT-6.3-ASTRA", "gpt-7",
+    "gpt-7.0-codex", "gpt-6.10",
+};
+static const char* const kCodexLegacyLayout[] = {
+    "gpt-5.5-codex", "gpt-5.4", "o3", "gpt-6.1", "gpt-6", "gpt-6.0-astra",
+    "gpt-5", "codex-mini-latest", "gpt-6.1-luna",
+};
+
+static bool test_developer_instructions_62_family() {
+    std::vector<json> history = {
+        {{"role", "user"}, {"content", "fix the build"}},
+        {{"role", "assistant"}, {"content", json::array({
+            {{"type", "tool_use"}, {"id", "call_1"}, {"name", "read"},
+             {"input", {{"path", "Makefile"}}}}})}},
+        {{"role", "user"}, {"content", json::array({
+            {{"type", "tool_result"}, {"tool_use_id", "call_1"},
+             {"content", "all: build"}}})}},
+    };
+    const size_t history_items = 3;  // user, function_call, function_call_output
+
+    for (const char* id : kCodex62Family) {
+        CHECK(codex_developer_instructions(id), id);
+        LLMRequest req = base_request(history, "");
+        req.model_id = id;
+        json b = build_codex_body(req);
+        CHECK(!b.contains("instructions"), id);
+        CHECK(b["input"].size() == history_items + 1, id);
+        CHECK(b["input"][0]["role"] == "developer"
+              && b["input"][0]["content"] == "STABLE SYSTEM PROMPT",
+              "system prompt leads input as a developer message");
+        CHECK(b["input"][1]["role"] == "user"
+              && b["input"][1]["content"] == "fix the build",
+              "history follows the developer item unchanged");
+        CHECK(b["input"][2]["type"] == "function_call"
+              && b["input"][3]["type"] == "function_call_output", id);
+        CHECK(b.contains("include"), "6.2+ models replay encrypted reasoning");
+    }
+    for (const char* id : kCodexLegacyLayout) {
+        CHECK(!codex_developer_instructions(id), id);
+        LLMRequest req = base_request(history, "");
+        req.model_id = id;
+        json b = build_codex_body(req);
+        CHECK(b["instructions"] == "STABLE SYSTEM PROMPT", id);
+        CHECK(b["input"].size() == history_items, id);
+        for (auto& item : b["input"])
+            CHECK(item.value("role", "") != "developer", id);
+    }
+
+    // Empty system prompt on 6.2+: no developer item, no instructions.
+    LLMRequest blank = base_request(history, "");
+    blank.model_id = "gpt-6.3-astra";
+    blank.system.clear();
+    json b = build_codex_body(blank);
+    CHECK(!b.contains("instructions"), "empty system → no instructions");
+    CHECK(b["input"].size() == history_items, "empty system → no developer item");
+
+    // Long numeric runs must classify by saturating, not overflowing.
+    CHECK(codex_developer_instructions("gpt-" + std::string(40, '9')),
+          "huge major saturates above 6");
+    CHECK(codex_developer_instructions("gpt-6." + std::string(40, '9')),
+          "huge minor saturates above 2");
+    CHECK(codex_developer_instructions("gpt-6.1" + std::string(40, '9')),
+          "a long minor run is still the minor, and saturates above 2");
+    CHECK(!codex_developer_instructions("gpt-6.1-sol" + std::string(40, '9')),
+          "trailing digits on a variant are not -sol");
+    CHECK(!codex_developer_instructions("gpt-"), "no digits after gpt-");
+    CHECK(!codex_developer_instructions("gpt-6."), "no digits after the dot");
+    std::cout << "[OK] 6.2+ developer-message layout; legacy instructions kept\n";
+    return true;
+}
+
+static bool test_developer_layout_prefix_stable() {
+    std::vector<json> step1 = {
+        {{"role", "user"}, {"content", "fix the build"}},
+    };
+    auto req = [&](const std::vector<json>& msgs, const std::string& dyn) {
+        LLMRequest r = base_request(msgs, dyn);
+        r.model_id = "gpt-6.3-astra";
+        return r;
+    };
+    json b1 = build_codex_body(req(step1, "\n\n# Active todos\n\n- [ ] Fix build\n"));
+    CHECK(b1["input"].size() == 3, "developer + history + dynamic tail");
+    CHECK(b1["input"][0]["role"] == "developer", "developer item is first");
+    CHECK(b1["input"].back()["role"] == "user"
+          && b1["input"].back()["content"].get<std::string>().find("Active todos")
+             != std::string::npos,
+          "dynamic content is still the last input item");
+
+    std::vector<json> step2 = step1;
+    step2.push_back({{"role", "assistant"}, {"content", json::array({
+        {{"type", "tool_use"}, {"id", "call_1"}, {"name", "read"},
+         {"input", {{"path", "Makefile"}}}}})}});
+    step2.push_back({{"role", "user"}, {"content", json::array({
+        {{"type", "tool_result"}, {"tool_use_id", "call_1"},
+         {"content", "all: build"}}})}});
+    json b2 = build_codex_body(req(step2, "\n\n# Active todos\n\n- [x] Fix build\n"));
+    // Slice [0, size-1) of step 1 (developer + history, minus the dynamic
+    // tail) must be byte-identical to the head of step 2.
+    json p1 = json::array(), p2 = json::array();
+    for (size_t i = 0; i + 1 < b1["input"].size(); ++i) p1.push_back(b1["input"][i]);
+    for (size_t i = 0; i < p1.size(); ++i) p2.push_back(b2["input"][i]);
+    CHECK(p1.dump() == p2.dump(),
+          "developer item + history are a byte-identical cached prefix");
+    CHECK(b2["input"].size() == 5, "step 2: developer + 3 history + tail");
+    CHECK(b2["input"].back()["content"].get<std::string>().find("[x]")
+              != std::string::npos,
+          "updated dynamic content rides at the new tail");
+    CHECK(!b1.contains("instructions") && !b2.contains("instructions"),
+          "no top-level instructions on 6.2+");
+    std::cout << "[OK] 6.2+ developer layout keeps the prefix byte-stable\n";
     return true;
 }
 
@@ -294,6 +410,8 @@ static bool test_effort_mapping() {
 int main() {
     bool ok = true;
     ok = test_dynamic_tail_keeps_prefix_stable() && ok;
+    ok = test_developer_instructions_62_family() && ok;
+    ok = test_developer_layout_prefix_stable() && ok;
     ok = test_cache_key_and_include() && ok;
     ok = test_reasoning_item_sanitize() && ok;
     ok = test_translate_reasoning_order() && ok;
