@@ -87,13 +87,14 @@ inline constexpr const char* kReasoningTextBlock = "reasoning_text";
 // LLMRequest::system_dynamic). The result always satisfies strict chat
 // templates' alternation check (user / tool-call-free assistant messages
 // alternate, starting with user), with the stubs above filling gaps.
-// kReasoningTextBlock blocks become the message's `reasoning_content`;
-// `replay_reasoning` also gives the assistant stub its reasoning.
+// kReasoningTextBlock blocks go into the message field named by
+// `reasoning_field` (see openai_reasoning_field), as does the assistant
+// stub's reasoning; empty drops them.
 // Pure function, unit-testable.
 std::vector<nlohmann::json> translate_messages(
     const std::string& system,
     const std::string& system_dynamic,
     const std::vector<nlohmann::json>& src,
-    bool replay_reasoning = false);
+    const std::string& reasoning_field = "");
 
 } // namespace haicode

@@ -16,9 +16,11 @@ namespace haicode {
 //     is mirrored into chat_template_kwargs, "off" sends "none" plus
 //     enable_thinking:false, so templates gated on it (Mistral Small 4:
 //     "high", DeepSeek V4: "max") get the mode asked for;
-//   - other flavored local servers (vLLM/LM Studio/Ollama): effort "off"
-//     becomes chat_template_kwargs {enable_thinking:false}; reasoning_effort
-//     is never sent;
+//   - Ollama: effort "off" becomes reasoning_effort "none" (it ignores
+//     chat_template_kwargs); levels are not sent, since it rejects them for
+//     models without thinking;
+//   - vLLM/LM Studio: effort "off" becomes chat_template_kwargs
+//     {enable_thinking:false}; reasoning_effort is never sent;
 //   - Generic/OpenRouter: capability-mapped reasoning_effort ("off" → "none"
 //     on gpt-5*, omitted on o-series; non-reasoning models omit it entirely);
 //   - llama.cpp: return_progress, so prompt prefill streams prompt_progress
@@ -26,6 +28,23 @@ namespace haicode {
 //     the stream parser skips them).
 nlohmann::json build_openai_body(const LLMRequest& request, ServerFlavor flavor,
                                   const ModelCapabilities& capabilities = {});
+
+// Name of the assistant-message field that carries earlier reasoning back to
+// the server; empty = don't send it.
+//   - llama.cpp: reasoning_content;
+//   - vLLM: reasoning (since 0.11.1; some later versions, e.g. 0.16, ignore
+//     the old reasoning_content name);
+//   - Ollama: reasoning. Not for Nemotron: Ollama's renderer for it blanks
+//     earlier turns' reasoning anyway, and replies came back empty more
+//     often with it sent than without;
+//   - LM Studio: unverified; Generic/OpenRouter: hosted APIs may reject it.
+std::string openai_reasoning_field(ServerFlavor flavor,
+                                   const std::string& model_id);
+
+// Reasoning text of a streamed delta: `reasoning_content` (llama.cpp, LM
+// Studio, older vLLM), else `reasoning` (Ollama, current vLLM, OpenRouter,
+// gpt-oss on LM Studio). Empty when neither holds a string.
+std::string openai_reasoning_delta(const nlohmann::json& delta);
 
 // post_sse stall limit (seconds below 1 byte/s before the stream aborts) for
 // a flavor. Hosted endpoints keep HttpClient's 60 s default. Self-hosted

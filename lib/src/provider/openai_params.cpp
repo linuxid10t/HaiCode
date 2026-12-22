@@ -2,8 +2,32 @@
 #include <haicode/model_capabilities.h>
 #include <haicode/util.h>
 #include <algorithm>
+#include <cctype>
 
 namespace haicode {
+
+std::string openai_reasoning_field(ServerFlavor flavor,
+                                   const std::string& model_id) {
+    if (flavor == ServerFlavor::LlamaCpp) return "reasoning_content";
+    if (flavor == ServerFlavor::VLLM) return "reasoning";
+    if (flavor == ServerFlavor::Ollama) {
+        std::string id = model_id;
+        std::transform(id.begin(), id.end(), id.begin(),
+                       [](unsigned char c) { return std::tolower(c); });
+        if (id.find("nemotron") == std::string::npos) return "reasoning";
+    }
+    return "";
+}
+
+std::string openai_reasoning_delta(const nlohmann::json& delta) {
+    for (const char* key : {"reasoning_content", "reasoning"}) {
+        auto it = delta.find(key);
+        if (it != delta.end() && it->is_string()
+                && !it->get_ref<const std::string&>().empty())
+            return it->get<std::string>();
+    }
+    return "";
+}
 
 nlohmann::json build_openai_body(const LLMRequest& request, ServerFlavor flavor,
                                   const ModelCapabilities& capabilities) {
@@ -29,15 +53,14 @@ nlohmann::json build_openai_body(const LLMRequest& request, ServerFlavor flavor,
             body["top_p"] = *request.top_p;
     }
 
-    // Flavored local servers (vLLM/LM Studio/Ollama running Qwen3,
+    // Flavored local servers (vLLM/LM Studio running Qwen3,
     // DeepSeek, ...) don't use reasoning_effort: effort "off" suppresses their
     // thinking mode via chat_template_kwargs instead. True OpenAI ignores
     // unknown extra fields, but Generic/OpenRouter get the mapped
     // reasoning_effort only.
     const bool flavored = flavor == ServerFlavor::VLLM
                        || flavor == ServerFlavor::LlamaCpp
-                       || flavor == ServerFlavor::LMStudio
-                       || flavor == ServerFlavor::Ollama;
+                       || flavor == ServerFlavor::LMStudio;
     if (flavor == ServerFlavor::LlamaCpp) {
         // llama.cpp reads reasoning_effort: "none" disables thinking, any
         // other value reaches the chat template (Mistral Small 4 only
@@ -61,6 +84,11 @@ nlohmann::json build_openai_body(const LLMRequest& request, ServerFlavor flavor,
             body["reasoning_effort"] = effort;
             body["chat_template_kwargs"] = {{"reasoning_effort", effort}};
         }
+    } else if (flavor == ServerFlavor::Ollama) {
+        // Ollama ignores chat_template_kwargs; "none" is its off switch and
+        // is accepted by every model. Levels fail on models without thinking.
+        if (request.reasoning_effort == "off")
+            body["reasoning_effort"] = "none";
     } else if (flavored) {
         if (request.reasoning_effort == "off")
             body["chat_template_kwargs"] = {{"enable_thinking", false}};
@@ -95,7 +123,7 @@ nlohmann::json build_openai_body(const LLMRequest& request, ServerFlavor flavor,
     // Translate messages (system is prepended inside)
     body["messages"] = translate_messages(request.system, request.system_dynamic,
                                           request.messages,
-                                          flavor == ServerFlavor::LlamaCpp);
+                                          openai_reasoning_field(flavor, request.model_id));
 
     // Tools — wrap each as {"type":"function","function":{...}}
     if (!request.tools.empty()) {

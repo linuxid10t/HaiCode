@@ -84,11 +84,13 @@ setup. It also gives the server more time to start answering, because a
 local server can take minutes to read a long conversation before it sends
 anything.
 
-For a provider of type llama.cpp, HaiCode sends the model's earlier reasoning
-back with the conversation. Many thinking models stop answering after a few
-turns without it. The reasoning takes up room in the context window. If a
-model still ends its turn without a reply, the chat says so; setting the
-reasoning effort to *Off* usually gets it answering again.
+For a provider of type llama.cpp, vLLM, or Ollama, HaiCode sends the model's
+earlier reasoning back with the conversation. Some thinking models stop
+answering after a few turns without it. The reasoning takes up room in the
+context window. Nemotron models on Ollama are the exception: Ollama discards
+their earlier reasoning, so set the reasoning effort to *Off* if they stop
+replying. If any model still ends its turn without a reply, the chat says so;
+setting the reasoning effort to *Off* usually gets it answering again.
 
 **What llama.cpp discovery covers.** For a provider of type llama.cpp,
 HaiCode reads the server's own description of itself (its `GET /props`

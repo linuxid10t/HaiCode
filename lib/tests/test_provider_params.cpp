@@ -511,8 +511,9 @@ static bool test_openai_body_flavor_effort() {
           "flavored servers never get reasoning_effort");
 
     json ollama = build_openai_body(off, ServerFlavor::Ollama);
-    CHECK(ollama["chat_template_kwargs"]["enable_thinking"] == false,
-          "Ollama flavor keeps the enable_thinking mapping");
+    CHECK(ollama["reasoning_effort"] == "none"
+          && !ollama.contains("chat_template_kwargs"),
+          "Ollama off is reasoning_effort none (it ignores the kwargs)");
 
     // Non-off effort on flavored servers: nothing sent either way.
     LLMRequest high = base_request("qwen3-32b");
@@ -732,10 +733,56 @@ static bool test_llamacpp_server_effort_levels() {
         LLMRequest r = base_request("qwen");
         r.reasoning_effort = "on";
         json b = build_openai_body(r, ServerFlavor::Ollama);
-        CHECK(!b.contains("chat_template_kwargs"),
+        CHECK(!b.contains("chat_template_kwargs") && !b.contains("reasoning_effort"),
               "Ollama: on sends nothing (its default is thinking on)");
     }
     std::cout << "[OK] effort \"on\": llama.cpp enable_thinking, Default elsewhere\n";
+    return true;
+}
+
+// Servers name the reasoning field differently, both in the stream and on the
+// assistant messages sent back.
+static bool test_openai_reasoning_fields() {
+    CHECK(openai_reasoning_delta({{"reasoning_content", "a"}}) == "a",
+          "llama.cpp / LM Studio / older vLLM field");
+    CHECK(openai_reasoning_delta({{"reasoning", "b"}}) == "b",
+          "Ollama / current vLLM field");
+    CHECK(openai_reasoning_delta({{"reasoning_content", "a"}, {"reasoning", "a"}}) == "a",
+          "a server sending both is not counted twice");
+    CHECK(openai_reasoning_delta({{"reasoning_content", nullptr}, {"reasoning", "b"}}) == "b",
+          "a null field falls through");
+    CHECK(openai_reasoning_delta({{"content", "x"}, {"reasoning", json::object()}}).empty(),
+          "a non-string field is ignored");
+
+    const std::pair<ServerFlavor, const char*> fields[] = {
+        {ServerFlavor::LlamaCpp, "reasoning_content"},
+        {ServerFlavor::VLLM, "reasoning"},
+        {ServerFlavor::Ollama, "reasoning"},
+        {ServerFlavor::LMStudio, ""}, {ServerFlavor::Generic, ""},
+        {ServerFlavor::OpenRouter, ""},
+    };
+    LLMRequest r = base_request("qwen3");
+    r.messages = {
+        json{{"role", "user"}, {"content", "one"}},
+        json{{"role", "assistant"}, {"content", json::array({
+            json{{"type", kReasoningTextBlock}, {"text", "THOUGHT"}},
+            json{{"type", "text"}, {"text", "answer"}}})}},
+        json{{"role", "user"}, {"content", "two"}}};
+    for (const auto& [flavor, field] : fields) {
+        const std::string f = field;
+        CHECK(openai_reasoning_field(flavor, "qwen3") == f, "field for " + f);
+        const std::string wire = build_openai_body(r, flavor)["messages"].dump();
+        CHECK((wire.find("THOUGHT") != std::string::npos) == !f.empty(),
+              "reasoning is on the wire only for a replaying flavor");
+        if (!f.empty())
+            CHECK(wire.find("\"" + f + "\":\"THOUGHT\"") != std::string::npos,
+                  "reasoning goes into " + f);
+    }
+    CHECK(openai_reasoning_field(ServerFlavor::Ollama, "hf.co/x/Nemotron-3-Nano:30b").empty(),
+          "Ollama + Nemotron: not replayed");
+    CHECK(!openai_reasoning_field(ServerFlavor::VLLM, "nvidia/Nemotron-3-Nano").empty(),
+          "the Nemotron exception is Ollama-only");
+    std::cout << "[OK] openai body: reasoning field per server, read and sent\n";
     return true;
 }
 
@@ -892,6 +939,7 @@ int main() {
     ok = test_openai_body_flavor_effort() && ok;
     ok = test_llamacpp_server_effort_levels() && ok;
     ok = test_openai_local_server_liveness() && ok;
+    ok = test_openai_reasoning_fields() && ok;
     ok = test_openai_usage_cached_tokens() && ok;
     ok = test_error_classification() && ok;
     ok = test_retry_backoff_and_parse() && ok;

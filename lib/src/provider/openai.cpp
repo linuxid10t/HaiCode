@@ -78,7 +78,7 @@ bool is_empty_plain_assistant(const nlohmann::json& m) {
 }
 
 void enforce_alternation(std::vector<nlohmann::json>& out, size_t first,
-                         bool replay_reasoning) {
+                         const std::string& reasoning_field) {
     std::vector<nlohmann::json> fixed(out.begin(), out.begin() + first);
     fixed.reserve(out.size() + 2);
     std::string last;  // role of the last counted message ("" = none yet)
@@ -101,8 +101,8 @@ void enforce_alternation(std::vector<nlohmann::json>& out, size_t first,
                 if (role == "user") {
                     fixed.push_back({{"role", "assistant"},
                                      {"content", kAlternationAssistantStub}});
-                    if (replay_reasoning)
-                        fixed.back()["reasoning_content"] = kAlternationStubReasoning;
+                    if (!reasoning_field.empty())
+                        fixed.back()[reasoning_field] = kAlternationStubReasoning;
                 } else
                     fixed.push_back({{"role", "user"},
                                      {"content", kAlternationUserStub}});
@@ -132,7 +132,7 @@ std::vector<nlohmann::json> translate_messages(
     const std::string& system,
                    const std::string& system_dynamic,
                    const std::vector<nlohmann::json>& src,
-                   bool replay_reasoning)
+                   const std::string& reasoning_field)
 {
     std::vector<nlohmann::json> out;
 
@@ -195,8 +195,8 @@ std::vector<nlohmann::json> translate_messages(
                 // must alternate" failure. An empty string is universally safe.
                 asst["content"] = text_acc.empty() ? nlohmann::json(std::string(""))
                                                     : nlohmann::json(text_acc);
-                if (!reasoning_acc.empty())
-                    asst["reasoning_content"] = reasoning_acc;
+                if (!reasoning_acc.empty() && !reasoning_field.empty())
+                    asst[reasoning_field] = reasoning_acc;
                 if (!tc_arr.empty())
                     asst["tool_calls"] = tc_arr;
                 out.push_back(asst);
@@ -356,7 +356,7 @@ std::vector<nlohmann::json> translate_messages(
         if (!absorbed)
             out.push_back({ {"role", "user"}, {"content", system_dynamic} });
     }
-    enforce_alternation(out, first, replay_reasoning);
+    enforce_alternation(out, first, reasoning_field);
     return out;
 }
 
@@ -595,11 +595,8 @@ public:
         return "openai";
     }
 
-    // llama-server passes `reasoning_content` on assistant messages to the
-    // chat template. The other flavors disagree on the field (or, on hosted
-    // APIs, reject it), so they keep getting the text only.
-    bool replays_reasoning_text() const override {
-        return flavor_ == ServerFlavor::LlamaCpp;
+    bool replays_reasoning_text(const std::string& model_id) const override {
+        return !openai_reasoning_field(flavor_, model_id).empty();
     }
 
     void stream(const LLMRequest& request, StreamCallbacks callbacks,
@@ -723,13 +720,10 @@ public:
                     }
 
                     // Reasoning delta (o-series models). Streamed separately
-                    // from content; OpenAI-compatible endpoints use the same
-                    // field name when reasoning_effort is set.
-                    if (delta.contains("reasoning_content") && delta["reasoning_content"].is_string()) {
-                        std::string text = delta["reasoning_content"].get<std::string>();
-                        if (!text.empty() && callbacks.on_reasoning_delta)
-                            callbacks.on_reasoning_delta(text);
-                    }
+                    // from content; the field name depends on the server.
+                    if (std::string text = openai_reasoning_delta(delta);
+                            !text.empty() && callbacks.on_reasoning_delta)
+                        callbacks.on_reasoning_delta(text);
 
                     // Tool call deltas
                     if (delta.contains("tool_calls") && delta["tool_calls"].is_array()) {

@@ -685,7 +685,7 @@ std::vector<nlohmann::json> ContextBuilder::assemble_messages(
                     }
                 }
                 // Plain reasoning text, for providers whose chat template
-                // renders it (llama.cpp). Every row, like the items above.
+                // renders it (llama.cpp, vLLM, Ollama). Every row, like the items above.
                 if (replay_reasoning_text) {
                     std::string reasoning = data.contains("reasoning")
                             && data["reasoning"].is_string()
@@ -2652,7 +2652,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         shape.accepts_images = primary_supports_vision;
         if (provider->replays_reasoning_items())
             shape.replay_reasoning_model = model_id;
-        shape.replay_reasoning_text = provider->replays_reasoning_text();
+        shape.replay_reasoning_text = provider->replays_reasoning_text(model_id);
         shape.status = step_status;
         if (mj_now.is_object()) {
             for (const char* key : {"max_tokens", "temperature", "top_p",
