@@ -46,10 +46,16 @@ nlohmann::json build_openai_body(const LLMRequest& request, ServerFlavor flavor)
         // it; enable_thinking:false switches those builds (and templates
         // that only know that flag, like Qwen3) off instead.
         const std::string effort = llamacpp_map_effort(request.model_id,
-                                                       request.reasoning_effort);
+                                                       request.reasoning_effort,
+                                                       request.server_effort_reported,
+                                                       request.server_effort_levels);
         if (effort == "none") {
             body["reasoning_effort"] = effort;
             body["chat_template_kwargs"] = {{"enable_thinking", false}};
+        } else if (effort == "on") {
+            // Thinking on, no level: for a template whose only control is
+            // the switch this is the whole setting.
+            body["chat_template_kwargs"] = {{"enable_thinking", true}};
         } else if (!effort.empty()) {
             body["reasoning_effort"] = effort;
             body["chat_template_kwargs"] = {{"reasoning_effort", effort}};

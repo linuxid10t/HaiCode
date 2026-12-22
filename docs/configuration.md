@@ -84,6 +84,41 @@ setup. It also gives the server more time to start answering, because a
 local server can take minutes to read a long conversation before it sends
 anything.
 
+**What llama.cpp discovery covers.** For a provider of type llama.cpp,
+HaiCode reads the server's own description of itself (its `GET /props`
+endpoint, which needs no API key) and acts on three things it finds there:
+
+- *Vision.* A server started with `--mmproj` reports that it accepts
+  images. HaiCode then offers the screenshot tool and accepts image
+  attachments for that model, even though a locally-run model is not in
+  HaiCode's built-in tables. A server *without* a projector reports no
+  vision, and that answer wins over the catalog — the server describes this
+  instance, the catalog only the model family.
+- *Effort levels.* Newer `llama-server` builds report which reasoning
+  effort levels the model's chat template actually distinguishes, and the
+  effort menu shows only those. A model whose only control is a thinking
+  on/off switch (Qwen3-style templates) offers exactly three settings:
+  *Default*, *Off*, and *On*. A model whose template has neither keeps
+  *Default* and *Off*. Nothing is greyed out — what you see is what the
+  model honors. A saved setting that the current model doesn't offer moves
+  to the nearest one it does (down to the next lower level, or up to the
+  lowest level when nothing lower exists); it never silently becomes
+  *Default*. On the wire a level the model doesn't list likewise steps down
+  or is left to the model's default — HaiCode never raises the effort you
+  asked for. Older builds don't report this; for those the effort menu shows
+  the full set and HaiCode falls back to its per-model heuristics.
+- *Tool calling.* Recorded for the session; a model whose template cannot
+  call tools is identified rather than silently producing prose.
+
+A server that isn't running yet, or is still loading its model, is retried on
+a widening interval (starting at a few seconds, at most once a minute), so
+starting `llama-server` after HaiCode works. Once a server answers, its
+answer is kept until HaiCode restarts.
+
+Anything you enter in the Model Database still wins over discovery, in both
+directions — a model marked as having no vision there stays text-only even
+on a server that reports vision.
+
 **Environment variables.** If you name a provider `anthropic` or `openai` and
 leave its key empty, HaiCode uses the `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`
 environment variable instead.

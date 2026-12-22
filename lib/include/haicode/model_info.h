@@ -54,6 +54,16 @@ int get_context_window(const std::string& provider_id,
 bool model_supports_vision(const std::string& model_id,
                            const std::map<std::string, bool>& config_overrides);
 
+// Same, plus live discovery from the server the model is served on. Tier
+// order mirrors get_context_window: user entry → built-in prefix → provider
+// report (a llama.cpp server that says vision:false wins over the catalog —
+// it knows whether it was started with --mmproj) → models.dev → false. A
+// provider that reports "unknown" (-1) falls through untouched, so a null
+// provider behaves exactly like the two-argument form.
+bool model_supports_vision(const std::string& model_id,
+                           const std::map<std::string, bool>& config_overrides,
+                           const Provider* provider);
+
 // Hard per-response output cap for a model (0 = no known cap): prefix
 // database of `overrides` + the built-in output-cap table. Used to clamp an
 // explicit max_tokens override so it cannot exceed what the API accepts.

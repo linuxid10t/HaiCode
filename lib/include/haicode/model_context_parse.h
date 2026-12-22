@@ -1,5 +1,7 @@
 #pragma once
 #include <nlohmann/json.hpp>
+#include <string>
+#include <vector>
 
 namespace haicode {
 
@@ -24,6 +26,31 @@ int parse_ollama_show(const nlohmann::json& j);
 
 // Parse llama.cpp's /props response: default_generation_settings.n_ctx.
 int parse_llamacpp_props(const nlohmann::json& j);
+
+// The subset of llama.cpp's GET /props HaiCode acts on. `vision` and
+// `supports_tools` are tri-state (-1 unknown) so a server that omits a field
+// never reads as a false "no". `effort_levels_reported` distinguishes a build
+// that predates chat_template_caps.reasoning_effort_levels (fall back to the
+// model-id heuristics) from a template that honors no effort level at all
+// (send none).
+struct LlamaCppProps {
+    int n_ctx = 0;
+    int vision = -1;
+    int supports_tools = -1;
+    // The template implements the enable_thinking switch (Qwen3-style
+    // on/off reasoning). Detected from the template text because /props
+    // exposes no such cap; -1 when no template was served.
+    int supports_thinking = -1;
+    bool effort_levels_reported = false;
+    std::vector<std::string> effort_levels;
+    std::string model_alias;
+    std::string build_info;
+};
+
+// Pure parser for the /props body. Never throws; malformed or missing keys
+// leave their defaults. `effort_levels` keeps the server's order and drops
+// anything outside the known UI levels.
+LlamaCppProps parse_llamacpp_props_full(const nlohmann::json& j);
 
 // Parse LM Studio's native /api/v0/models or /api/v1/models response.
 // Returns the loaded `contextLength` of the model matching `model_id`,

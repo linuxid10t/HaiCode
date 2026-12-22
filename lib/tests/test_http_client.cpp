@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <nlohmann/json.hpp>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <cstring>
@@ -1063,6 +1064,194 @@ static bool test_llamacpp_progress_chunks_ignored() {
     return true;
 }
 
+// A /props server that answers a scripted sequence of responses (one per
+// connection, last one repeats) and records every request line it saw.
+class PropsServer {
+public:
+    PropsServer(std::vector<std::pair<long, std::string>> script, int delay_ms = 0)
+        : script_(std::move(script)), delay_ms_(delay_ms) {
+        port_ = bind_ephemeral(fd_);
+        th_ = std::thread([this] { run(); });
+    }
+    ~PropsServer() { stop(); }
+    int port() const { return port_; }
+    // Request lines ("GET /props HTTP/1.1"), one per hit.
+    std::vector<std::string> hits() {
+        std::lock_guard<std::mutex> l(mu_);
+        return hits_;
+    }
+    void stop() {
+        if (fd_ >= 0) { shutdown(fd_, SHUT_RDWR); close(fd_); fd_ = -1; }
+        if (th_.joinable()) th_.join();
+    }
+private:
+    void run() {
+        while (fd_ >= 0) {
+            int c = accept_bounded(fd_, 1500);
+            if (c < 0) { if (fd_ < 0) return; continue; }
+            timeval tv{2, 0};
+            setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+            char buf[4097];
+            std::string req;
+            while (req.find("\r\n\r\n") == std::string::npos) {
+                ssize_t n = recv(c, buf, sizeof(buf) - 1, 0);
+                if (n <= 0) break;
+                buf[n] = '\0';
+                req += buf;
+            }
+            {
+                std::lock_guard<std::mutex> l(mu_);
+                hits_.push_back(req.substr(0, req.find("\r\n")));
+                size_t i = std::min(hits_.size() - 1, script_.size() - 1);
+                auto [code, body] = script_[i];
+                // Hold the reply so concurrent callers overlap inside the
+                // in-flight window (single-flight test).
+                if (delay_ms_ > 0)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms_));
+                std::string hdr = "HTTP/1.1 " + std::to_string(code)
+                    + (code == 200 ? " OK" : " Err")
+                    + "\r\nContent-Type: application/json\r\nContent-Length: "
+                    + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n";
+                (void)!write(c, hdr.data(), hdr.size());
+                (void)!write(c, body.data(), body.size());
+            }
+            close(c);
+        }
+    }
+    int fd_ = -1;
+    int port_ = -1;
+    int delay_ms_ = 0;
+    std::vector<std::pair<long, std::string>> script_;
+    std::thread th_;
+    std::mutex mu_;
+    std::vector<std::string> hits_;
+};
+
+static const char* kPropsVisionModel = R"({
+  "default_generation_settings": {"n_ctx": 65536},
+  "total_slots": 4,
+  "model_alias": "unsloth/Qwen3.6-35B-A3B-GGUF",
+  "modalities": {"vision": true, "video": false, "audio": false},
+  "chat_template_caps": {
+    "supports_tools": true, "supports_tool_calls": true,
+    "supports_parallel_tool_calls": false,
+    "reasoning_effort_levels": ["low", "high"]
+  },
+  "build_info": "b8681-Debian"
+})";
+
+static bool test_llamacpp_props_discovery() {
+    PropsServer srv({{200, kPropsVisionModel}});
+    CHECK(srv.port() > 0, "ephemeral bind failed");
+    const std::string base = "http://127.0.0.1:" + std::to_string(srv.port()) + "/v1";
+
+    auto prov = haicode::make_openai_compat_provider("", base, "llamacpp", "llamacpp");
+    CHECK(prov != nullptr, "llamacpp provider constructed");
+
+    // Before any fetch: unknown, and peek never touches the network.
+    haicode::ModelCapabilities p0 = prov->peek_model_capabilities("my-vlm");
+    CHECK(p0.vision == -1 && p0.supports_tools == -1 && !p0.effort_levels_reported,
+          "peek before discovery is unknown");
+    CHECK(prov->peek_model_context("my-vlm") == 0, "no context before discovery");
+    CHECK(srv.hits().empty(), "peek made no request");
+
+    haicode::ModelCapabilities c = prov->get_model_capabilities("my-vlm");
+    CHECK(c.vision == 1, "vision discovered");
+    CHECK(c.supports_tools == 1, "tools discovered");
+    CHECK(c.effort_levels_reported, "effort levels reported");
+    CHECK(c.effort_levels == std::vector<std::string>({"low", "high"}), "effort levels");
+    CHECK(srv.hits().size() == 1, "one GET for the first discovery");
+    CHECK(srv.hits()[0].rfind("GET /props ", 0) == 0,
+          "/v1 stripped: request hit the server root /props, got: " + srv.hits()[0]);
+
+    // A second get, a peek, and the context path all read the cache.
+    (void)prov->get_model_capabilities("my-vlm");
+    CHECK(srv.hits().size() == 1, "success is cached for the provider's lifetime");
+    haicode::ModelCapabilities pk = prov->peek_model_capabilities("my-vlm");
+    CHECK(pk.vision == 1 && pk.effort_levels_reported, "peek returns the cached report");
+    CHECK(prov->get_model_context("my-vlm") == 65536,
+          "context path reads n_ctx from the shared /props fetch");
+    CHECK(srv.hits().size() == 1, "context path made no extra request");
+    CHECK(prov->peek_model_context("my-vlm") == 65536, "context cache kept in step");
+    std::cout << "[OK] llama.cpp /props: discovery, /v1 stripping, one GET\n";
+
+    // Other flavors never report capabilities and never fetch /props.
+    PropsServer untouched({{200, kPropsVisionModel}});
+    const std::string obase = "http://127.0.0.1:" + std::to_string(untouched.port()) + "/v1";
+    auto ollama = haicode::make_openai_compat_provider("", obase, "ollama", "ollama");
+    haicode::ModelCapabilities o = ollama->get_model_capabilities("x");
+    CHECK(o.vision == -1 && !o.effort_levels_reported, "non-llamacpp stays unknown");
+    CHECK(untouched.hits().empty(), "non-llamacpp never GETs /props");
+    std::cout << "[OK] llama.cpp /props: other flavors untouched\n";
+    return true;
+}
+
+static bool test_llamacpp_props_failure_backoff_and_recovery() {
+    // 503 (still loading) → 503 → 200. A server that comes up after HaiCode
+    // must be picked up; one that stays down must not be hammered.
+    PropsServer srv({{503, R"({"error":"Loading model"})"},
+                     {503, R"({"error":"Loading model"})"},
+                     {200, kPropsVisionModel}});
+    CHECK(srv.port() > 0, "ephemeral bind failed");
+    const std::string base = "http://127.0.0.1:" + std::to_string(srv.port());
+
+    auto prov = haicode::make_openai_compat_provider("", base, "llamacpp", "llamacpp");
+    haicode::ModelCapabilities c = prov->get_model_capabilities("m");
+    CHECK(c.vision == -1 && !c.effort_levels_reported, "failure reads as unknown");
+    CHECK(prov->get_model_context("m") == 0, "failure leaves context unknown");
+    CHECK(srv.hits().size() == 1, "first probe made");
+
+    // Within the backoff window (2 s initially): no further request.
+    for (int i = 0; i < 5; ++i) (void)prov->get_model_capabilities("m");
+    CHECK(srv.hits().size() == 1, "backoff window: repeated calls make no request");
+    // The context path shares the same gate.
+    CHECK(prov->get_model_context("m") == 0, "context path still unknown in window");
+    CHECK(srv.hits().size() == 1, "context path respects the backoff window too");
+
+    // Past the window the probe runs again. Wait > initial 2 s backoff.
+    std::this_thread::sleep_for(std::chrono::milliseconds(2600));
+    (void)prov->get_model_capabilities("m");
+    CHECK(srv.hits().size() == 2, "past the window a retry happens");
+    // Still 503 → unknown, and the next wait doubled (4 s).
+    c = prov->peek_model_capabilities("m");
+    CHECK(c.vision == -1, "second failure still unknown");
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(4200));
+    c = prov->get_model_capabilities("m");
+    CHECK(srv.hits().size() == 3, "third probe after the doubled window");
+    CHECK(c.vision == 1 && c.effort_levels_reported, "recovered server discovered");
+    CHECK(prov->peek_model_context("m") == 65536, "context discovered on recovery");
+    // Now cached: no more requests ever.
+    (void)prov->get_model_capabilities("m");
+    (void)prov->get_model_context("m");
+    CHECK(srv.hits().size() == 3, "success is then cached for good");
+
+    // Single-flight: while a probe is in flight, a concurrent caller on the
+    // same model does not start a second one. A fresh provider + a server
+    // that accepts but delays its reply makes the in-flight window visible.
+    PropsServer slow({{200, kPropsVisionModel}}, /*delay_ms=*/400);
+    const std::string sbase = "http://127.0.0.1:" + std::to_string(slow.port());
+    auto sp = haicode::make_openai_compat_provider("", sbase, "llamacpp", "llamacpp");
+    std::atomic<int> started{0};
+    std::atomic<int> unknown_seen{0};
+    std::vector<std::thread> callers;
+    for (int i = 0; i < 6; ++i) {
+        callers.emplace_back([&] {
+            haicode::ModelCapabilities r = sp->get_model_capabilities("m");
+            if (r.vision == -1) unknown_seen++;
+        });
+    }
+    for (auto& t : callers) t.join();
+    CHECK(slow.hits().size() == 1,
+          "single-flight: 6 concurrent callers → exactly one GET, got "
+              + std::to_string(slow.hits().size()));
+    (void)started;
+    CHECK(sp->peek_model_capabilities("m").vision == 1,
+          "the one in-flight probe's result is what everyone reads afterwards");
+    std::cout << "[OK] llama.cpp /props: failure backoff, recovery, single-flight\n";
+    return true;
+}
+
 int main() {
     std::cout.setf(std::ios::unitbuf);
     // Servers here write after the client deliberately aborts (body cap,
@@ -1091,6 +1280,8 @@ int main() {
     ok &= test_retry_after_captured();
     ok &= test_stall_timeout_configurable();
     ok &= test_llamacpp_progress_chunks_ignored();
+    ok &= test_llamacpp_props_discovery();
+    ok &= test_llamacpp_props_failure_backoff_and_recovery();
     std::cout << (ok ? "\nAll http client tests passed!\n"
                      : "\nSome tests FAILED.\n");
     return ok ? 0 : 1;

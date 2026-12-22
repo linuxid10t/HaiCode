@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <cstdint>
+#include <vector>
 
 namespace haicode {
 
@@ -41,10 +42,13 @@ struct AnthropicModelCaps {
 // tables. Unknown ids fail closed: no effort param, no thinking param.
 AnthropicModelCaps anthropic_model_caps(const std::string& model_id);
 
-// Maps a UI effort setting ("off"/"minimal"/"low"/"medium"/"high"/"xhigh"/
-// "max") to the value actually sent in output_config.effort for this model,
-// or "" when the param must be omitted (model without effort support, or
-// empty/default UI setting). "off" is not a valid API value: where the model
+// Maps a UI effort setting ("off"/"on"/"minimal"/"low"/"medium"/"high"/
+// "xhigh"/"max") to the value actually sent in output_config.effort for
+// this model, or "" when the param must be omitted (model without effort
+// support, or empty/default UI setting). "on" is a llama.cpp-oriented
+// setting (a template whose only control is a thinking switch); Anthropic
+// thinks by default, so "on" is treated as Default and omitted here.
+// "off" is not a valid API value: where the model
 // can disable thinking (see anthropic_thinking_type) it omits effort — the
 // model default (high) is within what a disabled/between_tools config
 // accepts — and otherwise maps to "low", the lowest valid effort.
@@ -69,7 +73,9 @@ bool openai_is_reasoning_model(const std::string& model_id);
 // Maps a UI effort setting to a chat-completions reasoning_effort value,
 // or "" when it must be omitted. "off" is not a valid wire value: for
 // gpt-5* it maps to "none" (documented default); o-series has no "none",
-// so it is omitted there.
+// so it is omitted there. "on" (a llama.cpp-oriented setting) is treated as
+// Default: OpenAI reasoning models think unless told otherwise, so it is
+// omitted.
 std::string openai_map_effort(const std::string& model_id,
                               const std::string& ui_effort);
 
@@ -78,14 +84,33 @@ std::string openai_map_effort(const std::string& model_id,
 // server turns "none" into enable_thinking=false and hands any other value
 // verbatim to the model's jinja chat template, which decides what it means:
 // DeepSeek V4 has a dedicated "max" mode, gpt-oss prints it as free text,
-// some templates raise on values they don't list. So "off" → "none", every
-// other level passes through unchanged, except for templates known to
-// reject or not be trained on it: Mistral Small 4 (none/high only — every
-// level → "high"), Tencent Hy3 (low/high only — minimal/low → "low", the
-// rest → "high"), and gpt-oss (low/medium/high — minimal → "low",
-// xhigh/max → "high"). A level an unlisted template rejects comes back as
-// the server's error naming the values it accepts.
+// some templates raise on values they don't list.
+//
+// Two sources decide which levels a template honors:
+//   - `server_reported` + `server_levels` (chat_template_caps.reasoning_
+//     effort_levels, newer builds): the template was actually rendered with
+//     each candidate and these are the ones it distinguishes, lowest first.
+//     An exact match is kept; anything else steps DOWN to the highest listed
+//     level below the request, and when none exists the override is omitted
+//     so the template default applies. It never steps up: a user asking for
+//     "minimal" on a max-only template gets the template's default, not max.
+//     "off" is still "none". An explicitly empty list omits every level.
+//   - otherwise (older build, or not yet fetched): the model-id heuristics
+//     below. "off" → "none", every other level passes through unchanged,
+//     except for templates known to reject or not be trained on it:
+//     Mistral Small 4 (none/high only — every level → "high"), Tencent Hy3
+//     (low/high only — minimal/low → "low", the rest → "high"), and gpt-oss
+//     (low/medium/high — minimal → "low", xhigh/max → "high"). A level an
+//     unlisted template rejects comes back as the server's error naming the
+//     values it accepts.
+//
+// "on" means "thinking enabled, no level": for a template whose only control
+// is the enable_thinking switch (Qwen3-style) that is the whole setting, so
+// it is sent as chat_template_kwargs:{enable_thinking:true} with no
+// reasoning_effort. It is accepted regardless of what the server reported.
 std::string llamacpp_map_effort(const std::string& model_id,
-                                const std::string& ui_effort);
+                                const std::string& ui_effort,
+                                bool server_reported = false,
+                                const std::vector<std::string>& server_levels = {});
 
 } // namespace haicode

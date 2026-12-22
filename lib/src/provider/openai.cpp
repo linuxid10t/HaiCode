@@ -3,7 +3,10 @@
 #include <haicode/model_context_parse.h>
 #include <haicode/openai_params.h>
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <optional>
 #include <set>
 #include <mutex>
 #include <cstdio>
@@ -395,17 +398,75 @@ int parse_ollama_show(const nlohmann::json& j) {
 
 // Parse llama.cpp's /props response: default_generation_settings.n_ctx.
 int parse_llamacpp_props(const nlohmann::json& j) {
-    if (!j.is_object()) return 0;
-    auto it = j.find("default_generation_settings");
-    if (it == j.end() || !it->is_object()) return 0;
-    auto cit = it->find("n_ctx");
-    if (cit == it->end()) return 0;
-    if (cit->is_number_integer()) return cit->get<int>();
-    if (cit->is_number_unsigned()) return static_cast<int>(cit->get<uint64_t>());
-    if (cit->is_string()) {
-        try { return std::stoi(cit->get<std::string>()); } catch (...) {}
+    return parse_llamacpp_props_full(j).n_ctx;
+}
+
+namespace {
+
+// A /props boolean as tri-state: 1/0 for a real bool, -1 for anything else.
+int props_bool(const nlohmann::json& parent, const char* key) {
+    if (!parent.is_object()) return -1;
+    auto it = parent.find(key);
+    if (it == parent.end() || !it->is_boolean()) return -1;
+    return it->get<bool>() ? 1 : 0;
+}
+
+bool is_known_effort_level(const std::string& s) {
+    return s == "minimal" || s == "low" || s == "medium"
+        || s == "high"    || s == "xhigh" || s == "max";
+}
+
+} // namespace
+
+LlamaCppProps parse_llamacpp_props_full(const nlohmann::json& j) {
+    LlamaCppProps p;
+    if (!j.is_object()) return p;
+
+    if (auto it = j.find("default_generation_settings");
+            it != j.end() && it->is_object()) {
+        auto cit = it->find("n_ctx");
+        if (cit != it->end()) {
+            if (cit->is_number_integer())
+                p.n_ctx = cit->get<int>();
+            else if (cit->is_number_unsigned())
+                p.n_ctx = static_cast<int>(cit->get<uint64_t>());
+            else if (cit->is_string()) {
+                try { p.n_ctx = std::stoi(cit->get<std::string>()); } catch (...) {}
+            }
+        }
     }
-    return 0;
+
+    if (auto it = j.find("modalities"); it != j.end() && it->is_object())
+        p.vision = props_bool(*it, "vision");
+
+    if (auto it = j.find("chat_template_caps"); it != j.end() && it->is_object()) {
+        p.supports_tools = props_bool(*it, "supports_tools");
+        auto lit = it->find("reasoning_effort_levels");
+        if (lit != it->end() && lit->is_array()) {
+            p.effort_levels_reported = true;
+            for (const auto& lvl : *lit) {
+                if (lvl.is_string()) {
+                    std::string s = lvl.get<std::string>();
+                    if (is_known_effort_level(s)) p.effort_levels.push_back(s);
+                }
+            }
+        }
+    }
+
+    if (auto it = j.find("chat_template"); it != j.end() && it->is_string()) {
+        // /props has no "supports thinking" cap, but a template that honors
+        // the switch has to read `enable_thinking` to branch on it — the
+        // same signal upstream's template probe keys on.
+        p.supports_thinking =
+            it->get<std::string>().find("enable_thinking") != std::string::npos ? 1 : 0;
+    }
+
+    if (auto it = j.find("model_alias"); it != j.end() && it->is_string())
+        p.model_alias = it->get<std::string>();
+    if (auto it = j.find("build_info"); it != j.end() && it->is_string())
+        p.build_info = it->get<std::string>();
+
+    return p;
 }
 
 // Parse LM Studio's native /api/v1/models response.
@@ -766,7 +827,7 @@ public:
         if (flavor_ == ServerFlavor::Ollama) {
             ctx = fetch_ollama_context(model_id);
         } else if (flavor_ == ServerFlavor::LlamaCpp) {
-            ctx = fetch_llamacpp_context();
+            ctx = fetch_llamacpp_props(model_id).n_ctx;
         } else if (flavor_ == ServerFlavor::LMStudio) {
             ctx = fetch_lmstudio_context(model_id);
         }
@@ -781,6 +842,33 @@ public:
         std::lock_guard<std::mutex> lock(context_cache_mu_);
         auto cached = context_cache_.find(model_id);
         return cached != context_cache_.end() ? cached->second : 0;
+    }
+
+    // Only LlamaCpp reports capabilities; every other flavor keeps the
+    // base "unknown" so callers fall back to their static tables.
+    ModelCapabilities get_model_capabilities(const std::string& model_id) const override {
+        if (flavor_ != ServerFlavor::LlamaCpp) return {};
+        LlamaCppProps p = fetch_llamacpp_props(model_id);
+        ModelCapabilities c;
+        c.vision = p.vision;
+        c.supports_tools = p.supports_tools;
+        c.supports_thinking = p.supports_thinking;
+        c.effort_levels_reported = p.effort_levels_reported;
+        c.effort_levels = p.effort_levels;
+        return c;
+    }
+
+    ModelCapabilities peek_model_capabilities(const std::string& model_id) const override {
+        ModelCapabilities c;
+        if (flavor_ != ServerFlavor::LlamaCpp) return c;
+        auto p = cached_llamacpp_props(model_id);
+        if (!p) return c;
+        c.vision = p->vision;
+        c.supports_tools = p->supports_tools;
+        c.supports_thinking = p->supports_thinking;
+        c.effort_levels_reported = p->effort_levels_reported;
+        c.effort_levels = p->effort_levels;
+        return c;
     }
 
     std::vector<std::string> list_models(std::string& error) override {
@@ -869,8 +957,40 @@ public:
         return 0;
     }
 
-    int fetch_llamacpp_context() const {
-        // llama-server exposes context size via /props at the server root.
+    // Cached /props for a model, or nullopt when no successful fetch is on
+    // record. Pure cache read — the peek paths and the UI use this so they
+    // never touch the network.
+    std::optional<LlamaCppProps> cached_llamacpp_props(const std::string& model_id) const {
+        std::lock_guard<std::mutex> lock(context_cache_mu_);
+        auto it = props_cache_.find(model_id);
+        if (it == props_cache_.end()) return std::nullopt;
+        return it->second;
+    }
+
+    // GET /props, at most once per backoff window per model. A success is
+    // cached for the provider's lifetime (a server's template and
+    // modalities only change with a restart, which also changes its model
+    // list). A failure — server not up yet, 503 while loading, bad body —
+    // is NOT: it records a retry-after stamp so a server that starts after
+    // HaiCode is picked up on the next call past the window, instead of
+    // being permanently unknown or being re-hit on every step. At most one
+    // probe is ever in flight per model; concurrent callers during that
+    // probe see "not yet known" rather than stacking requests.
+    LlamaCppProps fetch_llamacpp_props(const std::string& model_id) const {
+        using clock = std::chrono::steady_clock;
+
+        {
+            std::lock_guard<std::mutex> lock(context_cache_mu_);
+            auto it = props_cache_.find(model_id);
+            if (it != props_cache_.end()) return it->second;
+            if (props_inflight_.count(model_id)) return {};
+            auto rit = props_retry_after_.find(model_id);
+            if (rit != props_retry_after_.end() && clock::now() < rit->second)
+                return {};
+            props_inflight_.insert(model_id);
+        }
+
+        // llama-server exposes its properties at the server root.
         std::string root = base_url_;
         if (root.size() >= 3 && root.compare(root.size() - 3, 3, "/v1") == 0)
             root = root.substr(0, root.size() - 3);
@@ -878,12 +998,36 @@ public:
         std::map<std::string, std::string> headers = {{"accept", "application/json"}};
         long code = 0;
         std::string resp = http_.get(url, headers, 30, &code);
-        if (code != 200 || resp.empty()) return 0;
-        try {
-            auto j = nlohmann::json::parse(resp, nullptr, false);
-            if (!j.is_discarded()) return parse_llamacpp_props(j);
-        } catch (...) {}
-        return 0;
+        bool ok = false;
+        LlamaCppProps parsed;
+        if (code == 200 && !resp.empty()) {
+            try {
+                auto j = nlohmann::json::parse(resp, nullptr, false);
+                if (!j.is_discarded()) {
+                    parsed = parse_llamacpp_props_full(j);
+                    ok = true;
+                }
+            } catch (...) {}
+        }
+
+        std::lock_guard<std::mutex> lock(context_cache_mu_);
+        props_inflight_.erase(model_id);
+        if (ok) {
+            props_retry_after_.erase(model_id);
+            props_cache_[model_id] = parsed;
+            // Keep the context-window cache in step so the meter's peek
+            // fast path sees the same value the caps fetch discovered.
+            if (parsed.n_ctx > 0) context_cache_[model_id] = parsed.n_ctx;
+            return parsed;
+        }
+        // Failure: double the previous wait, capped, so a flapping server is
+        // probed at most once a minute while a starting one is re-checked soon.
+        auto dit = props_retry_delay_.find(model_id);
+        std::chrono::steady_clock::duration wait = dit != props_retry_delay_.end()
+            ? std::min(dit->second * 2, kPropsRetryMax) : kPropsRetryInitial;
+        props_retry_delay_[model_id] = wait;
+        props_retry_after_[model_id] = clock::now() + wait;
+        return {};
     }
 
     int fetch_lmstudio_context(const std::string& model_id) const {
@@ -925,6 +1069,17 @@ private:
     // context), so the map is mutex-guarded.
     mutable std::mutex context_cache_mu_;
     mutable std::map<std::string, int> context_cache_;
+    // llama.cpp /props discovery (guarded by context_cache_mu_): successful
+    // fetches by model id; a retry-after stamp per model after a failure;
+    // and the set of models with a probe in flight (single-flight).
+    static constexpr std::chrono::steady_clock::duration kPropsRetryInitial =
+        std::chrono::seconds(2);
+    static constexpr std::chrono::steady_clock::duration kPropsRetryMax =
+        std::chrono::seconds(60);
+    mutable std::map<std::string, LlamaCppProps> props_cache_;
+    mutable std::map<std::string, std::chrono::steady_clock::duration> props_retry_delay_;
+    mutable std::map<std::string, std::chrono::steady_clock::time_point> props_retry_after_;
+    mutable std::set<std::string> props_inflight_;
 };
 
 // ---------------------------------------------------------------------------

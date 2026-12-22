@@ -604,6 +604,145 @@ static bool test_openai_body_flavor_effort() {
     return true;
 }
 
+static bool test_llamacpp_server_effort_levels() {
+    // The server rendered the template and told us what it honors. That
+    // outranks every model-id guess, and snapping only ever goes DOWN.
+    typedef std::vector<std::string> L;
+
+    // Tencent Hy3 per upstream's own fixture: {"low", "high"}.
+    CHECK(llamacpp_map_effort("whatever", "minimal", true, L{"low", "high"}) == "",
+          "Hy3: minimal omitted (low would be a step up from the user's choice)");
+    CHECK(llamacpp_map_effort("whatever", "low", true, L{"low", "high"}) == "low",
+          "Hy3: exact low kept");
+    CHECK(llamacpp_map_effort("whatever", "medium", true, L{"low", "high"}) == "low",
+          "Hy3: medium steps DOWN to low (the heuristics raised it to high)");
+    CHECK(llamacpp_map_effort("whatever", "high", true, L{"low", "high"}) == "high",
+          "Hy3: exact high kept");
+    CHECK(llamacpp_map_effort("whatever", "xhigh", true, L{"low", "high"}) == "high",
+          "Hy3: xhigh steps down to high");
+    CHECK(llamacpp_map_effort("whatever", "max", true, L{"low", "high"}) == "high",
+          "Hy3: max steps down to high");
+
+    // DeepSeek V4: {"max"} only. Nothing sits below "minimal", so the
+    // override is omitted and the template default applies — never raised
+    // to max behind the user's back.
+    CHECK(llamacpp_map_effort("DeepSeek-V4", "minimal", true, L{"max"}) == "",
+          "max-only template: minimal omitted (never raised to max)");
+    CHECK(llamacpp_map_effort("DeepSeek-V4", "high", true, L{"max"}) == "",
+          "max-only template: high omitted");
+    CHECK(llamacpp_map_effort("DeepSeek-V4", "max", true, L{"max"}) == "max",
+          "max-only template: exact max kept");
+
+    // A single low level: everything above steps down to it; minimal, below
+    // it, is omitted rather than raised.
+    CHECK(llamacpp_map_effort("x", "xhigh", true, L{"low"}) == "low",
+          "{low}: xhigh steps down to low");
+    CHECK(llamacpp_map_effort("x", "minimal", true, L{"low"}) == "",
+          "{low}: minimal omitted (never raised)");
+
+    // Explicitly empty: the template honors no level, so none is sent.
+    CHECK(llamacpp_map_effort("x", "high", true, L{}) == "",
+          "empty list: every level omitted");
+    CHECK(llamacpp_map_effort("x", "off", true, L{}) == "none",
+          "empty list: off is still none");
+    CHECK(llamacpp_map_effort("x", "off", true, L{"low"}) == "none",
+          "off → none regardless of the list");
+
+    // A list missing the lower rungs keeps the user's exact choice when it
+    // is listed and only descends otherwise (DeepSeek V4 Flash: high, max).
+    CHECK(llamacpp_map_effort("x", "max", true, L{"high", "max"}) == "max",
+          "{high,max}: max kept");
+    CHECK(llamacpp_map_effort("x", "xhigh", true, L{"high", "max"}) == "high",
+          "{high,max}: xhigh steps down to high");
+    CHECK(llamacpp_map_effort("x", "low", true, L{"high", "max"}) == "",
+          "{high,max}: low omitted (nothing below it)");
+    CHECK(llamacpp_map_effort("x", "medium", true, L{"high", "max"}) == "",
+          "{high,max}: medium omitted");
+
+    // Unknown level names in the list are ignored, not matched.
+    CHECK(llamacpp_map_effort("x", "high", true, L{"ultra", "low"}) == "low",
+          "junk levels ignored, real one used");
+
+    // Not reported (older build / not fetched yet): the heuristics are
+    // untouched — Hy3 still maps via the id, DeepSeek still passes through.
+    CHECK(llamacpp_map_effort("tencent/Hy3-A20B", "medium") == "high",
+          "unreported: heuristics still apply (Hy3 medium → high)");
+    CHECK(llamacpp_map_effort("tencent/Hy3-A20B", "medium", false, L{"low"}) == "high",
+          "unreported ignores a stray list");
+    CHECK(llamacpp_map_effort("DeepSeek-V4", "max") == "max",
+          "unreported: DeepSeek max verbatim");
+
+    // On the wire: the request carries the server's report and the body
+    // gets the snapped value, mirrored into chat_template_kwargs as before.
+    {
+        LLMRequest r = base_request("tencent/Hy3-A20B");
+        r.reasoning_effort = "medium";
+        r.server_effort_reported = true;
+        r.server_effort_levels = {"low", "high"};
+        json b = build_openai_body(r, ServerFlavor::LlamaCpp);
+        CHECK(b["reasoning_effort"] == "low",
+              "wire: Hy3 medium reaches the server as low");
+        CHECK(b["chat_template_kwargs"]["reasoning_effort"] == "low",
+              "wire: snapped level mirrored into chat_template_kwargs");
+    }
+    {
+        LLMRequest r = base_request("DeepSeek-V4");
+        r.reasoning_effort = "minimal";
+        r.server_effort_reported = true;
+        r.server_effort_levels = {"max"};
+        json b = build_openai_body(r, ServerFlavor::LlamaCpp);
+        CHECK(!b.contains("reasoning_effort") && !b.contains("chat_template_kwargs"),
+              "wire: max-only template sends no override for minimal");
+    }
+    {
+        // Default UI setting still sends nothing even when levels are known.
+        LLMRequest r = base_request("x");
+        r.server_effort_reported = true;
+        r.server_effort_levels = {"low", "high"};
+        json b = build_openai_body(r, ServerFlavor::LlamaCpp);
+        CHECK(!b.contains("reasoning_effort"), "wire: default effort stays omitted");
+    }
+    std::cout << "[OK] llamacpp effort: server-reported levels, downward-only\n";
+
+    // "on": a template whose only control is the enable_thinking switch.
+    // Accepted regardless of the report; sent as enable_thinking:true with
+    // no reasoning_effort (there is no level to name).
+    CHECK(llamacpp_map_effort("qwen", "on", true, {}) == "on",
+          "on → on for a reported no-levels template");
+    CHECK(llamacpp_map_effort("qwen", "on", true, {"low"}) == "on",
+          "on stays on even when levels exist");
+    CHECK(llamacpp_map_effort("qwen", "on") == "on", "on stays on when unreported");
+    {
+        LLMRequest r = base_request("qwen");
+        r.reasoning_effort = "on";
+        r.server_effort_reported = true;
+        r.server_effort_levels = {};
+        json b = build_openai_body(r, ServerFlavor::LlamaCpp);
+        CHECK(!b.contains("reasoning_effort"),
+              "wire: on sends no reasoning_effort");
+        CHECK(b.contains("chat_template_kwargs")
+                  && b["chat_template_kwargs"].value("enable_thinking", false),
+              "wire: on sends chat_template_kwargs.enable_thinking:true");
+    }
+    // The other providers treat "on" as Default (they think by default).
+    CHECK(anthropic_map_effort("claude-opus-4-7", "on") == "",
+          "Anthropic: on is Default (omitted)");
+    CHECK(anthropic_thinking_type("claude-opus-4-7", "on") == "adaptive",
+          "Anthropic: on keeps adaptive thinking (the default)");
+    CHECK(openai_map_effort("gpt-5.5", "on") == "",
+          "OpenAI: on is Default (omitted)");
+    // Flavored non-llama.cpp servers: "on" is not "off", so no kwargs.
+    {
+        LLMRequest r = base_request("qwen");
+        r.reasoning_effort = "on";
+        json b = build_openai_body(r, ServerFlavor::Ollama);
+        CHECK(!b.contains("chat_template_kwargs"),
+              "Ollama: on sends nothing (its default is thinking on)");
+    }
+    std::cout << "[OK] effort \"on\": llama.cpp enable_thinking, Default elsewhere\n";
+    return true;
+}
+
 // llama.cpp prefill-progress opt-in and the per-flavor stall limit: a large
 // uncached prompt (compaction's summarizer) prefills silently for minutes on
 // a local server, and the hosted-API 60 s stall limit killed it mid-prefill.
@@ -755,6 +894,7 @@ int main() {
     ok = test_openai_effort_mapping() && ok;
     ok = test_openai_body_reasoning_model() && ok;
     ok = test_openai_body_flavor_effort() && ok;
+    ok = test_llamacpp_server_effort_levels() && ok;
     ok = test_openai_local_server_liveness() && ok;
     ok = test_openai_usage_cached_tokens() && ok;
     ok = test_error_classification() && ok;

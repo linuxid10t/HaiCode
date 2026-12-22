@@ -17,6 +17,10 @@
 #include <TabView.h>
 #include <TextControl.h>
 
+#include <atomic>
+#include <mutex>
+#include <thread>
+
 #include "ChatView.h"
 #include "Glyphs.h"
 #include "SnapshotMenu.h"
@@ -183,6 +187,12 @@ private:
     void _SetMode(haicode::SessionMode next);
     void _UpdateStatusStrip();
     void _UpdateMaxContext();
+    // Ask the server what the active model can do (llama.cpp /props: vision,
+    // tools, accepted effort levels). Runs on a tracked worker and replies
+    // via MSG_MODEL_CAPS; separate from _UpdateMaxContext because that one
+    // stops once a context override or cache hit exists.
+    void _DiscoverModelCaps();
+    void _RefreshEffortMenu();
     // Push config_.thinking_display (via the engine) into ChatView.
     void _ApplyThinkingDisplay();
     void _RefreshModeButton();
@@ -381,6 +391,15 @@ private:
     int            session_cache_write_   = 0;
     int            current_context_tokens_ = 0;
     int            max_context_           = 0;
+    // Capabilities the active server reported for the active model
+    // (MSG_MODEL_CAPS). Defaults are "unknown", so the UI behaves exactly
+    // as before discovery until a reply arrives.
+    haicode::ModelCapabilities model_caps_;
+    // Bumped on every provider/model switch; a caps reply carrying an older
+    // generation is dropped even if its ids happen to match again.
+    std::atomic<uint32>     caps_generation_{0};
+    std::thread             caps_worker_;
+    std::mutex              caps_worker_mu_;
     double         session_cost_          = 0.0;  // persisted total (MSG_COST_UPDATED)
     // Estimated cost of the request currently streaming; shown on top of
     // session_cost_ with a "~" until the next MSG_COST_UPDATED replaces it.

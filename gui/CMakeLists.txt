@@ -98,6 +98,14 @@ target_include_directories(test_snapshot_menu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
 target_link_libraries(test_snapshot_menu PRIVATE ${BE_LIB} ${ROOT_LIB})
 add_test(NAME snapshot_menu COMMAND test_snapshot_menu)
 
+# Effort menu rules: which settings a server's report shows (levels only;
+# Default/Off/On for an on/off thinking template) and the nearest-setting
+# fallback that must never silently land on Default.
+add_executable(test_effort_menu tests/test_effort_menu.cpp src/EffortMenu.cpp)
+target_include_directories(test_effort_menu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(test_effort_menu PRIVATE haicode)
+add_test(NAME effort_menu COMMAND test_effort_menu)
+
 # Robo-Buddy reviewer controls in Settings: saved state round-trips and the
 # enable checkbox gates the provider/model pickers.
 add_executable(test_settings_robo_buddy tests/test_settings_robo_buddy.cpp)

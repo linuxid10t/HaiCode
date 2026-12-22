@@ -189,6 +189,108 @@ static bool test_llamacpp_props() {
     return true;
 }
 
+static bool test_llamacpp_props_full() {
+    // A real b1xxx-era /props body (sampler params and template elided).
+    json j = {
+        {"default_generation_settings", {{"n_ctx", 65536}}},
+        {"total_slots", 4},
+        {"model_alias", "unsloth/Qwen3.6-35B-A3B-GGUF"},
+        {"modalities", {{"vision", true}, {"video", false}, {"audio", false}}},
+        {"chat_template_caps", {
+            {"supports_tools", true},
+            {"supports_tool_calls", true},
+            {"supports_parallel_tool_calls", false},
+            {"reasoning_effort_levels", {"low", "high"}}
+        }},
+        {"build_info", "b8681-Debian"}
+    };
+    auto p = haicode::parse_llamacpp_props_full(j);
+    CHECK(p.n_ctx == 65536, "full parser keeps n_ctx");
+    CHECK(p.vision == 1, "modalities.vision true → 1");
+    CHECK(p.supports_tools == 1, "supports_tools true → 1");
+    CHECK(p.effort_levels_reported, "present array marks reported");
+    CHECK(p.effort_levels == std::vector<std::string>({"low", "high"}),
+          "effort levels keep server order");
+    CHECK(p.model_alias == "unsloth/Qwen3.6-35B-A3B-GGUF", "model_alias");
+    CHECK(p.build_info == "b8681-Debian", "build_info");
+    CHECK(haicode::parse_llamacpp_props(j) == 65536,
+          "legacy n_ctx accessor delegates to the full parser");
+    CHECK(p.supports_thinking == -1, "no template served → thinking unknown");
+    std::cout << "[OK] full /props parse\n";
+
+    // Thinking on/off templates: /props exposes no "supports thinking" cap,
+    // but a template honoring the switch must read `enable_thinking`. The
+    // live Qwen3.5 shape: template references it, levels are empty.
+    json qwen = {
+        {"chat_template", "{%- if enable_thinking is defined and enable_thinking is true %}{{- '<think>\\n' }}{%- endif %}"},
+        {"chat_template_caps", {{"supports_reasoning_effort", false},
+                                {"reasoning_effort_levels", json::array()}}}
+    };
+    p = haicode::parse_llamacpp_props_full(qwen);
+    CHECK(p.supports_thinking == 1, "template referencing enable_thinking → 1");
+    CHECK(p.effort_levels_reported && p.effort_levels.empty(),
+          "Qwen3.5: levels reported and empty (on/off only)");
+    // A template with no switch at all (Mistral-style, or a plain instruct
+    // model) is a real "no", not unknown.
+    json nothink = {{"chat_template", "{%- for m in messages %}{{ m.content }}{%- endfor %}"}};
+    p = haicode::parse_llamacpp_props_full(nothink);
+    CHECK(p.supports_thinking == 0, "template without the switch → 0");
+    // A non-string template is not a signal either way.
+    json badtpl = {{"chat_template", 7}};
+    p = haicode::parse_llamacpp_props_full(badtpl);
+    CHECK(p.supports_thinking == -1, "non-string template → unknown");
+    std::cout << "[OK] thinking on/off detection\n";
+
+    // Older build: no reasoning_effort_levels key at all → unknown, so the
+    // model-id heuristics stay in charge.
+    json old = {
+        {"default_generation_settings", {{"n_ctx", 2048}}},
+        {"modalities", {{"vision", false}}},
+        {"chat_template_caps", {{"supports_tools", false}}}
+    };
+    p = haicode::parse_llamacpp_props_full(old);
+    CHECK(!p.effort_levels_reported, "absent key → not reported");
+    CHECK(p.effort_levels.empty(), "absent key → empty list");
+    CHECK(p.vision == 0, "explicit vision false → 0 (not unknown)");
+    CHECK(p.supports_tools == 0, "explicit supports_tools false → 0");
+
+    // Template that honors no effort level: present-but-empty is a report.
+    json empty = {{"chat_template_caps", {{"reasoning_effort_levels", json::array()}}}};
+    p = haicode::parse_llamacpp_props_full(empty);
+    CHECK(p.effort_levels_reported, "empty array marks reported");
+    CHECK(p.effort_levels.empty(), "empty array → empty list");
+
+    // Wrong types never read as a value: tri-state stays unknown, the key is
+    // not "reported", and junk levels are dropped.
+    json bad = {
+        {"modalities", "yes"},
+        {"chat_template_caps", {
+            {"supports_tools", "true"},
+            {"reasoning_effort_levels", "low"}
+        }},
+        {"model_alias", 42}
+    };
+    p = haicode::parse_llamacpp_props_full(bad);
+    CHECK(p.vision == -1, "non-object modalities → unknown");
+    CHECK(p.supports_tools == -1, "string-typed bool → unknown");
+    CHECK(!p.effort_levels_reported, "string-typed levels → not reported");
+    CHECK(p.model_alias.empty(), "non-string alias ignored");
+
+    json junk = {{"chat_template_caps", {{"reasoning_effort_levels",
+        json::array({"none", "low", 7, "ultra", "max"})}}}};
+    p = haicode::parse_llamacpp_props_full(junk);
+    CHECK(p.effort_levels == std::vector<std::string>({"low", "max"}),
+          "unknown levels filtered, known kept in order");
+    CHECK(p.effort_levels_reported, "partially-valid array still reported");
+
+    // Top-level non-object: all defaults, no throw.
+    p = haicode::parse_llamacpp_props_full(json(42));
+    CHECK(p.n_ctx == 0 && p.vision == -1 && p.supports_tools == -1
+          && !p.effort_levels_reported, "non-object input → all defaults");
+    std::cout << "[OK] full /props parse edge cases\n";
+    return true;
+}
+
 static bool test_malformed_inputs() {
     // Non-object JSON → 0 (no crash)
     CHECK(haicode::parse_model_context_inline(json::array(), ServerFlavor::VLLM) == 0,
@@ -236,6 +338,7 @@ int main() {
     ok &= test_ollama_show();
     ok &= test_ollama_show_string_value();
     ok &= test_llamacpp_props();
+    ok &= test_llamacpp_props_full();
     ok &= test_malformed_inputs();
     ok &= test_missing_nested_keys();
     ok &= test_generic_flavor_no_context();

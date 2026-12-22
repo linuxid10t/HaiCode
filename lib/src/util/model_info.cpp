@@ -436,27 +436,61 @@ bool model_supports_vision_no_catalog(const std::string& model_id,
     return false;
 }
 
-bool model_supports_vision(const std::string& model_id,
-                           const std::map<std::string, bool>& config_overrides) {
-    // User entries and the built-in table: see _no_catalog. An explicit
-    // user false is indistinguishable from "unknown" by return value alone,
-    // so the catalog is consulted only when neither layer matched.
+namespace {
+
+// User entry + built-in prefix table for vision. Returns true when a layer
+// matched (so the caller knows not to consult lower tiers), with the value.
+bool vision_static_tiers(const std::string& model_id,
+                         const std::map<std::string, bool>& config_overrides,
+                         bool& value) {
     bool builtin = false;
     size_t builtin_len = builtin_match(model_id, kVisionModels,
                                        [](const auto& e) { return e.vision; },
                                        builtin);
     const bool* user = nullptr;
     size_t user_len = user_match(model_id, config_overrides, user);
-    if (user && user_len >= builtin_len)
-        return *user;
-    if (builtin_len > 0) return builtin;
+    if (user && user_len >= builtin_len) {
+        value = *user;
+        return true;
+    }
+    if (builtin_len > 0) {
+        value = builtin;
+        return true;
+    }
+    return false;
+}
 
-    // 3. models.dev exact id (only when nothing above matched).
+} // namespace
+
+bool model_supports_vision(const std::string& model_id,
+                           const std::map<std::string, bool>& config_overrides,
+                           const Provider* provider) {
+    // 1-2. User entries and the built-in table: see _no_catalog. An explicit
+    // user false is indistinguishable from "unknown" by return value alone,
+    // so lower tiers are consulted only when neither layer matched.
+    bool value = false;
+    if (vision_static_tiers(model_id, config_overrides, value))
+        return value;
+
+    // 3. Live server report, when the server said anything. It outranks the
+    //    catalog: the catalog describes the model family, the server
+    //    describes this instance of it.
+    if (provider) {
+        int reported = provider->peek_model_capabilities(model_id).vision;
+        if (reported >= 0) return reported == 1;
+    }
+
+    // 4. models.dev exact id (only when nothing above matched).
     if (const ModelsDevModel* m = models_dev_find(model_id); m && m->vision)
         return true;
 
-    // 4. Fail-closed: unknown models are assumed text-only.
+    // 5. Fail-closed: unknown models are assumed text-only.
     return false;
+}
+
+bool model_supports_vision(const std::string& model_id,
+                           const std::map<std::string, bool>& config_overrides) {
+    return model_supports_vision(model_id, config_overrides, nullptr);
 }
 
 // Process-wide user output caps. Providers clamp max_tokens while building

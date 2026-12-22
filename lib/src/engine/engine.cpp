@@ -371,6 +371,8 @@ LLMRequest build_step_request(const StepRequestShape& shape,
         if (inf.contains("reasoning_effort"))
             r.reasoning_effort = inf.value("reasoning_effort", "");
     }
+    r.server_effort_reported = shape.server_effort_reported;
+    r.server_effort_levels   = shape.server_effort_levels;
     r.cache_key = shape.cache_key;
     if (status_update_out) *status_update_out = std::move(update);
     return r;
@@ -2599,8 +2601,11 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         // Vision fallback: when the primary is text-only and a fallback is
         // configured, describe any not-yet-described attachments (once,
         // persisted) so assembly below emits text instead of image bytes.
+        // The provider's own report (/props on llama.cpp) fills the gap the
+        // static tables leave for local models — peeked, never fetched here.
+        ModelCapabilities caps = provider->peek_model_capabilities(model_id);
         bool primary_supports_vision =
-            model_supports_vision(model_id, model_overrides()->vision);
+            model_supports_vision(model_id, model_overrides()->vision, provider.get());
         if (!primary_supports_vision)
             backfill_attachment_descriptions(conf, session_id, messages, interrupt_flag, run_token);
         if (interrupt_flag && interrupt_flag->load()) break;
@@ -2633,6 +2638,8 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         shape.model_id = model_id;
         shape.provider_id = provider_id;
         shape.accepts_images = primary_supports_vision;
+        shape.server_effort_reported = caps.effort_levels_reported;
+        shape.server_effort_levels   = caps.effort_levels;
         if (provider->replays_reasoning_items())
             shape.replay_reasoning_model = model_id;
         shape.status = step_status;

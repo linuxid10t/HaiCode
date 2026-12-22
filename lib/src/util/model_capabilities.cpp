@@ -169,12 +169,49 @@ std::string openai_map_effort(const std::string& model_id,
 }
 
 std::string llamacpp_map_effort(const std::string& model_id,
-                                const std::string& ui_effort) {
+                                const std::string& ui_effort,
+                                bool server_reported,
+                                const std::vector<std::string>& server_levels) {
     if (ui_effort.empty()) return "";
     if (ui_effort == "off") return "none";
+    // "on": thinking enabled with no level. Returned as-is; the body
+    // builder turns it into enable_thinking:true. Valid whatever the server
+    // reported — a switch is a switch even when no levels are distinguished.
+    if (ui_effort == "on") return "on";
     if (ui_effort != "minimal" && ui_effort != "low" && ui_effort != "medium"
             && ui_effort != "high" && ui_effort != "xhigh" && ui_effort != "max")
         return "";
+
+    // The server rendered the template with every candidate and listed the
+    // levels it tells apart (lowest first). Trust that over any guess from
+    // the model id: exact match, else the highest listed level BELOW the
+    // request, else nothing (the template default) — never a higher level
+    // than the user chose. "none" is never listed (it also disables
+    // thinking), so it is handled above.
+    if (server_reported) {
+        static const char* const kOrder[] =
+            {"minimal", "low", "medium", "high", "xhigh", "max"};
+        int requested = -1;
+        for (int i = 0; i < 6; ++i)
+            if (ui_effort == kOrder[i]) { requested = i; break; }
+        // Strictly downward-only: the highest listed level at or below the
+        // request, else nothing (the template default). Even the list's
+        // lowest rung is NOT a floor: "minimal" on a {low, high} template
+        // is omitted rather than raised to low, because the user asked for
+        // less thinking than that template's minimum and the template
+        // default is the honest answer.
+        std::string best;
+        int best_rank = -1;
+        for (const auto& lvl : server_levels) {
+            int rank = -1;
+            for (int i = 0; i < 6; ++i)
+                if (lvl == kOrder[i]) { rank = i; break; }
+            if (rank < 0 || rank > requested) continue;
+            if (rank > best_rank) { best_rank = rank; best = lvl; }
+        }
+        return best;
+    }
+
     // `minimal` and `low` are DISTINCT levels and must stay distinct: newer
     // templates (Inkling 2 Mini) expose both, and collapsing them here would
     // silently discard a choice the user made. Only the branches below whose

@@ -100,6 +100,12 @@ struct StepRequestShape {
     // temperature, top_p, reasoning_effort. Absent keys leave defaults.
     nlohmann::json inference = nlohmann::json::object();
     std::string cache_key;
+    // The server's own report of which effort levels it honors (llama.cpp
+    // /props), peeked from the provider's cache at step time — never a
+    // blocking fetch. Carried on the shape so a compact_now rebuild sends
+    // the same snapped level the cached prefix was built with.
+    bool server_effort_reported = false;
+    std::vector<std::string> server_effort_levels;
 };
 
 // What a session's current step has streamed so far but not yet persisted

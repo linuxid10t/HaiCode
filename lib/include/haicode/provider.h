@@ -45,6 +45,13 @@ struct LLMRequest {
     // (Codex) provider sends it as prompt_cache_key so every step of a
     // session reaches the server that holds its cached prefix.
     std::string cache_key;
+    // What the server said it accepts for reasoning_effort, when it says so
+    // at all (llama.cpp: chat_template_caps.reasoning_effort_levels). Empty
+    // `server_effort_levels` means "unknown — use the model-id heuristics";
+    // `server_effort_reported` with an empty list means the template honors
+    // no level, so no override is sent. Both stay empty for other providers.
+    bool server_effort_reported = false;
+    std::vector<std::string> server_effort_levels;
 };
 
 struct ToolCall {
@@ -101,6 +108,19 @@ struct StreamCallbacks {
 // stream on this provider" (engine shutdown uses this). A token the provider
 // doesn't know (never passed to stream(), or its stream already ended) is a
 // no-op.
+
+// Per-model capabilities a server can report about itself (llama.cpp GET
+// /props). `vision`/`supports_tools` are tri-state: 1 yes, 0 no, -1 unknown.
+// `effort_levels_reported` separates a server that never said (false → the
+// model-id heuristics decide) from one that said "no levels" (true + empty).
+struct ModelCapabilities {
+    int  vision = -1;
+    int  supports_tools = -1;
+    int  supports_thinking = -1;   // template has an on/off thinking switch
+    bool effort_levels_reported = false;
+    std::vector<std::string> effort_levels;
+};
+
 class Provider {
 public:
     virtual ~Provider() = default;
@@ -124,6 +144,12 @@ public:
     // discovered window without any network I/O, so UI threads can render a
     // provisional value immediately while discovery runs asynchronously.
     virtual int peek_model_context(const std::string&) const { return 0; }
+    // Discovered per-model capabilities (llama.cpp GET /props). Every field
+    // defaults to "unknown", so a provider that cannot report a capability
+    // never reads as a false negative. Like the context pair: get_ may do
+    // network I/O and must stay off looper threads; peek_ never does I/O.
+    virtual ModelCapabilities  get_model_capabilities(const std::string&) const { return {}; }
+    virtual ModelCapabilities peek_model_capabilities(const std::string&) const { return {}; }
     // True when this provider emits on_reasoning_item and wants the stored
     // items replayed (as "openai_reasoning" content blocks) on later
     // requests. Other providers never see those blocks.

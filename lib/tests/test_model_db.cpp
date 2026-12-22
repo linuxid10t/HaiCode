@@ -428,6 +428,73 @@ static void catalog_is_a_fallback() {
     std::cout << "[OK] models.dev catalog is a fallback\n";
 }
 
+// A provider that only answers the capabilities query, with a fixed report.
+class FixedCapsProvider : public Provider {
+public:
+    explicit FixedCapsProvider(ModelCapabilities c) : caps_(std::move(c)) {}
+    std::string id() const override { return "fixed"; }
+    void stream(const LLMRequest&, StreamCallbacks,
+                const std::string& = "") override {}
+    void cancel(const std::string& = "") override {}
+    std::vector<std::string> list_models(std::string& error) override {
+        error.clear(); return {};
+    }
+    ModelCapabilities peek_model_capabilities(const std::string&) const override {
+        return caps_;
+    }
+private:
+    ModelCapabilities caps_;
+};
+
+static void vision_provider_discovery_tier() {
+    ModelsDevCatalog cat;
+    cat.models["fresh-lab-v1"] = ModelsDevModel{};   // catalog: vision=false
+    cat.models["catvlm-v1"]    = ModelsDevModel{};
+    cat.models["catvlm-v1"].vision = true;           // catalog: vision=true
+    set_models_dev_catalog(cat);
+
+    ModelCapabilities yes;  yes.vision = 1;
+    ModelCapabilities no;   no.vision  = 0;
+    ModelCapabilities dunno;                         // vision = -1
+    FixedCapsProvider p_yes(yes), p_no(no), p_unknown(dunno);
+
+    // Null provider / unknown report: identical to the two-argument form —
+    // the catalog decides exactly as before.
+    TEST_REQUIRE(!model_supports_vision("fresh-lab-v1", {}, nullptr),
+                 "null provider keeps the catalog's vision=false");
+    TEST_REQUIRE(model_supports_vision("catvlm-v1", {}, nullptr),
+                 "null provider keeps the catalog's vision=true");
+    TEST_REQUIRE(!model_supports_vision("fresh-lab-v1", {}, &p_unknown),
+                 "unknown report falls through to the catalog (false)");
+    TEST_REQUIRE(model_supports_vision("catvlm-v1", {}, &p_unknown),
+                 "unknown report falls through to the catalog (true)");
+
+    // A server that says yes enables a model no table or catalog knows —
+    // the whole point: a local vision model started with --mmproj.
+    TEST_REQUIRE(model_supports_vision("my-local-vlm", {}, &p_yes),
+                 "discovered vision=true on an otherwise unknown id");
+    // A server that says no wins over a catalog that says yes: it describes
+    // THIS instance (no --mmproj), the catalog only the model family.
+    TEST_REQUIRE(!model_supports_vision("catvlm-v1", {}, &p_no),
+                 "discovered vision=false beats catalog true");
+    // ...and a yes beats a catalog that says no.
+    TEST_REQUIRE(model_supports_vision("fresh-lab-v1", {}, &p_yes),
+                 "discovered vision=true beats catalog false");
+
+    // A winning user entry still outranks discovery in both directions.
+    TEST_REQUIRE(!model_supports_vision("my-local-vlm", {{"my-local-vlm", false}}, &p_yes),
+                 "user vision=false beats discovered true");
+    TEST_REQUIRE(model_supports_vision("catvlm-v1", {{"catvlm", true}}, &p_no),
+                 "user vision=true beats discovered false");
+    // A built-in prefix entry outranks discovery too (same tier order as
+    // get_context_window): the table says Sonnet sees, a stray server says no.
+    TEST_REQUIRE(model_supports_vision("claude-sonnet-4-5", {}, &p_no),
+                 "built-in vision=true beats discovered false");
+
+    set_models_dev_catalog(ModelsDevCatalog{});
+    std::cout << "[OK] vision: provider discovery tier\n";
+}
+
 int main() {
     context_and_vision_prefix_database();
     max_output_overrides();
@@ -435,6 +502,7 @@ int main() {
     merged_view();
     save_entry_round_trip();
     catalog_is_a_fallback();
+    vision_provider_discovery_tier();
     std::cout << "All model database tests passed\n";
     return 0;
 }
