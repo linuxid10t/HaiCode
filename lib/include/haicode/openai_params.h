@@ -24,7 +24,8 @@ namespace haicode {
 //   - llama.cpp: return_progress, so prompt prefill streams prompt_progress
 //     chunks instead of minutes of silence (the chunks carry no content and
 //     the stream parser skips them).
-nlohmann::json build_openai_body(const LLMRequest& request, ServerFlavor flavor);
+nlohmann::json build_openai_body(const LLMRequest& request, ServerFlavor flavor,
+                                  const ModelCapabilities& capabilities = {});
 
 // post_sse stall limit (seconds below 1 byte/s before the stream aborts) for
 // a flavor. Hosted endpoints keep HttpClient's 60 s default. Self-hosted

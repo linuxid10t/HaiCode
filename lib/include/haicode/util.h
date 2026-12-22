@@ -142,22 +142,24 @@ public:
     // returned as-is. Bodies are capped at 10 MB: an over-cap transfer is
     // aborted, the truncated prefix returned, and *truncated set true.
     // response_code (out, optional): HTTP status, or -1 on transport failure
-    // — including a cancel() during the transfer.
+    // — including cancellation. `external_cancel` is scoped to this transfer.
     std::string get(const std::string& url,
                     const std::map<std::string, std::string>& headers,
                     long timeout_seconds = 60,
                     long* response_code = nullptr,
-                    bool* truncated = nullptr);
+                    bool* truncated = nullptr,
+                    const std::atomic<bool>* external_cancel = nullptr);
 
     // Plain JSON POST (not SSE). Used for native endpoints like Ollama's
     // /api/show. Redirects are never followed (credential-bearing). Body
-    // cap and *truncated follow get(); response_code follows its convention.
+    // cap, status and cancellation follow get().
     std::string post_json(const std::string& url,
                           const std::map<std::string, std::string>& headers,
                           const std::string& body,
                           long timeout_seconds = 60,
                           long* response_code = nullptr,
-                          bool* truncated = nullptr);
+                          bool* truncated = nullptr,
+                          const std::atomic<bool>* external_cancel = nullptr);
 
     void cancel();
 

@@ -8,12 +8,7 @@
 namespace haicode_gui {
 
 // The effort menu's rules, free of BMenu so they are unit-testable.
-//
-// The menu offers "Default" (send nothing), "Off", "On" and up to six
-// thinking levels. What it actually shows at any moment is decided by what
-// the server said it honors — see effort_menu_labels() — and when the
-// user's chosen setting is no longer offered, the mark moves to the nearest
-// offered one (nearest_effort_label), never silently to Default.
+// The effective mark does not replace the saved request.
 
 // The full item set in display order.
 std::vector<std::string> effort_all_labels();
@@ -33,14 +28,9 @@ std::string effort_value_to_label(const std::string& value);
 //     can't be raised, but "Off" is still a real instruction).
 std::vector<std::string> effort_menu_labels(const haicode::ModelCapabilities& caps);
 
-// The label to mark when the chosen `wanted` is not among `labels`.
-//
-// Default NEVER substitutes for a lost setting. A vanished level lands on
-// the nearest offered one: the highest offered level at or below it (less
-// thinking — the direction the engine would have snapped anyway), and when
-// nothing lower exists, the lowest offered level. "off" is never moved.
-// Returns "" when `wanted` is Default, and "Off" when it was "off".
-std::string nearest_effort_label(const std::vector<std::string>& labels,
-                                 const std::string& wanted);
+// The effective label; the caller keeps `requested` independently.
+std::string effective_effort_label(bool llamacpp, const std::string& model,
+                                   const haicode::ModelCapabilities& caps,
+                                   const std::string& requested);
 
 } // namespace haicode_gui

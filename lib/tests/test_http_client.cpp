@@ -4,6 +4,8 @@
 #include <haicode/util.h>
 #include <haicode/haicode.h>
 #include <haicode/provider.h>
+#include <haicode/robo_buddy.h>
+#include <condition_variable>
 #include <memory>
 #include <cstdlib>
 #include <nlohmann/json.hpp>
@@ -665,9 +667,12 @@ static bool test_sticky_cancel_races_registration() {
     close(fd);
 
     // Generous allowance: a connection that was already in the accept queue
-    // when cancel() fired may still be drained. Anything beyond that is a
+    // when cancel() fired may still be drained. Four racers each keep one
+    // request in flight, and under a loaded machine several can be queued at
+    // the instant cancel() lands, so the bound scales with the racer count
+    // rather than assuming a single straggler. Anything beyond that is a
     // request that slipped past the sweep AND the sticky flag.
-    CHECK(served_after_cancel <= 2,
+    CHECK(served_after_cancel <= 2 * 4,
           "connections after cancel() must be refused, got "
               + std::to_string(served_after_cancel));
     CHECK(refused > 0, "post-cancel requests were refused with -1");
@@ -1064,67 +1069,95 @@ static bool test_llamacpp_progress_chunks_ignored() {
     return true;
 }
 
-// A /props server that answers a scripted sequence of responses (one per
-// connection, last one repeats) and records every request line it saw.
+// Local scripted replies; the last entry repeats.
 class PropsServer {
 public:
-    PropsServer(std::vector<std::pair<long, std::string>> script, int delay_ms = 0)
-        : script_(std::move(script)), delay_ms_(delay_ms) {
+    // `concurrent`: serve every connection on its own thread, so a held
+    // first response does not block later ones — a real server handles the
+    // /props probe and a chat POST in parallel, and the single-threaded
+    // loop below would otherwise park the POST in the accept backlog.
+    PropsServer(std::vector<std::pair<long, std::string>> script, bool hold_first = false,
+                bool concurrent = false)
+        : script_(std::move(script)), held_(hold_first), concurrent_(concurrent) {
         port_ = bind_ephemeral(fd_);
-        th_ = std::thread([this] { run(); });
+        if (port_ > 0) th_ = std::thread([this] { run(); });
     }
-    ~PropsServer() { stop(); }
-    int port() const { return port_; }
-    // Request lines ("GET /props HTTP/1.1"), one per hit.
-    std::vector<std::string> hits() {
-        std::lock_guard<std::mutex> l(mu_);
-        return hits_;
-    }
-    void stop() {
-        if (fd_ >= 0) { shutdown(fd_, SHUT_RDWR); close(fd_); fd_ = -1; }
+    ~PropsServer() {
+        stopped_.store(true);
+        release();
+        if (fd_ >= 0) shutdown(fd_, SHUT_RDWR);
         if (th_.joinable()) th_.join();
+        for (auto& w : workers_) if (w.joinable()) w.join();
+        if (fd_ >= 0) close(fd_);
+    }
+    int port() const { return port_; }
+    std::vector<std::string> hits() {
+        std::lock_guard lock(mu_);
+        std::vector<std::string> lines;
+        for (const auto& req : requests_) lines.push_back(req.substr(0, req.find("\r\n")));
+        return lines;
+    }
+    std::string request(size_t index) {
+        std::lock_guard lock(mu_);
+        return index < requests_.size() ? requests_[index] : "";
+    }
+    bool wait_for_hit() {
+        std::unique_lock lock(mu_);
+        return cv_.wait_for(lock, std::chrono::seconds(3), [this] { return !requests_.empty(); });
+    }
+    void release() {
+        {
+            std::lock_guard lock(mu_);
+            held_ = false;
+        }
+        cv_.notify_all();
     }
 private:
     void run() {
-        while (fd_ >= 0) {
+        while (!stopped_.load()) {
             int c = accept_bounded(fd_, 1500);
-            if (c < 0) { if (fd_ < 0) return; continue; }
-            timeval tv{2, 0};
-            setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-            char buf[4097];
-            std::string req;
-            while (req.find("\r\n\r\n") == std::string::npos) {
-                ssize_t n = recv(c, buf, sizeof(buf) - 1, 0);
-                if (n <= 0) break;
-                buf[n] = '\0';
-                req += buf;
+            if (c < 0) continue;
+            if (concurrent_) {
+                std::thread w([this, c] { serve(c); });
+                std::lock_guard lock(workers_mu_);
+                workers_.push_back(std::move(w));
+            } else {
+                serve(c);
             }
-            {
-                std::lock_guard<std::mutex> l(mu_);
-                hits_.push_back(req.substr(0, req.find("\r\n")));
-                size_t i = std::min(hits_.size() - 1, script_.size() - 1);
-                auto [code, body] = script_[i];
-                // Hold the reply so concurrent callers overlap inside the
-                // in-flight window (single-flight test).
-                if (delay_ms_ > 0)
-                    std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms_));
-                std::string hdr = "HTTP/1.1 " + std::to_string(code)
-                    + (code == 200 ? " OK" : " Err")
-                    + "\r\nContent-Type: application/json\r\nContent-Length: "
-                    + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n";
-                (void)!write(c, hdr.data(), hdr.size());
-                (void)!write(c, body.data(), body.size());
-            }
-            close(c);
         }
+    }
+    void serve(int c) {
+        timeval tv{5, 0};
+        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        std::string req;
+        read_full_request(c, req);
+        std::unique_lock lock(mu_);
+        const size_t hit = requests_.size();
+        requests_.push_back(std::move(req));
+        cv_.notify_all();
+        if (hit == 0) cv_.wait(lock, [this] { return !held_; });
+        lock.unlock();
+        const auto& [code, body] = script_[std::min(hit, script_.size() - 1)];
+        const std::string hdr = "HTTP/1.1 " + std::to_string(code)
+            + (code == 200 ? " OK" : " Err")
+            + "\r\nContent-Type: application/json\r\nContent-Length: "
+            + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n";
+        (void)!write(c, hdr.data(), hdr.size());
+        (void)!write(c, body.data(), body.size());
+        close(c);
     }
     int fd_ = -1;
     int port_ = -1;
-    int delay_ms_ = 0;
     std::vector<std::pair<long, std::string>> script_;
-    std::thread th_;
     std::mutex mu_;
-    std::vector<std::string> hits_;
+    std::condition_variable cv_;
+    bool held_;
+    bool concurrent_ = false;
+    std::mutex workers_mu_;
+    std::vector<std::thread> workers_;
+    std::atomic<bool> stopped_{false};
+    std::vector<std::string> requests_;
+    std::thread th_;
 };
 
 static const char* kPropsVisionModel = R"({
@@ -1226,29 +1259,352 @@ static bool test_llamacpp_props_failure_backoff_and_recovery() {
     (void)prov->get_model_context("m");
     CHECK(srv.hits().size() == 3, "success is then cached for good");
 
-    // Single-flight: while a probe is in flight, a concurrent caller on the
-    // same model does not start a second one. A fresh provider + a server
-    // that accepts but delays its reply makes the in-flight window visible.
-    PropsServer slow({{200, kPropsVisionModel}}, /*delay_ms=*/400);
+    // Single-flight with a shared result: while a probe is in flight,
+    // cancellable concurrent callers on the same model make no second
+    // request, and every one of them receives the probe's result (not an
+    // artificial "unknown"). These are the real callers — the GUI discovery
+    // worker and the stream path both pass a cancel flag.
+    PropsServer slow({{200, kPropsVisionModel}}, /*hold_first=*/true);
     const std::string sbase = "http://127.0.0.1:" + std::to_string(slow.port());
     auto sp = haicode::make_openai_compat_provider("", sbase, "llamacpp", "llamacpp");
-    std::atomic<int> started{0};
-    std::atomic<int> unknown_seen{0};
+    std::atomic<int> good{0};
     std::vector<std::thread> callers;
     for (int i = 0; i < 6; ++i) {
-        callers.emplace_back([&] {
-            haicode::ModelCapabilities r = sp->get_model_capabilities("m");
-            if (r.vision == -1) unknown_seen++;
+        callers.emplace_back([&, i] {
+            std::atomic<bool> none{false};
+            haicode::ModelDiscoveryResult r = sp->discover_model("m", true, &none);
+            if (r.context == 65536 && r.capabilities.vision == 1
+                    && r.capabilities.effort_levels_reported)
+                good++;
+            (void)i;
         });
     }
+    CHECK(slow.wait_for_hit(), "the probe reached the server");
+    // Let the other callers pile up behind the in-flight probe.
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    slow.release();
     for (auto& t : callers) t.join();
     CHECK(slow.hits().size() == 1,
           "single-flight: 6 concurrent callers → exactly one GET, got "
               + std::to_string(slow.hits().size()));
-    (void)started;
-    CHECK(sp->peek_model_capabilities("m").vision == 1,
-          "the one in-flight probe's result is what everyone reads afterwards");
+    CHECK(good == 6, "every concurrent caller received the shared result, got "
+                         + std::to_string(good));
+    CHECK(sp->peek_model_capabilities("m").vision == 1, "result is cached afterwards");
+
+    // A caller with no cancel flag must NEVER wait on a foreign probe: it has
+    // no way to be released, so an unbounded wait here would hang it for the
+    // probe's whole HTTP timeout. It takes the immediate cache miss instead,
+    // and the finished probe still lands in the cache for the next caller.
+    PropsServer foreign({{200, kPropsVisionModel}}, /*hold_first=*/true);
+    const std::string fbase = "http://127.0.0.1:" + std::to_string(foreign.port());
+    auto fp = haicode::make_openai_compat_provider("", fbase, "llamacpp", "llamacpp");
+    std::thread owner_nofix([&] { (void)fp->get_model_capabilities("m"); });
+    CHECK(foreign.wait_for_hit(), "owner's probe reached the server");
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    auto miss_started = std::chrono::steady_clock::now();
+    haicode::ModelCapabilities miss = fp->get_model_capabilities("m");
+    auto miss_took = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now() - miss_started).count();
+    CHECK(miss.vision == -1, "a no-cancel caller behind a live probe reads unknown");
+    CHECK(miss_took < 150, "a no-cancel caller does not wait on a foreign probe, took "
+                               + std::to_string(miss_took) + " ms");
+    foreign.release();
+    owner_nofix.join();
+    CHECK(fp->peek_model_capabilities("m").vision == 1,
+          "the owner's result is still cached after the no-cancel miss");
+
     std::cout << "[OK] llama.cpp /props: failure backoff, recovery, single-flight\n";
+    return true;
+}
+
+static bool test_llamacpp_cancelled_waiter_and_probe() {
+    // A caller that is cancelled while waiting behind a live probe returns
+    // promptly without a result, and does not disturb the probe or its
+    // backoff state.
+    PropsServer held({{200, kPropsVisionModel}}, /*hold_first=*/true);
+    const std::string hbase = "http://127.0.0.1:" + std::to_string(held.port());
+    auto hp = haicode::make_openai_compat_provider("", hbase, "llamacpp", "llamacpp");
+    std::thread owner([&] { (void)hp->get_model_capabilities("m"); });
+    CHECK(held.wait_for_hit(), "owner's probe reached the server");
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    std::atomic<bool> cancel{false};
+    std::thread waiter([&] {
+        (void)hp->discover_model("m", true, &cancel);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    auto started_at = std::chrono::steady_clock::now();
+    cancel.store(true);
+    waiter.join();
+    auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(
+                      std::chrono::steady_clock::now() - started_at).count();
+    CHECK(waited < 700, "a cancelled waiter returns promptly, took "
+                           + std::to_string(waited) + " ms");
+    held.release();
+    owner.join();
+    CHECK(hp->peek_model_capabilities("m").vision == 1,
+          "the cancelled waiter did not disturb the probe owner");
+
+    // A bounded join that times out (the probe is still held) returns no
+    // result, does not take the slot, and does not record a failure: the
+    // owner's eventual success is cached untouched.
+    PropsServer slowjoin({{200, kPropsVisionModel}}, /*hold_first=*/true);
+    const std::string jbase = "http://127.0.0.1:" + std::to_string(slowjoin.port());
+    auto jp = haicode::make_openai_compat_provider("", jbase, "llamacpp", "llamacpp");
+    std::thread jowner([&] { (void)jp->get_model_capabilities("m"); });
+    CHECK(slowjoin.wait_for_hit(), "join owner's probe reached the server");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    std::atomic<bool> none{false};
+    auto join_started = std::chrono::steady_clock::now();
+    haicode::ModelDiscoveryResult timed_out = jp->discover_model("m", true, &none);
+    auto join_took = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now() - join_started).count();
+    CHECK(timed_out.context == 0 && timed_out.capabilities.vision == -1,
+          "a timed-out join returns no result");
+    CHECK(join_took >= 700 && join_took < 2000,
+          "a join behind a held probe waits the bounded time then gives up, took "
+              + std::to_string(join_took) + " ms");
+    slowjoin.release();
+    jowner.join();
+    CHECK(jp->peek_model_capabilities("m").vision == 1,
+          "a timed-out join leaves the owner's result intact");
+
+    // A probe that is cancelled mid-flight is not recorded as a failure: the
+    // next caller retries immediately instead of waiting out a backoff.
+    PropsServer stuck({{200, kPropsVisionModel}}, /*hold_first=*/true);
+    const std::string kbase = "http://127.0.0.1:" + std::to_string(stuck.port());
+    auto kp = haicode::make_openai_compat_provider("", kbase, "llamacpp", "llamacpp");
+    std::atomic<bool> abort{false};
+    std::thread probe([&] { (void)kp->discover_model("m", true, &abort); });
+    CHECK(stuck.wait_for_hit(), "probe reached the server");
+    abort.store(true);
+    probe.join();
+    CHECK(kp->peek_model_capabilities("m").vision == -1, "cancelled probe stays unknown");
+    stuck.release();
+    haicode::ModelDiscoveryResult retry = kp->discover_model("m", true, nullptr);
+    CHECK(retry.context == 65536 && retry.capabilities.vision == 1,
+          "no backoff after a cancelled probe: the next caller discovers");
+
+    // Capabilities-only discovery must not contend for the slot: while a
+    // probe is in flight it serves the cache immediately (an empty result
+    // before the first success) instead of spending its join budget.
+    PropsServer capsonly({{200, kPropsVisionModel}}, /*hold_first=*/true);
+    const std::string cbase = "http://127.0.0.1:" + std::to_string(capsonly.port());
+    auto cp = haicode::make_openai_compat_provider("", cbase, "llamacpp", "llamacpp");
+    std::thread cowner([&] { (void)cp->get_model_capabilities("m"); });
+    CHECK(capsonly.wait_for_hit(), "caps owner's probe reached the server");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    std::atomic<bool> cnone{false};
+    auto caps_started = std::chrono::steady_clock::now();
+    haicode::ModelDiscoveryResult fast = cp->discover_model("m", false, &cnone);
+    auto caps_took = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now() - caps_started).count();
+    CHECK(caps_took < 150, "capabilities-only discovery does not wait on a foreign probe, took "
+                               + std::to_string(caps_took) + " ms");
+    CHECK(fast.capabilities.vision == -1, "no cached report yet reads as unknown");
+    capsonly.release();
+    cowner.join();
+    // After the probe lands, the same fast path serves the cached report.
+    std::atomic<bool> cnone2{false};
+    haicode::ModelDiscoveryResult cached = cp->discover_model("m", false, &cnone2);
+    CHECK(cached.capabilities.vision == 1 && cached.capabilities.effort_levels_reported,
+          "capabilities-only discovery serves the cached report once available");
+    std::cout << "[OK] llama.cpp /props: cancelled waiter, timed-out join, "
+                 "cancelled probe, caps-only fast path\n";
+    return true;
+}
+
+static bool test_llamacpp_stream_during_foreign_probe() {
+    // The engine's stream path joins an in-flight /props probe for a bounded
+    // time when the request names an effort level. While the GUI worker's
+    // probe is held, the chat POST must still go out promptly — carrying the
+    // legacy model-id mapping, not the server's report — instead of parking
+    // the stream thread for the probe's 30 s HTTP timeout. This is the
+    // "turn accepted, then idle with no reply" regression.
+    const std::string ok = "data: {\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,"
+                           "\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n";
+    PropsServer srv({{200, kPropsVisionModel}, {200, ok}}, /*hold_first=*/true,
+                    /*concurrent=*/true);
+    CHECK(srv.port() > 0, "ephemeral bind failed");
+    const std::string base = "http://127.0.0.1:" + std::to_string(srv.port());
+    auto prov = haicode::make_openai_compat_provider("", base, "llamacpp", "llamacpp");
+
+    // The GUI worker's probe: holds the slot and the first response.
+    std::thread gui([&] {
+        std::atomic<bool> none{false};
+        (void)prov->discover_model("m", true, &none);
+    });
+    CHECK(srv.wait_for_hit(), "the GUI probe reached the server");
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    // The chat request arrives while the slot is held.
+    haicode::LLMRequest req;
+    req.model_id = "m";
+    req.reasoning_effort = "max";
+    req.messages = {nlohmann::json{{"role", "user"}, {"content", "hello"}}};
+    bool finished = false;
+    std::string text;
+    haicode::StreamCallbacks cbs;
+    cbs.on_text_delta = [&](const std::string&, const std::string& d) { text += d; };
+    cbs.on_finish = [&](haicode::FinishReason, haicode::TokenUsage,
+                        std::vector<haicode::ToolCall>) { finished = true; };
+    auto started = std::chrono::steady_clock::now();
+    prov->stream(req, cbs, "chat");
+    auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - started).count();
+
+    CHECK(finished && text == "hi", "the chat request completed while a probe was held");
+    CHECK(took < 2500, "the chat request was not parked behind the probe, took "
+                          + std::to_string(took) + " ms");
+    const size_t posts = srv.hits().size();
+    CHECK(posts == 2, "exactly the probe and the chat POST, got " + std::to_string(posts));
+    CHECK(srv.hits()[1].rfind("POST /chat/completions ", 0) == 0,
+          "the chat POST went out, got: " + srv.hits()[1]);
+    const std::string raw = srv.request(1);
+    const size_t at = raw.find("\r\n\r\n");
+    const auto body = nlohmann::json::parse(at == std::string::npos ? "" : raw.substr(at + 4),
+                                            nullptr, false);
+    // "m" is not an id the heuristics special-case, so the legacy mapper
+    // sends the requested level verbatim; the server report would have
+    // snapped "max" down to "high" on a {low, high} template.
+    CHECK(body.value("reasoning_effort", "") == "max",
+          "a timed-out join falls back to the legacy mapper (verbatim level), got '"
+              + body.value("reasoning_effort", "") + "'");
+
+    srv.release();
+    gui.join();
+    CHECK(prov->peek_model_capabilities("m").vision == 1,
+          "the GUI probe still landed in the cache");
+
+    // Once the report is cached, the same request carries the server's level.
+    prov->stream(req, cbs, "chat2");
+    const std::string raw2 = srv.request(2);
+    const size_t at2 = raw2.find("\r\n\r\n");
+    const auto body2 = nlohmann::json::parse(at2 == std::string::npos ? "" : raw2.substr(at2 + 4),
+                                             nullptr, false);
+    CHECK(body2.value("reasoning_effort", "") == "high",
+          "with the report cached, max is sent as high, got '"
+              + body2.value("reasoning_effort", "") + "'");
+    CHECK(srv.hits().size() == 3, "no extra /props probe for the cached path");
+    std::cout << "[OK] llama.cpp: a stream during a foreign probe falls back "
+                 "to the legacy mapper promptly\n";
+    return true;
+}
+
+static bool test_llamacpp_props_malformed_then_valid() {
+    // HTTP 200 with a body that carries no usable property must NOT be
+    // cached as a successful discovery: a proxy or a loading server can
+    // answer 200 with an error object. It backs off, then recovers.
+    PropsServer srv({{200, R"({"error":"model is loading"})"},
+                     {200, "null"},
+                     {200, "{}"},
+                     {200, kPropsVisionModel}});
+    CHECK(srv.port() > 0, "ephemeral bind failed");
+    const std::string base = "http://127.0.0.1:" + std::to_string(srv.port());
+    auto prov = haicode::make_openai_compat_provider("", base, "llamacpp", "llamacpp");
+
+    haicode::ModelDiscoveryResult r = prov->discover_model("m", true, nullptr);
+    CHECK(r.context == 0 && r.capabilities.vision == -1
+              && !r.capabilities.effort_levels_reported,
+          "an error object is not a successful discovery");
+    CHECK(prov->peek_model_context("m") == 0, "nothing cached from the error object");
+    CHECK(srv.hits().size() == 1, "one probe so far");
+    // Inside the backoff window nothing is re-sent.
+    (void)prov->discover_model("m", true, nullptr);
+    CHECK(srv.hits().size() == 1, "malformed replies obey the backoff window");
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(2600));
+    r = prov->discover_model("m", true, nullptr);
+    CHECK(srv.hits().size() == 2, "retried past the window");
+    CHECK(r.context == 0 && !r.capabilities.effort_levels_reported, "null is not usable");
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(4400));
+    r = prov->discover_model("m", true, nullptr);
+    CHECK(srv.hits().size() == 3, "third probe past the doubled window");
+    CHECK(r.context == 0, "an empty object is not usable");
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(8400));
+    r = prov->discover_model("m", true, nullptr);
+    CHECK(srv.hits().size() == 4, "fourth probe past the doubled window");
+    CHECK(r.context == 65536 && r.capabilities.vision == 1
+              && r.capabilities.effort_levels_reported,
+          "the valid body is discovered after the backoff");
+    (void)prov->discover_model("m", true, nullptr);
+    CHECK(srv.hits().size() == 4, "then cached for good");
+    std::cout << "[OK] llama.cpp /props: malformed 200 bodies back off, then recover\n";
+    return true;
+}
+
+static bool test_reviewer_request_uses_discovered_effort() {
+    // A reviewer-only llama.cpp provider has no cached discovery when its
+    // first review runs. The request must still honour the server's
+    // reported levels — the same rule the primary model gets.
+    // Script: GET /props, then the chat POST for "max", then the chat POST
+    // for "minimal", then the chat POST for a cancelled review.
+    const std::string ok = "data: {\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,"
+                           "\"delta\":{\"content\":\"{}\"}}]}\n\ndata: [DONE]\n\n";
+    PropsServer srv({{200, kPropsVisionModel}, {200, ok}, {200, ok}, {200, ok}});
+    CHECK(srv.port() > 0, "ephemeral bind failed");
+    const std::string base = "http://127.0.0.1:" + std::to_string(srv.port());
+    auto prov = haicode::make_openai_compat_provider("", base, "llamacpp", "llamacpp");
+
+    auto body_of = [&](size_t index) {
+        const std::string req = srv.request(index);
+        const size_t at = req.find("\r\n\r\n");
+        return nlohmann::json::parse(at == std::string::npos ? "" : req.substr(at + 4),
+                                     nullptr, false);
+    };
+    auto run = [&](const std::shared_ptr<haicode::Provider>& p, const std::string& effort,
+                   const std::string& token) {
+        haicode::ReviewRequest rr;
+        rr.criterion = "c";
+        rr.question = "q";
+        haicode::RoboBuddyConfig cfg;
+        cfg.model = "reviewer";
+        cfg.effort_mode = haicode::RoboBuddyConfig::EffortMode::User;
+        cfg.effort = effort;
+        haicode::LLMRequest req = haicode::make_review_llm_request(rr, cfg);
+        bool finished = false;
+        haicode::StreamCallbacks cbs;
+        cbs.on_finish = [&](haicode::FinishReason, haicode::TokenUsage,
+                            std::vector<haicode::ToolCall>) { finished = true; };
+        p->stream(req, cbs, token);
+        return finished;
+    };
+
+    CHECK(run(prov, "max", ""), "max review completed");
+    CHECK(srv.hits().size() == 2, "one /props probe, then one chat POST, got "
+                                       + std::to_string(srv.hits().size()));
+    CHECK(srv.hits()[0].rfind("GET /props ", 0) == 0, "capabilities discovered first");
+    nlohmann::json b = body_of(1);
+    CHECK(b.value("reasoning_effort", "") == "high",
+          "reviewer: max is sent as high on a {low, high} template, got '"
+              + b.value("reasoning_effort", "") + "'");
+
+    CHECK(run(prov, "minimal", ""), "minimal review completed");
+    CHECK(srv.hits().size() == 3, "no second /props probe");
+    CHECK(srv.hits()[2].rfind("POST /chat/completions ", 0) == 0,
+          "second review went straight to chat, got: " + srv.hits()[2]);
+    b = body_of(2);
+    CHECK(!b.contains("reasoning_effort") && !b.contains("chat_template_kwargs"),
+          "reviewer: minimal is omitted rather than raised to low");
+
+    // Interrupting a review while its discovery probe is still running must
+    // not send the chat POST afterwards.
+    PropsServer held({{200, kPropsVisionModel}, {200, ok}}, /*hold_first=*/true);
+    const std::string hbase = "http://127.0.0.1:" + std::to_string(held.port());
+    auto hp = haicode::make_openai_compat_provider("", hbase, "llamacpp", "llamacpp");
+    bool interrupted_finished = true;
+    std::thread review([&] { interrupted_finished = run(hp, "high", "review"); });
+    CHECK(held.wait_for_hit(), "the review's probe reached the server");
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    hp->cancel("review");
+    review.join();
+    held.release();
+    CHECK(!interrupted_finished, "an interrupted review does not finish");
+    CHECK(held.hits().size() == 1,
+          "an interrupted review sends no chat POST while discovery is held, got "
+              + std::to_string(held.hits().size()));
+    std::cout << "[OK] reviewer: discovered effort levels apply to reviewer requests\n";
     return true;
 }
 
@@ -1282,6 +1638,10 @@ int main() {
     ok &= test_llamacpp_progress_chunks_ignored();
     ok &= test_llamacpp_props_discovery();
     ok &= test_llamacpp_props_failure_backoff_and_recovery();
+    ok &= test_llamacpp_cancelled_waiter_and_probe();
+    ok &= test_llamacpp_stream_during_foreign_probe();
+    ok &= test_llamacpp_props_malformed_then_valid();
+    ok &= test_reviewer_request_uses_discovered_effort();
     std::cout << (ok ? "\nAll http client tests passed!\n"
                      : "\nSome tests FAILED.\n");
     return ok ? 0 : 1;

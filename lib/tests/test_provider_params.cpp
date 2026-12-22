@@ -677,9 +677,8 @@ static bool test_llamacpp_server_effort_levels() {
     {
         LLMRequest r = base_request("tencent/Hy3-A20B");
         r.reasoning_effort = "medium";
-        r.server_effort_reported = true;
-        r.server_effort_levels = {"low", "high"};
-        json b = build_openai_body(r, ServerFlavor::LlamaCpp);
+        const ModelCapabilities caps{.effort_levels_reported = true, .effort_levels = {"low", "high"}};
+        json b = build_openai_body(r, ServerFlavor::LlamaCpp, caps);
         CHECK(b["reasoning_effort"] == "low",
               "wire: Hy3 medium reaches the server as low");
         CHECK(b["chat_template_kwargs"]["reasoning_effort"] == "low",
@@ -688,18 +687,16 @@ static bool test_llamacpp_server_effort_levels() {
     {
         LLMRequest r = base_request("DeepSeek-V4");
         r.reasoning_effort = "minimal";
-        r.server_effort_reported = true;
-        r.server_effort_levels = {"max"};
-        json b = build_openai_body(r, ServerFlavor::LlamaCpp);
+        const ModelCapabilities caps{.effort_levels_reported = true, .effort_levels = {"max"}};
+        json b = build_openai_body(r, ServerFlavor::LlamaCpp, caps);
         CHECK(!b.contains("reasoning_effort") && !b.contains("chat_template_kwargs"),
               "wire: max-only template sends no override for minimal");
     }
     {
         // Default UI setting still sends nothing even when levels are known.
         LLMRequest r = base_request("x");
-        r.server_effort_reported = true;
-        r.server_effort_levels = {"low", "high"};
-        json b = build_openai_body(r, ServerFlavor::LlamaCpp);
+        const ModelCapabilities caps{.effort_levels_reported = true, .effort_levels = {"low", "high"}};
+        json b = build_openai_body(r, ServerFlavor::LlamaCpp, caps);
         CHECK(!b.contains("reasoning_effort"), "wire: default effort stays omitted");
     }
     std::cout << "[OK] llamacpp effort: server-reported levels, downward-only\n";
@@ -715,9 +712,8 @@ static bool test_llamacpp_server_effort_levels() {
     {
         LLMRequest r = base_request("qwen");
         r.reasoning_effort = "on";
-        r.server_effort_reported = true;
-        r.server_effort_levels = {};
-        json b = build_openai_body(r, ServerFlavor::LlamaCpp);
+        const ModelCapabilities caps{.effort_levels_reported = true, .effort_levels = {}};
+        json b = build_openai_body(r, ServerFlavor::LlamaCpp, caps);
         CHECK(!b.contains("reasoning_effort"),
               "wire: on sends no reasoning_effort");
         CHECK(b.contains("chat_template_kwargs")

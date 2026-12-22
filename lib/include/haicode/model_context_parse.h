@@ -45,6 +45,11 @@ struct LlamaCppProps {
     std::vector<std::string> effort_levels;
     std::string model_alias;
     std::string build_info;
+
+    bool usable() const {
+        return n_ctx > 0 || vision >= 0 || supports_tools >= 0
+            || supports_thinking >= 0 || effort_levels_reported;
+    }
 };
 
 // Pure parser for the /props body. Never throws; malformed or missing keys

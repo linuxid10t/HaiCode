@@ -89,8 +89,7 @@ static const uint32 MSG_FETCH_MODELS    = 'FTmd';  // MainWindow → be_app; "pr
 static const uint32 MSG_MODELS_LOADED   = 'MLld';  // be_app → MainWindow; repeated "model" strings
 static const uint32 MSG_MODEL_SELECTED  = 'MDsl';  // model menu item → MainWindow (no args; read marked item)
 static const uint32 MSG_MODEL_REFRESH   = 'Mdfr';  // model dropdown clicked (MainWindow + SettingsWindow primary)
-static const uint32 MSG_MODEL_CONTEXT   = 'MDcx';  // discovery thread → MainWindow; "provider_id"/"model_id" strings + "context" int32
-static const uint32 MSG_MODEL_CAPS      = 'MDcp';  // caps discovery thread → MainWindow; "provider_id"/"model_id" strings, "vision"/"supports_tools" int32 (-1 unknown), "effort_reported" bool, repeated "effort_level" strings
+static const uint32 MSG_MODEL_DISCOVERED = 'MDds'; // discovery worker → MainWindow; generation, context, capabilities
 
 // Working directory
 static const uint32 MSG_CHOOSE_DIR      = 'CHdr';  // dir button pressed → open BFilePanel

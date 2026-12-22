@@ -524,8 +524,9 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         // Max), minus "Default" — that is what the Model-default radio is
         // for. The wire id rides on each item's message so the saved value
         // stays "xhigh", not the label.
-        std::string want_level = haicode::review_effort_level_is_known(config_.robo_buddy.effort)
-                                     ? config_.robo_buddy.effort : "high";
+        rb_effort_preference_ = config_.robo_buddy.effort;
+        std::string want_level = haicode::review_effort_level_is_known(rb_effort_preference_)
+                                     ? rb_effort_preference_ : "high";
         const struct { const char* label; const char* id; } kLevels[] = {
             {"Off", "off"}, {"Minimal", "minimal"}, {"Low", "low"},
             {"Medium", "medium"}, {"High", "high"}, {"XHigh", "xhigh"}, {"Max", "max"},
@@ -1102,9 +1103,13 @@ SettingsWindow::MessageReceived(BMessage* msg)
             _UpdateRBEffortEnabled();
             break;
         }
-        case MSG_RB_EFFORT_LEVEL:
-            // BPopUpMenu marks the item itself; nothing further to do.
+        case MSG_RB_EFFORT_LEVEL: {
+            const char* level = nullptr;
+            if (msg->FindString("level", &level) == B_OK
+                    && haicode::review_effort_level_is_known(level))
+                rb_effort_preference_ = level;
             break;
+        }
         case MSG_RB_MODEL_CHANGED: {
             std::string model;
             if (!rb_model_menu_->Accept(*msg, "model_id", model))
@@ -1365,16 +1370,11 @@ SettingsWindow::_Save()
         else if (rb_effort_agent_radio_ && rb_effort_agent_radio_->Value() == B_CONTROL_ON)
             mode = "agent";
         saved.AddString("robo_buddy_effort_mode", mode);
-        std::string level;
-        if (rb_effort_menu_) {
-            if (auto* marked = rb_effort_menu_->FindMarked()) {
-                // Read the wire id off the message, never the display label.
-                const char* id = nullptr;
-                if (marked->Message() && marked->Message()->FindString("level", &id) == B_OK)
-                    level = id;
-            }
-        }
-        saved.AddString("robo_buddy_effort", level.c_str());
+        if (!rb_effort_preference_.empty())
+            saved.AddString("robo_buddy_effort", rb_effort_preference_.c_str());
+        else if (std::string_view(mode) == "user"
+                && config_.robo_buddy.effort_mode != haicode::RoboBuddyConfig::EffortMode::User)
+            saved.AddString("robo_buddy_effort", "high");
     }
 
     // Default-enabled skills (Skills tab): repeated "default_skill" ids.

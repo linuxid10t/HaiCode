@@ -285,6 +285,19 @@ static bool test_llamacpp_props_full() {
 
     // Top-level non-object: all defaults, no throw.
     p = haicode::parse_llamacpp_props_full(json(42));
+    CHECK(!p.usable(), "non-object is not usable");
+    CHECK(!haicode::parse_llamacpp_props_full(json::object()).usable(), "empty object rejected");
+    CHECK(!haicode::parse_llamacpp_props_full(json::parse(R"({"error":"loading"})")).usable(),
+          "error envelope rejected");
+    CHECK(!haicode::parse_llamacpp_props_full(json::parse(R"({"model_alias":"x","build_info":"b1"})")).usable(),
+          "metadata by itself is not discovery");
+    CHECK(!haicode::parse_llamacpp_props_full(json::parse(R"({"default_generation_settings":{"n_ctx":4294967297}})")).usable(),
+          "out-of-range context is not usable");
+    CHECK(!haicode::parse_llamacpp_props_full(json::parse(R"({"chat_template":" ","chat_template_caps":{"reasoning_effort_levels":["ultra",1]}})")).usable(),
+          "blank template and junk array are not usable");
+    CHECK(haicode::parse_llamacpp_props_full(empty).usable(), "explicit empty list is usable");
+    CHECK(haicode::parse_llamacpp_props_full(json::parse(R"({"modalities":{"vision":false}})")).usable(),
+          "typed false on a partial report is meaningful");
     CHECK(p.n_ctx == 0 && p.vision == -1 && p.supports_tools == -1
           && !p.effort_levels_reported, "non-object input → all defaults");
     std::cout << "[OK] full /props parse edge cases\n";

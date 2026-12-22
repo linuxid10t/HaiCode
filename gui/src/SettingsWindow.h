@@ -162,6 +162,7 @@ private:
     BRadioButton*  rb_effort_agent_radio_   = nullptr;
     BPopUpMenu*    rb_effort_menu_          = nullptr;
     BMenuField*    rb_effort_field_         = nullptr;
+    std::string    rb_effort_preference_;
     // Last model fetch errored (empty list + non-empty error). Clicking the
     // respective dropdown re-fetches; the no-key "(none available)" case is
     // not a failure and never arms these (matching MainWindow's rule).

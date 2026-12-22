@@ -407,6 +407,28 @@ static bool tool_output_limits_key() {
     return true;
 }
 
+static bool reviewer_effort_round_trips() {
+    reset_dir();
+    const std::string path = std::string(kDir) + "/reviewer.json";
+    haicode::AppConfig cfg;
+    std::string err;
+    CHECK(haicode::sync_global_scope(cfg, path, err), err);
+    CHECK(!nlohmann::json::parse(read_file(path)).contains("robo_buddy"),
+          "untouched settings add no reviewer block");
+    using Mode = haicode::RoboBuddyConfig::EffortMode;
+    cfg.robo_buddy.effort = "xhigh";
+    for (auto mode : {Mode::User, Mode::Default, Mode::Agent, Mode::User}) {
+        cfg.robo_buddy.effort_mode = mode;
+        CHECK(haicode::sync_global_scope(cfg, path, err), err);
+        auto wire = nlohmann::json::parse(read_file(path))["robo_buddy"];
+        CHECK(wire.contains("effort_mode") == (mode != Mode::Default), "omit default mode only");
+        cfg = haicode::load_layer(path).values;
+        CHECK(cfg.robo_buddy.effort == "xhigh" && cfg.robo_buddy.effort_mode == mode
+              && !cfg.robo_buddy.enabled, "standing effort round-trips even while disabled");
+    }
+    return true;
+}
+
 int main() {
     bool ok = true;
     ok &= missing_file_created();
@@ -420,6 +442,7 @@ int main() {
     ok &= thinking_display_defaults_to_off();
     ok &= startup_session_is_global_only();
     ok &= tool_output_limits_key();
+    ok &= reviewer_effort_round_trips();
     if (ok) {
         std::cout << "\nAll config-write tests passed!\n";
         return 0;

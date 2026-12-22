@@ -769,18 +769,11 @@ std::string HttpClient::get(const std::string& url,
                              const std::map<std::string, std::string>& headers,
                              long timeout_seconds,
                              long* response_code,
-                             bool* truncated) {
+                             bool* truncated,
+                             const std::atomic<bool>* external_cancel) {
     if (truncated) *truncated = false;
     if (response_code) *response_code = 0;
     std::string result;
-
-    // Sticky cancel: refuse before any socket is opened. (Seeding the
-    // RequestState alone is not enough — curl only consults the progress
-    // callback after the connect phase has begun.)
-    if (state_->cancelled.load()) {
-        if (response_code) *response_code = -1;
-        return result;
-    }
 
     // Manual same-host-only redirect following (curl's own FOLLOWLOCATION
     // re-sends headers — including any credentials — to whatever host the
@@ -792,10 +785,13 @@ std::string HttpClient::get(const std::string& url,
     std::string current = url;
 
     for (int hop = 0;; hop++) {
+        if (state_->cancelled.load() || (external_cancel && external_cancel->load())) {
+            if (response_code) *response_code = -1;
+            return result;
+        }
         BodySink sink;
-        // Registered like a stream so cancel() aborts this transfer from
-        // any phase (a provider's list_models() runs through get()).
         RequestState req;
+        req.external_cancel = external_cancel;
         // cancelled snapshot happens under the lock, inside InflightGuard.
         InflightGuard guard(state_->mu, state_->inflight, &req, state_->cancelled);
         CURL* curl = fresh_handle();
@@ -866,15 +862,16 @@ std::string HttpClient::post_json(const std::string& url,
                                   const std::string& body,
                                   long timeout_seconds,
                                   long* response_code,
-                                  bool* truncated) {
+                                  bool* truncated,
+                                  const std::atomic<bool>* external_cancel) {
     if (truncated) *truncated = false;
     BodySink sink;
-    // Sticky cancel: refuse before any socket is opened.
-    if (state_->cancelled.load()) {
+    if (state_->cancelled.load() || (external_cancel && external_cancel->load())) {
         if (response_code) *response_code = -1;
         return sink.data;
     }
     RequestState req;
+    req.external_cancel = external_cancel;
     // cancelled snapshot happens under the lock, inside InflightGuard.
     InflightGuard guard(state_->mu, state_->inflight, &req, state_->cancelled);
 

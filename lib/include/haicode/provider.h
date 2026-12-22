@@ -1,5 +1,6 @@
 #pragma once
 #include "types.h"
+#include <atomic>
 #include <string>
 #include <vector>
 #include <functional>
@@ -45,13 +46,6 @@ struct LLMRequest {
     // (Codex) provider sends it as prompt_cache_key so every step of a
     // session reaches the server that holds its cached prefix.
     std::string cache_key;
-    // What the server said it accepts for reasoning_effort, when it says so
-    // at all (llama.cpp: chat_template_caps.reasoning_effort_levels). Empty
-    // `server_effort_levels` means "unknown — use the model-id heuristics";
-    // `server_effort_reported` with an empty list means the template honors
-    // no level, so no override is sent. Both stay empty for other providers.
-    bool server_effort_reported = false;
-    std::vector<std::string> server_effort_levels;
 };
 
 struct ToolCall {
@@ -121,6 +115,11 @@ struct ModelCapabilities {
     std::vector<std::string> effort_levels;
 };
 
+struct ModelDiscoveryResult {
+    int context = 0;
+    ModelCapabilities capabilities;
+};
+
 class Provider {
 public:
     virtual ~Provider() = default;
@@ -150,6 +149,15 @@ public:
     // network I/O and must stay off looper threads; peek_ never does I/O.
     virtual ModelCapabilities  get_model_capabilities(const std::string&) const { return {}; }
     virtual ModelCapabilities peek_model_capabilities(const std::string&) const { return {}; }
+    // May block; only use from a worker. A context override can skip native
+    // context-only probes, but must not suppress capability discovery.
+    virtual ModelDiscoveryResult discover_model(const std::string& model_id,
+            bool want_context, const std::atomic<bool>* cancel = nullptr) const {
+        if (cancel && cancel->load()) return {};
+        auto caps = get_model_capabilities(model_id);
+        return {want_context && !(cancel && cancel->load()) ? get_model_context(model_id) : 0,
+                std::move(caps)};
+    }
     // True when this provider emits on_reasoning_item and wants the stored
     // items replayed (as "openai_reasoning" content blocks) on later
     // requests. Other providers never see those blocks.

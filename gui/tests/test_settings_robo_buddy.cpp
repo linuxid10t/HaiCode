@@ -392,6 +392,7 @@ int main()
         agent->SetValue(B_CONTROL_ON);
         BMessage saved = click_save(window, sink);
         check(str(saved, "robo_buddy_effort_mode") == "agent");
+        check(!saved.HasString("robo_buddy_effort"));
         check(!boolean(saved, "robo_buddy_enabled"));
     }
     {
@@ -405,7 +406,10 @@ int main()
         check(field_menu != nullptr);
         // Items carry the main window's display labels; the saved value must
         // still be the wire id.
-        if (auto* item = field_menu->Menu()->FindItem("XHigh")) item->SetMarked(true);
+        auto* item = field_menu->Menu()->FindItem("XHigh");
+        check(item && item->Message());
+        BMessage pick(*item->Message());
+        window.MessageReceived(&pick);
         BMessage saved = click_save(window, sink);
         check(str(saved, "robo_buddy_effort_mode") == "user");
         check(str(saved, "robo_buddy_effort") == "xhigh");

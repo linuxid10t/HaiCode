@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <charconv>
+#include <limits>
+#include <condition_variable>
 #include <optional>
 #include <set>
 #include <mutex>
@@ -420,18 +423,23 @@ bool is_known_effort_level(const std::string& s) {
 
 LlamaCppProps parse_llamacpp_props_full(const nlohmann::json& j) {
     LlamaCppProps p;
-    if (!j.is_object()) return p;
+    if (!j.is_object() || j.contains("error")) return p;
 
     if (auto it = j.find("default_generation_settings");
             it != j.end() && it->is_object()) {
         auto cit = it->find("n_ctx");
         if (cit != it->end()) {
-            if (cit->is_number_integer())
-                p.n_ctx = cit->get<int>();
-            else if (cit->is_number_unsigned())
-                p.n_ctx = static_cast<int>(cit->get<uint64_t>());
-            else if (cit->is_string()) {
-                try { p.n_ctx = std::stoi(cit->get<std::string>()); } catch (...) {}
+            if (cit->is_number_unsigned()) {
+                auto n = cit->get<uint64_t>();
+                if (n <= std::numeric_limits<int>::max()) p.n_ctx = static_cast<int>(n);
+            } else if (cit->is_number_integer()) {
+                auto n = cit->get<int64_t>();
+                if (n > 0 && n <= std::numeric_limits<int>::max()) p.n_ctx = static_cast<int>(n);
+            } else if (cit->is_string()) {
+                const auto& s = cit->get_ref<const std::string&>();
+                int n = 0;
+                auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), n);
+                if (ec == std::errc{} && end == s.data() + s.size() && n > 0) p.n_ctx = n;
             }
         }
     }
@@ -443,22 +451,22 @@ LlamaCppProps parse_llamacpp_props_full(const nlohmann::json& j) {
         p.supports_tools = props_bool(*it, "supports_tools");
         auto lit = it->find("reasoning_effort_levels");
         if (lit != it->end() && lit->is_array()) {
-            p.effort_levels_reported = true;
             for (const auto& lvl : *lit) {
                 if (lvl.is_string()) {
-                    std::string s = lvl.get<std::string>();
-                    if (is_known_effort_level(s)) p.effort_levels.push_back(s);
+                    const auto& s = lvl.get_ref<const std::string&>();
+                    if (is_known_effort_level(s) && std::find(p.effort_levels.begin(),
+                            p.effort_levels.end(), s) == p.effort_levels.end())
+                        p.effort_levels.push_back(s);
                 }
             }
+            p.effort_levels_reported = lit->empty() || !p.effort_levels.empty();
         }
     }
 
     if (auto it = j.find("chat_template"); it != j.end() && it->is_string()) {
-        // /props has no "supports thinking" cap, but a template that honors
-        // the switch has to read `enable_thinking` to branch on it — the
-        // same signal upstream's template probe keys on.
-        p.supports_thinking =
-            it->get<std::string>().find("enable_thinking") != std::string::npos ? 1 : 0;
+        const auto& t = it->get_ref<const std::string&>();
+        if (t.find_first_not_of(" \t\r\n") != std::string::npos)
+            p.supports_thinking = t.find("enable_thinking") != std::string::npos ? 1 : 0;
     }
 
     if (auto it = j.find("model_alias"); it != j.end() && it->is_string())
@@ -603,10 +611,12 @@ public:
             }
         } pop{this, stream_token, flag};
 
-        // ---- Build request body ----
-        // Body construction lives in build_openai_body() (pure, testable):
-        // reasoning-model token/sampling gating, per-flavor effort mapping.
-        nlohmann::json body = build_openai_body(request, flavor_);
+        ModelCapabilities capabilities;
+        const auto& effort = request.reasoning_effort;
+        if (flavor_ == ServerFlavor::LlamaCpp && is_known_effort_level(effort))
+            capabilities = capabilities_from(fetch_llamacpp_props(request.model_id, flag.get()));
+        if (flag->load()) return;
+        nlohmann::json body = build_openai_body(request, flavor_, capabilities);
 
         std::map<std::string, std::string> headers = {
             {"Content-Type",   "application/json"},
@@ -816,6 +826,36 @@ public:
     // flavors this is a cache hit after list_models(). For Ollama/llama.cpp it
     // fetches a native endpoint on first access for the active model.
     int get_model_context(const std::string& model_id) const override {
+        return discover_context(model_id, nullptr);
+    }
+
+    ModelDiscoveryResult discover_model(const std::string& model_id,
+            bool want_context, const std::atomic<bool>* cancel) const override {
+        if (cancel && cancel->load()) return {};
+        if (flavor_ == ServerFlavor::LlamaCpp) {
+            // Capabilities-only (context override is winning): a probe
+            // already in flight is the GUI's own or the stream's — waiting on
+            // it would spend the join budget to learn nothing the provisional
+            // view doesn't already show. Serve the cache now; the reply that
+            // lands when the probe completes refreshes the view.
+            if (!want_context && props_probe_inflight(model_id)) {
+                auto props = cached_llamacpp_props(model_id);
+                return {0, props ? capabilities_from(*props) : ModelCapabilities{}};
+            }
+            auto props = fetch_llamacpp_props(model_id, cancel);
+            return {props.n_ctx > 0 ? props.n_ctx : peek_model_context(model_id),
+                    capabilities_from(props)};
+        }
+        return {want_context ? discover_context(model_id, cancel) : 0, {}};
+    }
+
+    bool props_probe_inflight(const std::string& model_id) const {
+        std::lock_guard<std::mutex> lock(context_cache_mu_);
+        return props_inflight_.count(model_id) != 0;
+    }
+
+    int discover_context(const std::string& model_id,
+                         const std::atomic<bool>* cancel) const {
         {
             std::lock_guard<std::mutex> lock(context_cache_mu_);
             auto cached = context_cache_.find(model_id);
@@ -825,11 +865,11 @@ public:
 
         int ctx = 0;
         if (flavor_ == ServerFlavor::Ollama) {
-            ctx = fetch_ollama_context(model_id);
+            ctx = fetch_ollama_context(model_id, cancel);
         } else if (flavor_ == ServerFlavor::LlamaCpp) {
-            ctx = fetch_llamacpp_props(model_id).n_ctx;
+            return fetch_llamacpp_props(model_id, cancel).n_ctx;
         } else if (flavor_ == ServerFlavor::LMStudio) {
-            ctx = fetch_lmstudio_context(model_id);
+            ctx = fetch_lmstudio_context(model_id, cancel);
         }
         if (ctx > 0) {
             std::lock_guard<std::mutex> lock(context_cache_mu_);
@@ -844,31 +884,20 @@ public:
         return cached != context_cache_.end() ? cached->second : 0;
     }
 
-    // Only LlamaCpp reports capabilities; every other flavor keeps the
-    // base "unknown" so callers fall back to their static tables.
+    static ModelCapabilities capabilities_from(const LlamaCppProps& p) {
+        return {p.vision, p.supports_tools, p.supports_thinking,
+                p.effort_levels_reported, p.effort_levels};
+    }
+
     ModelCapabilities get_model_capabilities(const std::string& model_id) const override {
         if (flavor_ != ServerFlavor::LlamaCpp) return {};
-        LlamaCppProps p = fetch_llamacpp_props(model_id);
-        ModelCapabilities c;
-        c.vision = p.vision;
-        c.supports_tools = p.supports_tools;
-        c.supports_thinking = p.supports_thinking;
-        c.effort_levels_reported = p.effort_levels_reported;
-        c.effort_levels = p.effort_levels;
-        return c;
+        return capabilities_from(fetch_llamacpp_props(model_id));
     }
 
     ModelCapabilities peek_model_capabilities(const std::string& model_id) const override {
-        ModelCapabilities c;
-        if (flavor_ != ServerFlavor::LlamaCpp) return c;
+        if (flavor_ != ServerFlavor::LlamaCpp) return {};
         auto p = cached_llamacpp_props(model_id);
-        if (!p) return c;
-        c.vision = p->vision;
-        c.supports_tools = p->supports_tools;
-        c.supports_thinking = p->supports_thinking;
-        c.effort_levels_reported = p->effort_levels_reported;
-        c.effort_levels = p->effort_levels;
-        return c;
+        return p ? capabilities_from(*p) : ModelCapabilities{};
     }
 
     std::vector<std::string> list_models(std::string& error) override {
@@ -938,7 +967,8 @@ public:
         return result;
     }
 
-    int fetch_ollama_context(const std::string& model_id) const {
+    int fetch_ollama_context(const std::string& model_id,
+                             const std::atomic<bool>* cancel) const {
         // Ollama's native /api/show lives at the server root, not under /v1.
         // Derive the native root by stripping a trailing /v1 from base_url_.
         std::string root = base_url_;
@@ -948,7 +978,7 @@ public:
         std::map<std::string, std::string> headers = {{"accept", "application/json"}};
         std::string body = nlohmann::json({{"model", model_id}}).dump();
         long code = 0;
-        std::string resp = http_.post_json(url, headers, body, 30, &code);
+        std::string resp = discovery_http_.post_json(url, headers, body, 30, &code, nullptr, cancel);
         if (code != 200 || resp.empty()) return 0;
         try {
             auto j = nlohmann::json::parse(resp, nullptr, false);
@@ -974,21 +1004,51 @@ public:
     // is NOT: it records a retry-after stamp so a server that starts after
     // HaiCode is picked up on the next call past the window, instead of
     // being permanently unknown or being re-hit on every step. At most one
-    // probe is ever in flight per model; concurrent callers during that
-    // probe see "not yet known" rather than stacking requests.
-    LlamaCppProps fetch_llamacpp_props(const std::string& model_id) const {
+    // probe is ever in flight per model.
+    //
+    // A caller that arrives while that probe is running does NOT wait for it
+    // unconditionally. One that can be cancelled (the engine's stream path)
+    // waits a short bounded time so a probe that is about to land is shared,
+    // then gives up and falls back to the model-id heuristics rather than
+    // parking the stream thread for the probe's full HTTP timeout — the GUI's
+    // discovery worker holds this slot on every model switch. A caller with
+    // no cancel flag could not be released from such a wait, so it takes the
+    // immediate cache miss instead.
+    LlamaCppProps fetch_llamacpp_props(const std::string& model_id,
+                                     const std::atomic<bool>* cancel = nullptr) const {
         using clock = std::chrono::steady_clock;
 
         {
-            std::lock_guard<std::mutex> lock(context_cache_mu_);
+            std::unique_lock<std::mutex> lock(context_cache_mu_);
+            if (props_inflight_.count(model_id)) {
+                if (!cancel) return {};
+                const auto deadline = clock::now() + kPropsJoinWait;
+                while (props_inflight_.count(model_id)) {
+                    if (cancel->load()) return {};
+                    if (props_cv_.wait_until(lock, deadline) == std::cv_status::timeout
+                            && props_inflight_.count(model_id))
+                        return {};
+                }
+            }
+            if (cancel && cancel->load()) return {};
             auto it = props_cache_.find(model_id);
             if (it != props_cache_.end()) return it->second;
-            if (props_inflight_.count(model_id)) return {};
             auto rit = props_retry_after_.find(model_id);
             if (rit != props_retry_after_.end() && clock::now() < rit->second)
                 return {};
             props_inflight_.insert(model_id);
         }
+        struct Flight {
+            const OpenAIProvider& provider;
+            const std::string& model;
+            ~Flight() {
+                {
+                    std::lock_guard<std::mutex> lock(provider.context_cache_mu_);
+                    provider.props_inflight_.erase(model);
+                }
+                provider.props_cv_.notify_all();
+            }
+        } flight{*this, model_id};
 
         // llama-server exposes its properties at the server root.
         std::string root = base_url_;
@@ -997,29 +1057,26 @@ public:
         std::string url = root + "/props";
         std::map<std::string, std::string> headers = {{"accept", "application/json"}};
         long code = 0;
-        std::string resp = http_.get(url, headers, 30, &code);
-        bool ok = false;
+        bool truncated = false;
+        std::string resp = discovery_http_.get(url, headers, 30, &code, &truncated, cancel);
         LlamaCppProps parsed;
-        if (code == 200 && !resp.empty()) {
+        if (code == 200 && !truncated && !resp.empty()) {
             try {
-                auto j = nlohmann::json::parse(resp, nullptr, false);
-                if (!j.is_discarded()) {
-                    parsed = parse_llamacpp_props_full(j);
-                    ok = true;
-                }
+                parsed = parse_llamacpp_props_full(nlohmann::json::parse(resp, nullptr, false));
             } catch (...) {}
         }
 
         std::lock_guard<std::mutex> lock(context_cache_mu_);
-        props_inflight_.erase(model_id);
-        if (ok) {
+        if (parsed.usable()) {
             props_retry_after_.erase(model_id);
+            props_retry_delay_.erase(model_id);
             props_cache_[model_id] = parsed;
             // Keep the context-window cache in step so the meter's peek
             // fast path sees the same value the caps fetch discovered.
             if (parsed.n_ctx > 0) context_cache_[model_id] = parsed.n_ctx;
             return parsed;
         }
+        if (cancel && cancel->load()) return {};
         // Failure: double the previous wait, capped, so a flapping server is
         // probed at most once a minute while a starting one is re-checked soon.
         auto dit = props_retry_delay_.find(model_id);
@@ -1030,7 +1087,8 @@ public:
         return {};
     }
 
-    int fetch_lmstudio_context(const std::string& model_id) const {
+    int fetch_lmstudio_context(const std::string& model_id,
+                               const std::atomic<bool>* cancel) const {
         // LM Studio exposes context length only via its native REST API
         // (/api/v1/models), not via the OpenAI-compatible /v1/models. Derive
         // the server root by stripping a trailing /v1 from base_url_.
@@ -1043,7 +1101,7 @@ public:
         if (!api_key_.empty())
             headers["Authorization"] = "Bearer " + api_key_;
         long code = 0;
-        std::string resp = http_.get(url, headers, 30, &code);
+        std::string resp = discovery_http_.get(url, headers, 30, &code, nullptr, cancel);
         if (code != 200 || resp.empty()) return 0;
         try {
             auto j = nlohmann::json::parse(resp, nullptr, false);
@@ -1058,6 +1116,8 @@ private:
     std::string id_;
     ServerFlavor flavor_ = ServerFlavor::Generic;
     mutable HttpClient  http_;
+    // Stream interrupts must not abort a separate caller's native probe.
+    mutable HttpClient  discovery_http_;
     // Per-stream cancel flags keyed by stream_token (see AnthropicProvider).
     std::mutex cancel_mu_;
     std::map<std::string, std::vector<std::shared_ptr<std::atomic<bool>>>> cancel_flags_;
@@ -1076,9 +1136,14 @@ private:
         std::chrono::seconds(2);
     static constexpr std::chrono::steady_clock::duration kPropsRetryMax =
         std::chrono::seconds(60);
+    // How long a cancellable caller waits for another caller's in-flight
+    // /props probe before falling back to the model-id heuristics.
+    static constexpr std::chrono::steady_clock::duration kPropsJoinWait =
+        std::chrono::milliseconds(750);
     mutable std::map<std::string, LlamaCppProps> props_cache_;
     mutable std::map<std::string, std::chrono::steady_clock::duration> props_retry_delay_;
     mutable std::map<std::string, std::chrono::steady_clock::time_point> props_retry_after_;
+    mutable std::condition_variable props_cv_;
     mutable std::set<std::string> props_inflight_;
 };
 

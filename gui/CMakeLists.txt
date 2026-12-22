@@ -98,9 +98,7 @@ target_include_directories(test_snapshot_menu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
 target_link_libraries(test_snapshot_menu PRIVATE ${BE_LIB} ${ROOT_LIB})
 add_test(NAME snapshot_menu COMMAND test_snapshot_menu)
 
-# Effort menu rules: which settings a server's report shows (levels only;
-# Default/Off/On for an on/off thinking template) and the nearest-setting
-# fallback that must never silently land on Default.
+# Effort menu choices and effective labels follow the provider's mapper.
 add_executable(test_effort_menu tests/test_effort_menu.cpp src/EffortMenu.cpp)
 target_include_directories(test_effort_menu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(test_effort_menu PRIVATE haicode)
@@ -112,6 +110,15 @@ add_executable(test_settings_robo_buddy tests/test_settings_robo_buddy.cpp)
 target_include_directories(test_settings_robo_buddy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(test_settings_robo_buddy PRIVATE haicode-gui-core)
 add_test(NAME settings_robo_buddy COMMAND test_settings_robo_buddy)
+
+# Model discovery: a slow probe never blocks the window looper, stale
+# replies are dropped by generation, and the requested effort outlives a
+# menu rebuild.
+add_executable(test_model_discovery tests/test_model_discovery.cpp)
+target_include_directories(test_model_discovery PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(test_model_discovery PRIVATE haicode-gui-core)
+add_test(NAME model_discovery COMMAND test_model_discovery)
+set_tests_properties(model_discovery PROPERTIES TIMEOUT 60)
 
 add_executable(test_session_list_item tests/test_session_list_item.cpp src/SessionListItem.cpp)
 target_include_directories(test_session_list_item PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

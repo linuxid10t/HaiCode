@@ -686,14 +686,9 @@ nlohmann::json global_scope_json(const AppConfig& cfg) {
                              {"model", buddy.model}, {"input_tokens", buddy.input_tokens},
                              {"output_tokens", buddy.output_tokens},
                              {"allow_clarification", buddy.allow_clarification}};
-        // Effort is written only when it departs from the default, so an
-        // untouched config round-trips byte-identically.
-        if (buddy.effort_mode != RoboBuddyConfig::EffortMode::Default) {
-            rb["effort_mode"] = buddy.effort_mode == RoboBuddyConfig::EffortMode::User ? "user"
-                              : buddy.effort_mode == RoboBuddyConfig::EffortMode::Agent ? "agent"
-                                                                                       : "default";
-            if (!buddy.effort.empty()) rb["effort"] = buddy.effort;
-        }
+        if (buddy.effort_mode != RoboBuddyConfig::EffortMode::Default)
+            rb["effort_mode"] = buddy.effort_mode == RoboBuddyConfig::EffortMode::User ? "user" : "agent";
+        if (!buddy.effort.empty()) rb["effort"] = buddy.effort;
         j["robo_buddy"] = rb;
     }
     if (!cfg.pricing.empty()) {

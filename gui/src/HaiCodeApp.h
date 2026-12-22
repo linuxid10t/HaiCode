@@ -45,6 +45,7 @@ public:
 
 private:
     // Owned haicode objects
+    ModelDiscovery discovery_;
     std::unique_ptr<haicode::Database>        db_;
     std::unique_ptr<haicode::SessionStore>    store_;
     std::shared_ptr<const haicode::ProviderRegistry> providers_;

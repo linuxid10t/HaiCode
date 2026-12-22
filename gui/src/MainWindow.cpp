@@ -859,7 +859,8 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
                        const std::string& default_provider,
                        const std::string& last_session_id,
                        bool start_new_session,
-                       bool project_from_command_line)
+                       bool project_from_command_line,
+                       ModelDiscovery* discovery)
     : BWindow(BRect(100, 100, 1100, 750),
               B_TRANSLATE("HaiCode"),
               B_TITLED_WINDOW,
@@ -869,6 +870,7 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
     , project_dir_(project_dir)
     , default_model_(default_model)
     , default_provider_(default_provider.empty() ? "anthropic" : default_provider)
+    , discovery_(discovery)
 {
     // ---- Menu bar ----
     menu_bar_ = new BMenuBar("menu_bar");
@@ -959,16 +961,8 @@ MainWindow::MainWindow(haicode::SessionEngine& engine,
     inf_effort_menu_ = new BPopUpMenu("effort");
     inf_effort_menu_->SetRadioMode(true);
     inf_effort_menu_->SetLabelFromMarked(true);
-    // The full set every backend can express: "Default" (send nothing),
-    // "Off", "On" (for templates whose only control is a thinking switch),
-    // and the six levels. _RefreshEffortMenu() narrows this to what the
-    // active server says it honors.
-    for (const auto& lbl : haicode_gui::effort_all_labels()) {
-        auto* it = new BMenuItem(lbl.c_str(), new BMessage(MSG_REASONING_SELECTED));
-        inf_effort_menu_->AddItem(it);
-        if (lbl[0] == 'D') it->SetMarked(true);
-    }
     inf_effort_field_ = new BMenuField("effort_field", B_TRANSLATE("") , inf_effort_menu_);
+    _RefreshEffortMenu();
 
     // Mode selector — Build (full access), Plan (read-only + propose_plan),
     // Chat (conversation + web research only, zero local computer access).
@@ -1302,12 +1296,8 @@ MainWindow::QuitRequested()
                 return false;
         }
     }
-    // Stop the caps worker before the window goes: it posts through a
-    // messenger that would otherwise target a deleted looper.
-    {
-        std::lock_guard<std::mutex> lock(caps_worker_mu_);
-        if (caps_worker_.joinable()) caps_worker_.join();
-    }
+    ++discovery_generation_;
+    if (discovery_) discovery_->Stop();
     BMessage save_frame(MSG_SAVE_FRAME);
     save_frame.AddRect("frame", Frame());
     be_app->PostMessage(&save_frame);
@@ -1662,13 +1652,22 @@ MainWindow::MessageReceived(BMessage* msg)
         case MSG_INFERENCE_CHANGED:
             _UpdateInferenceDirty();
             break;
-        case MSG_REASONING_SELECTED:
+        case MSG_REASONING_SELECTED: {
+            int64 generation;
+            const char* value = nullptr;
+            if (msg->FindInt64("generation", &generation) != B_OK
+                    || generation != discovery_generation_
+                    || msg->FindString("effort", &value) != B_OK)
+                break;
+            requested_reasoning_effort_ = value;
             if (!active_session_id_.empty() && engine_) {
                 auto p = _LoadInference();
-                p.reasoning_effort = _SelectedReasoningEffort();
+                p.reasoning_effort = requested_reasoning_effort_;
                 engine_->update_inference(active_session_id_, p);
             }
+            _RefreshEffortMenu();
             break;
+        }
         case MSG_SETTINGS_SAVED:
             // Config was pushed live — refresh the context meter
             // and the skills list (default skills may have changed).
@@ -1782,49 +1781,23 @@ MainWindow::MessageReceived(BMessage* msg)
             }
             break;
         }
-        case MSG_MODEL_CONTEXT: {
-            // Async context-discovery reply (from _UpdateMaxContext's
-            // detached thread). Drop stale replies — the user may have
-            // switched model or provider while the fetch was in flight.
-            const char* pid = nullptr;
-            const char* mid = nullptr;
-            int32 ctx = 0;
-            if (msg->FindString("provider_id", &pid) != B_OK
-                    || msg->FindString("model_id", &mid) != B_OK
-                    || msg->FindInt32("context", &ctx) != B_OK)
+        case MSG_MODEL_DISCOVERED: {
+            int64 generation = 0;
+            const char* model = nullptr;
+            if (msg->FindInt64("generation", &generation) != B_OK
+                    || generation != discovery_generation_
+                    || msg->FindString("model_id", &model) != B_OK
+                    || default_model_ != model || !engine_)
                 break;
-            if (!pid || !mid || std::string(pid) != default_provider_
-                         || std::string(mid) != default_model_
-                         || !engine_)
-                break;
-            // A winning user entry outranks discovery (get_context_window
-            // tier 1).
-            if (haicode::user_context_window(
-                    default_model_, engine_->model_overrides()->contexts) > 0)
-                break;
-            if (ctx > 0) {
-                max_context_ = ctx;
-                _UpdateStatusStrip();
-            }
-            break;
-        }
-        case MSG_MODEL_CAPS: {
-            // Capability-discovery reply (from _DiscoverModelCaps's
-            // worker). A reply from before the latest switch, or for a
-            // selection that has since changed, is dropped.
-            int32 gen = 0;
-            const char* pid = nullptr;
-            const char* mid = nullptr;
-            if (msg->FindInt32("generation", &gen) != B_OK
-                    || msg->FindString("provider_id", &pid) != B_OK
-                    || msg->FindString("model_id", &mid) != B_OK
-                    || !pid || !mid)
-                break;
-            if (static_cast<uint32>(gen) != caps_generation_.load()
-                    || std::string(pid) != default_provider_
-                    || std::string(mid) != default_model_
-                    || !engine_)
-                break;
+            const auto provider = discovery_provider_.lock();
+            if (!provider || provider != engine_->providers()->get(default_provider_)) break;
+
+            int32 context = 0;
+            msg->FindInt32("context", &context);
+            const int override_ctx = haicode::user_context_window(
+                default_model_, engine_->model_overrides()->contexts);
+            if (override_ctx > 0 || context > 0)
+                max_context_ = override_ctx > 0 ? override_ctx : context;
 
             haicode::ModelCapabilities caps;
             int32 v = -1, t = -1, th = -1;
@@ -1837,7 +1810,8 @@ MainWindow::MessageReceived(BMessage* msg)
             const char* lvl = nullptr;
             for (int32 i = 0; msg->FindString("effort_level", i, &lvl) == B_OK; ++i)
                 if (lvl) caps.effort_levels.push_back(lvl);
-            model_caps_ = caps;
+            model_caps_ = std::move(caps);
+            _UpdateStatusStrip();
             _RefreshEffortMenu();
             // Vision has no persistent affordance to refresh: the attach
             // path re-checks _VisionAvailable() per file, and the engine's
@@ -3932,14 +3906,6 @@ MainWindow::_ApplyModeUi()
     }
 }
 
-std::string
-MainWindow::_SelectedReasoningEffort() const
-{
-    auto* marked = inf_effort_menu_ ? inf_effort_menu_->FindMarked() : nullptr;
-    if (!marked) return "";
-    return haicode_gui::effort_label_to_value(marked->Label());
-}
-
 std::array<std::string, 4>
 MainWindow::_InferenceFields() const
 {
@@ -3998,7 +3964,7 @@ MainWindow::_ApplyInference()
         }
     }
 
-    p.reasoning_effort = _SelectedReasoningEffort();
+    p.reasoning_effort = requested_reasoning_effort_;
 
     engine_->update_inference(active_session_id_, p);
 
@@ -4043,24 +4009,8 @@ MainWindow::_RestoreInferenceFrom(const haicode::InferenceParams& p)
             inf_max_steps_->SetText("");
         }
     }
-    if (inf_effort_menu_) {
-        // A saved value the active server doesn't offer (the session last
-        // ran against another model) must not silently become Default:
-        // mark the nearest offered setting instead.
-        const std::string want = p.reasoning_effort;
-        std::vector<std::string> labels;
-        for (int32 i = 0; i < inf_effort_menu_->CountItems(); ++i)
-            if (auto* it = inf_effort_menu_->ItemAt(i)) labels.push_back(it->Label());
-        std::string pick = haicode_gui::effort_value_to_label(want);
-        if (std::find(labels.begin(), labels.end(), pick) == labels.end())
-            pick = haicode_gui::nearest_effort_label(labels, want);
-        if (pick.empty()) pick = "Default";
-        for (int32 i = 0; i < inf_effort_menu_->CountItems(); ++i) {
-            if (auto* it = inf_effort_menu_->ItemAt(i))
-                it->SetMarked(strcmp(it->Label(), pick.c_str()) == 0);
-        }
-        inf_effort_menu_->SetLabelFromMarked(true);
-    }
+    requested_reasoning_effort_ = p.reasoning_effort;
+    _RefreshEffortMenu();
     inf_saved_fields_ = _InferenceFields();
     _UpdateInferenceDirty();
 }
@@ -4236,83 +4186,23 @@ MainWindow::_UpdateStatusStrip()
 void
 MainWindow::_UpdateMaxContext()
 {
-    if (!engine_) { max_context_ = 0; return; }
-    // default_model_ / default_provider_ are the sources of truth — see _NewSession.
-    std::string pid = default_provider_;
-    std::string mid = default_model_;
-
-    // Capability discovery runs on every selection change, before any of
-    // the context early-outs below: a user with a context override still
-    // needs the server's vision/tool/effort report.
-    _DiscoverModelCaps();
-
-    // Sync fast path: config override → provider cache (no I/O) → prefix
-    // table. Shown immediately so the meter always tracks the selection.
-    const auto registry = engine_->providers();
-    auto provider = registry->get(pid);
-    const auto overrides = engine_->model_overrides();
-    int override_ctx = haicode::user_context_window(mid, overrides->contexts);
-    int peeked = provider ? provider->peek_model_context(mid) : 0;
-    // Cache hits outrank the prefix table, mirroring get_context_window's
-    // tier order (user entry → discovered → table).
-    max_context_ = (override_ctx > 0) ? override_ctx
-                 : (peeked     > 0) ? peeked
-                 : haicode::get_context_window(pid, mid, overrides->contexts);
+    const auto generation = ++discovery_generation_;
+    auto provider = engine_ ? engine_->providers()->get(default_provider_) : nullptr;
+    discovery_provider_ = provider;
+    const auto overrides = engine_ ? engine_->model_overrides() : nullptr;
+    const int override_ctx = overrides ? haicode::user_context_window(
+        default_model_, overrides->contexts) : 0;
+    const int peeked = provider ? provider->peek_model_context(default_model_) : 0;
+    max_context_ = override_ctx > 0 ? override_ctx : peeked > 0 ? peeked
+        : overrides ? haicode::get_context_window(default_provider_, default_model_,
+                                                   overrides->contexts) : 0;
+    model_caps_ = provider ? provider->peek_model_capabilities(default_model_)
+                           : haicode::ModelCapabilities{};
     _UpdateStatusStrip();
-
-    // Async discovery: without an override or cache hit, ask the provider on a
-    // detached thread (Ollama /api/show, llama.cpp /props, LM Studio native
-    // models — each a blocking HTTP fetch that must never run on the looper).
-    // The reply corrects a provisional prefix-table value because live
-    // discovery outranks the table (see get_context_window tier 2).
-    if (override_ctx > 0 || !provider || peeked > 0)
-        return;
-
-    // Keep the provider alive even if a save swaps the registry during the fetch.
-    std::shared_ptr<haicode::Provider> prov = provider;
-    BMessenger msgr(this);
-    std::thread([prov, pid, mid, msgr]() {
-        int ctx = prov->get_model_context(mid);
-        BMessage reply(MSG_MODEL_CONTEXT);
-        reply.AddString("provider_id", pid.c_str());
-        reply.AddString("model_id",     mid.c_str());
-        reply.AddInt32("context",       ctx);
-        msgr.SendMessage(&reply);
-    }).detach();
-}
-
-void
-MainWindow::_DiscoverModelCaps()
-{
-    if (!engine_) return;
-    const std::string pid = default_provider_;
-    const std::string mid = default_model_;
-    auto prov = engine_->providers()->get(pid);
-    if (!prov) return;
-
-    // One worker at a time, tracked in caps_worker_ so QuitRequested can
-    // join it. The worker holds a provider reference (never a reference
-    // into this window) and talks back only through the messenger. The
-    // generation stamp lets the handler drop a reply already in flight
-    // across a provider/model switch.
-    std::lock_guard<std::mutex> lock(caps_worker_mu_);
-    if (caps_worker_.joinable()) caps_worker_.join();
-    const uint32 gen = ++caps_generation_;
-    BMessenger msgr(this);
-    caps_worker_ = std::thread([prov, pid, mid, gen, msgr]() {
-        haicode::ModelCapabilities c = prov->get_model_capabilities(mid);
-        BMessage reply(MSG_MODEL_CAPS);
-        reply.AddInt32("generation", static_cast<int32>(gen));
-        reply.AddString("provider_id", pid.c_str());
-        reply.AddString("model_id",     mid.c_str());
-        reply.AddInt32("vision",         c.vision);
-        reply.AddInt32("supports_tools", c.supports_tools);
-        reply.AddInt32("supports_thinking", c.supports_thinking);
-        reply.AddBool("effort_reported", c.effort_levels_reported);
-        for (const auto& lvl : c.effort_levels)
-            reply.AddString("effort_level", lvl.c_str());
-        msgr.SendMessage(&reply);
-    });
+    _RefreshEffortMenu();
+    if (discovery_)
+        discovery_->Submit({std::move(provider), default_model_, override_ctx <= 0 && peeked <= 0,
+                            generation, BMessenger(this)});
 }
 
 void
@@ -4320,43 +4210,39 @@ MainWindow::_RefreshEffortMenu()
 {
     if (!inf_effort_menu_) return;
 
-    // Remember what was chosen BEFORE clearing the menu — the marked item is
-    // about to be deleted. This is the value the engine currently sends.
-    const std::string chosen = _SelectedReasoningEffort();
+    const auto provider = discovery_provider_.lock();
+    const bool llama = provider && provider->kind() == "llamacpp";
+    const auto marked = haicode_gui::effective_effort_label(llama, default_model_,
+        model_caps_, requested_reasoning_effort_);
+    auto labels = haicode_gui::effort_menu_labels(model_caps_);
+    // A requested level this template's normal choices don't list is still
+    // sent as asked (the request is never rewritten by the menu), so it is
+    // inserted to stay visible and keep the radio mark — otherwise the field
+    // label goes blank. On an On/Off-only template a restored High is shown
+    // as-is; the tooltip reports it as the effective value.
+    if (!marked.empty() && marked != "Default"
+            && std::find(labels.begin(), labels.end(), marked) == labels.end())
+        labels.insert(labels.begin() + 2, marked);
 
-    // What to show is decided by the server's report (see effort_menu_labels).
-    const std::vector<std::string> labels =
-        haicode_gui::effort_menu_labels(model_caps_);
-
-    // Rebuild. Removing the marked item drops the radio mark, so re-apply it
-    // after; SetLabelFromMarked keeps the field's text in sync.
-    for (int32 i = inf_effort_menu_->CountItems() - 1; i >= 0; --i) {
-        auto* it = inf_effort_menu_->RemoveItem(i);
-        if (it) delete it;
-    }
-    for (const auto& lbl : labels) {
-        auto* it = new BMenuItem(lbl.c_str(), new BMessage(MSG_REASONING_SELECTED));
-        inf_effort_menu_->AddItem(it);
-    }
-
-    // Re-mark. A chosen Default/Off always survives. A chosen level that is
-    // still offered survives. One that vanished lands on the nearest offered
-    // level — never on Default.
-    std::string marked = chosen;
-    if (std::find(labels.begin(), labels.end(),
-                  haicode_gui::effort_value_to_label(chosen)) == labels.end())
-        marked = haicode_gui::effort_label_to_value(
-            haicode_gui::nearest_effort_label(labels, chosen));
-    for (int32 i = 0; i < inf_effort_menu_->CountItems(); ++i) {
-        auto* it = inf_effort_menu_->ItemAt(i);
-        if (!it) continue;
-        std::string lv = haicode_gui::effort_label_to_value(it->Label());
-        if (lv == marked && (marked != "" || it->Label()[0] == 'D')) {
-            it->SetMarked(true);
-            break;
-        }
+    for (int32 i = inf_effort_menu_->CountItems() - 1; i >= 0; --i)
+        delete inf_effort_menu_->RemoveItem(i);
+    for (const auto& label : labels) {
+        auto* msg = new BMessage(MSG_REASONING_SELECTED);
+        msg->AddInt64("generation", discovery_generation_);
+        msg->AddString("effort", haicode_gui::effort_label_to_value(label).c_str());
+        auto* item = new BMenuItem(label.c_str(), msg);
+        inf_effort_menu_->AddItem(item);
+        item->SetTarget(this);
+        if (label == marked) item->SetMarked(true);
     }
     inf_effort_menu_->SetLabelFromMarked(true);
+    const auto requested = haicode_gui::effort_value_to_label(requested_reasoning_effort_);
+    if (requested != marked) {
+        const auto tip = "Requested: " + requested + "; effective: " + marked;
+        inf_effort_field_->SetToolTip(tip.c_str());
+    } else {
+        inf_effort_field_->SetToolTip(static_cast<const char*>(nullptr));
+    }
 }
 
 void

@@ -306,7 +306,7 @@ HaiCodeApp::ReadyToRun()
     // --- 11. Create MainWindow ---
     main_window_ = new MainWindow(*engine_, *store_, project_dir_, config_.model,
         config_.provider, last_session_id_, global_layer_.values.start_new_session,
-        project_from_command_line_);
+        project_from_command_line_, &discovery_);
     *window_holder_ = main_window_;
     // Populate the provider dropdown from config now that MainWindow exists.
     main_window_->RebuildProviderMenu(config_.providers);
@@ -399,6 +399,7 @@ HaiCodeApp::QuitRequested()
     // QuitRequested (the window is queried before B_QUIT_REQUESTED reaches
     // the app; vetoing there vetoed the quit).
     if (relay_) bus_->unsubscribe_all();
+    discovery_.Stop();
 
     // Deletion workers reference engine_ and store_; join them before the
     // engine shuts down so no worker outlives what it touches.
@@ -412,6 +413,7 @@ HaiCodeApp::QuitRequested()
     // (no static destructors) rather than hanging the quit.
     std::atomic<bool> done{false};
     std::thread shut([&] {
+        discovery_.Join();
         if (engine_) engine_->shutdown();
         done = true;
     });

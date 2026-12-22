@@ -5,7 +5,8 @@
 
 namespace haicode {
 
-nlohmann::json build_openai_body(const LLMRequest& request, ServerFlavor flavor) {
+nlohmann::json build_openai_body(const LLMRequest& request, ServerFlavor flavor,
+                                  const ModelCapabilities& capabilities) {
     nlohmann::json body;
     body["model"]  = request.model_id;
     body["stream"] = true;
@@ -47,8 +48,8 @@ nlohmann::json build_openai_body(const LLMRequest& request, ServerFlavor flavor)
         // that only know that flag, like Qwen3) off instead.
         const std::string effort = llamacpp_map_effort(request.model_id,
                                                        request.reasoning_effort,
-                                                       request.server_effort_reported,
-                                                       request.server_effort_levels);
+                                                       capabilities.effort_levels_reported,
+                                                       capabilities.effort_levels);
         if (effort == "none") {
             body["reasoning_effort"] = effort;
             body["chat_template_kwargs"] = {{"enable_thinking", false}};

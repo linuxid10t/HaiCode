@@ -17,9 +17,7 @@
 #include <TabView.h>
 #include <TextControl.h>
 
-#include <atomic>
-#include <mutex>
-#include <thread>
+#include "ModelDiscovery.h"
 
 #include "ChatView.h"
 #include "Glyphs.h"
@@ -51,7 +49,8 @@ public:
                const std::string& default_provider,
                const std::string& last_session_id = {},
                bool start_new_session = false,
-               bool project_from_command_line = false);
+               bool project_from_command_line = false,
+               ModelDiscovery* discovery = nullptr);
 
     void MessageReceived(BMessage* msg) override;
     bool QuitRequested() override;
@@ -187,11 +186,6 @@ private:
     void _SetMode(haicode::SessionMode next);
     void _UpdateStatusStrip();
     void _UpdateMaxContext();
-    // Ask the server what the active model can do (llama.cpp /props: vision,
-    // tools, accepted effort levels). Runs on a tracked worker and replies
-    // via MSG_MODEL_CAPS; separate from _UpdateMaxContext because that one
-    // stops once a context override or cache hit exists.
-    void _DiscoverModelCaps();
     void _RefreshEffortMenu();
     // Push config_.thinking_display (via the engine) into ChatView.
     void _ApplyThinkingDisplay();
@@ -201,7 +195,7 @@ private:
     void _PersistProviderModel();
     void _ApplyInference();       // Inference tab Apply button
     haicode::InferenceParams _LoadInference() const;
-    std::string _SelectedReasoningEffort() const;
+    std::string requested_reasoning_effort_;
     void _RestoreInference();     // read model_json → fill inference fields
     void _RestoreInferenceFrom(const haicode::InferenceParams& p);
     std::array<std::string, 4> _InferenceFields() const;
@@ -391,15 +385,10 @@ private:
     int            session_cache_write_   = 0;
     int            current_context_tokens_ = 0;
     int            max_context_           = 0;
-    // Capabilities the active server reported for the active model
-    // (MSG_MODEL_CAPS). Defaults are "unknown", so the UI behaves exactly
-    // as before discovery until a reply arrives.
     haicode::ModelCapabilities model_caps_;
-    // Bumped on every provider/model switch; a caps reply carrying an older
-    // generation is dropped even if its ids happen to match again.
-    std::atomic<uint32>     caps_generation_{0};
-    std::thread             caps_worker_;
-    std::mutex              caps_worker_mu_;
+    ModelDiscovery* discovery_ = nullptr;  // Owned by the app.
+    int64 discovery_generation_ = 0;
+    std::weak_ptr<haicode::Provider> discovery_provider_;
     double         session_cost_          = 0.0;  // persisted total (MSG_COST_UPDATED)
     // Estimated cost of the request currently streaming; shown on top of
     // session_cost_ with a "~" until the next MSG_COST_UPDATED replaces it.

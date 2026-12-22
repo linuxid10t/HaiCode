@@ -1,7 +1,6 @@
-// Effort menu rules (gui/src/EffortMenu.cpp): the labels a server's report
-// shows, and the nearest-setting fallback for a choice that is no longer
-// offered. Default must never silently take the place of another setting.
+// Reported menu choices and their agreement with the actual request mapper.
 #include "EffortMenu.h"
+#include <haicode/model_capabilities.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -13,7 +12,7 @@ using haicode_gui::effort_all_labels;
 using haicode_gui::effort_label_to_value;
 using haicode_gui::effort_menu_labels;
 using haicode_gui::effort_value_to_label;
-using haicode_gui::nearest_effort_label;
+using haicode_gui::effective_effort_label;
 
 typedef std::vector<std::string> L;
 
@@ -77,45 +76,22 @@ int main()
     check(effort_menu_labels(both) == L({"Default", "Off", "High"}),
           "levels present: no On even with a switch");
 
-    // ---- nearest setting: Default never substitutes ----------------------
-    check(nearest_effort_label(L({"Default", "Off"}), "") == "",
-          "Default stays Default");
-    check(nearest_effort_label(L({"Default", "Off"}), "off") == "Off",
-          "Off is never moved");
-
-    // A vanished level steps DOWN to the nearest offered one.
-    check(nearest_effort_label(L({"Default", "Off", "Low", "High"}), "medium") == "Low",
-          "medium on {low,high} → low (down, never up to high)");
-    check(nearest_effort_label(L({"Default", "Off", "Low", "High"}), "max") == "High",
-          "max on {low,high} → high");
-    check(nearest_effort_label(L({"Default", "Off", "High"}), "xhigh") == "High",
-          "xhigh on {high} → high");
-    check(nearest_effort_label(L({"Default", "Off", "Medium", "High"}), "high") == "High",
-          "an offered level is itself (exact)");
-
-    // Nothing at or below: the LOWEST offered level, not Default. The user
-    // asked for thinking; "Default" would silently send nothing.
-    check(nearest_effort_label(L({"Default", "Off", "High"}), "minimal") == "High",
-          "minimal on {high} → high (never Default)");
-    check(nearest_effort_label(L({"Default", "Off", "Medium", "Max"}), "low") == "Medium",
-          "low on {medium,max} → medium (the lowest offered)");
-
-    // "On" vanishing from an on/off template that gained levels: the lowest
-    // real level is the closest instruction, never Default.
-    check(nearest_effort_label(L({"Default", "Off", "Low", "High"}), "on") == "Low",
-          "on on {low,high} → low");
-    // "On" is offered on a switch template: a vanished level becomes On
-    // only if nothing else is offered — which is the right floor there.
-    check(nearest_effort_label(L({"Default", "Off", "On"}), "max") == "On",
-          "max on an on/off template → On (the only thinking setting left)");
-    check(nearest_effort_label(L({"Default", "Off", "On"}), "minimal") == "On",
-          "minimal on an on/off template → On");
-
-    // A template with nothing but Default/Off: nothing to fall to. Caller
-    // keeps Default as the only valid radio state — it did not REPLACE a
-    // setting, there was no setting to keep.
-    check(nearest_effort_label(L({"Default", "Off"}), "high") == "",
-          "nothing offered: no nearest (caller keeps Default)");
+    for (const auto& caps : {unknown, levels, onoff, nothink, both}) {
+        for (const auto& label : all) {
+            const auto requested = effort_label_to_value(label);
+            auto mapped = haicode::llamacpp_map_effort("Hy3", requested,
+                caps.effort_levels_reported, caps.effort_levels);
+            const auto expected = mapped == "none" ? "Off" : effort_value_to_label(mapped);
+            check(effective_effort_label(true, "Hy3", caps, requested) == expected,
+                  "display agrees with the provider");
+        }
+    }
+    check(effective_effort_label(true, "x", levels, "minimal") == "Default", "do not round up");
+    check(effective_effort_label(true, "x", levels, "medium") == "Low", "round down");
+    check(effective_effort_label(true, "x", levels, "max") == "High", "round down to High");
+    check(effective_effort_label(true, "x", onoff, "high") == "Default", "do not turn On implicitly");
+    check(effective_effort_label(true, "x", onoff, "on") == "On", "explicit On survives");
+    check(effective_effort_label(false, "Hy3", unknown, "medium") == "Medium", "other providers unchanged");
 
     std::printf("All effort menu tests passed\n");
     return 0;
