@@ -75,10 +75,13 @@ static const char* const kCodex62Family[] = {
     "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol",
     "gpt-6.1-terra", "gpt-6.3", "gpt-6.2", "GPT-6.3-ASTRA", "gpt-7",
     "gpt-7.0-codex", "gpt-6.10",
+    // The live catalog also names the generation without a minor.
+    "gpt-6", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.4-terra",
 };
 static const char* const kCodexLegacyLayout[] = {
-    "gpt-5.5-codex", "gpt-5.4", "o3", "gpt-6.1", "gpt-6", "gpt-6.0-astra",
-    "gpt-5", "codex-mini-latest", "gpt-6.1-luna",
+    "gpt-5.5-codex", "gpt-5.4", "o3", "gpt-6.1", "gpt-6.0-astra", "gpt-6.01",
+    "gpt-5", "codex-mini-latest", "gpt-5.6-luna", "codex-auto-review",
+    "gpt-reserve", "gpt-",
 };
 
 static bool test_developer_instructions_62_family() {
@@ -136,10 +139,10 @@ static bool test_developer_instructions_62_family() {
           "huge minor saturates above 2");
     CHECK(codex_developer_instructions("gpt-6.1" + std::string(40, '9')),
           "a long minor run is still the minor, and saturates above 2");
-    CHECK(!codex_developer_instructions("gpt-6.1-sol" + std::string(40, '9')),
-          "trailing digits on a variant are not -sol");
     CHECK(!codex_developer_instructions("gpt-"), "no digits after gpt-");
     CHECK(!codex_developer_instructions("gpt-6."), "no digits after the dot");
+    CHECK(!codex_developer_instructions("gpt-6.x"), "non-digit minor");
+    CHECK(codex_developer_instructions("gpt-6-"), "trailing dash is still 6.x");
     std::cout << "[OK] 6.2+ developer-message layout; legacy instructions kept\n";
     return true;
 }

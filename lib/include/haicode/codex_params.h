@@ -19,10 +19,11 @@ inline constexpr const char* kOpenAIReasoningBlock = "openai_reasoning";
 // non-reasoning models reject.
 bool codex_model_reasons(const std::string& model_id);
 
-// True for the GPT-6.2+ Codex family (Astra / Sol / Terra and the bare
-// gpt-6.x ids). On these models the backend appends top-level `instructions`
-// AFTER `input`, beyond the cache breakpoints, and bills them uncached on
-// every request — so build_codex_body sends the system prompt as a leading
+// True for the GPT-6.2+ Codex family (gpt-6.2+, gpt-7+, and the bare
+// "gpt-6" / "gpt-6-astra" catalog names, which are the same generation).
+// On these models the backend appends top-level `instructions` AFTER
+// `input`, beyond the cache breakpoints, and bills them uncached on every
+// request — so build_codex_body sends the system prompt as a leading
 // developer message inside `input` instead.
 bool codex_developer_instructions(const std::string& model_id);
 
