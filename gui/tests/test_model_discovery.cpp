@@ -16,6 +16,7 @@
 #include <Menu.h>
 #include <MenuField.h>
 #include <MenuItem.h>
+#include <MessageQueue.h>
 #include <StringView.h>
 
 #include <atomic>
@@ -161,8 +162,11 @@ std::string Status(MainWindow& window)
 // after a fetch (MSG_MODELS_LOADED), so the snapshot menu can accept clicks.
 void PublishModels(MainWindow& window)
 {
-    BMessage loaded(MSG_MODELS_LOADED);
-    loaded.AddString("provider_id", "anthropic");
+    window.RebuildProviderMenu({{"anthropic", {"anthropic", "anthropic", "", ""}}});
+    auto* request = be_app->MessageQueue()->FindMessage(MSG_FETCH_MODELS, 0);
+    REQUIRE(request && request->GetInt64("model_request", 0) > 0);
+    BMessage loaded(*request);
+    loaded.what = MSG_MODELS_LOADED;
     for (const char* m : {"m-fast", "m-slow", "m-switch"})
         loaded.AddString("model", m);
     window.MessageReceived(&loaded);

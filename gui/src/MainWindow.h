@@ -83,8 +83,7 @@ public:
     // Mark the provider dropdown to match the given provider id.
     void SelectProvider(const std::string& provider_id);
 
-    // Rebuild the provider dropdown from a config providers map. Preserves the
-    // current selection if its id is still present; otherwise marks the first.
+    // Refresh the active session's menus without substituting the global defaults.
     void RebuildProviderMenu(const std::map<std::string, haicode::ProviderConfig>& providers);
 
 private:
@@ -190,7 +189,8 @@ private:
     // Push config_.thinking_display (via the engine) into ChatView.
     void _ApplyThinkingDisplay();
     void _RefreshModeButton();
-    void _FetchModels();                  // reset model dropdown to (loading…) and forward to be_app
+    void _RefreshSessionPicker();
+    void _FetchModels(const std::string& provider);
     void _ApplyProviderModelToActiveSession();
     void _PersistProviderModel();
     void _ApplyInference();       // Inference tab Apply button
@@ -236,6 +236,9 @@ private:
     std::string             default_model_;
     std::string             default_provider_ = "anthropic";
     std::string             active_session_id_;
+    std::vector<SnapshotMenu::Entry> provider_entries_;
+    int64                   model_request_ = 0;
+    std::string             model_list_provider_;
     std::optional<bool>      last_session_chat_;
     std::string             pending_plan_path_;
 

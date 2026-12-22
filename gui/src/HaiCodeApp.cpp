@@ -349,12 +349,6 @@ HaiCodeApp::ReadyToRun()
         SetupWindow* setup = new SetupWindow(BMessenger(this));
         setup->Show();
     }
-
-    // --- 14. Kick off initial model fetch for the provider that the session
-    // (loaded in the constructor via _SwitchToSession) already set. Posting
-    // MSG_FETCH_MODELS to MainWindow lets it read its own marked provider item
-    // rather than overriding it from config (which may differ from the session).
-    main_window_->PostMessage(new BMessage(MSG_FETCH_MODELS));
 }
 
 void
@@ -662,28 +656,22 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             if (msg->FindInt32("reply_what", &requested_what) == B_OK
                     && requested_what != 0)
                 reply_what = requested_what;
-            bool restore_selection = false;
-            msg->FindBool("restore_selection", &restore_selection);
+            BMessage reply(reply_what);
+            reply.AddString("provider_id", provider_id.c_str());
+            reply.AddInt64("model_request", msg->GetInt64("model_request", 0));
+            reply.AddString("session_id", msg->GetString("session_id", ""));
             if (!provider) {
-                // No key configured — send empty list so dropdown shows "(none available)"
-                BMessage reply(reply_what);
-                reply.AddString("provider_id", provider_id.c_str());
-                reply.AddBool("restore_selection", restore_selection);
                 reply_to.SendMessage(&reply);
                 break;
             }
 
-            BMessenger win_msgr(reply_to);
-            std::thread([provider, provider_id, win_msgr, reply_what, restore_selection]() {
+            std::thread([provider, reply_to, reply]() mutable {
                 std::string err;
                 auto models = provider->list_models(err);
-                BMessage reply(reply_what);
-                reply.AddString("provider_id", provider_id.c_str());
-                reply.AddBool("restore_selection", restore_selection);
                 reply.AddString("error", err.c_str());
                 for (auto& m : models)
                     reply.AddString("model", m.c_str());
-                win_msgr.SendMessage(&reply);
+                reply_to.SendMessage(&reply);
             }).detach();
             break;
         }
@@ -745,12 +733,8 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             }
             _RefreshProviders(signed_in);
             reply_config_apply(*msg, true);
-            if (main_window_) {
+            if (main_window_)
                 main_window_->PostMessage(new BMessage(MSG_SETTINGS_SAVED));
-                BMessage fetch(MSG_FETCH_MODELS);
-                fetch.AddString("provider_id", pid);
-                PostMessage(&fetch);
-            }
             break;
         }
         case MSG_PROVIDERS_UPDATED: {
@@ -1119,15 +1103,6 @@ HaiCodeApp::MessageReceived(BMessage* msg)
             reply_config_apply(*msg, true);
             main_window_->PostMessage(new BMessage(MSG_SETTINGS_SAVED));
 
-            // Re-fetch models for the currently selected provider.
-            std::string refresh_id = config_.provider;
-            if (refresh_id.empty() && !config_.providers.empty())
-                refresh_id = config_.providers.begin()->first;
-            if (!refresh_id.empty()) {
-                BMessage fetch(MSG_FETCH_MODELS);
-                fetch.AddString("provider_id", refresh_id.c_str());
-                PostMessage(&fetch);
-            }
             // A changed command in a project with other untrusted gated
             // settings: ask now, not at the next launch (without this the
             // command was silently ignored). Last, after the Settings window

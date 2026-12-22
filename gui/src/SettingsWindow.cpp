@@ -819,8 +819,10 @@ SettingsWindow::_RebuildProviderMenus()
     }
     if (fallback_index == 0)
         selected_fb_provider_.clear();
-    if (reviewer_index == 0)
+    if (reviewer_index == 0) {
         selected_rb_provider_.clear();
+        selected_rb_model_.clear();
+    }
     provider_menu_->Publish(std::move(primary), primary_index, "", BMessenger(this));
     fb_provider_menu_->Publish(std::move(fallback), fallback_index, "", BMessenger(this));
     rb_provider_menu_->Publish(std::move(reviewer), reviewer_index, "", BMessenger(this));
@@ -1129,7 +1131,11 @@ SettingsWindow::MessageReceived(BMessage* msg)
                 std::string provider;
                 if (!rb_provider_menu_->Accept(*msg, "provider_id", provider))
                     break;
-                selected_rb_provider_ = provider;
+                if (provider != selected_rb_provider_) {
+                    selected_rb_model_ = !provider.empty() && provider == config_.robo_buddy.provider
+                        ? config_.robo_buddy.model : "";
+                    selected_rb_provider_ = provider;
+                }
                 rb_provider_menu_->Select("provider_id", provider);
                 rb_provider_menu_->UpdateLabel(rb_provider_field_);
             }

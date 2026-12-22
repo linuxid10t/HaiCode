@@ -1314,8 +1314,7 @@ MainWindow::QuitRequested()
 void
 MainWindow::RebuildProviderMenu(const std::map<std::string, haicode::ProviderConfig>& providers)
 {
-    std::vector<SnapshotMenu::Entry> entries;
-    int32 selected = -1;
+    provider_entries_.clear();
     for (const auto& [id, p] : providers) {
         std::string type = p.type.empty()
             ? (id == "anthropic" ? "anthropic"
@@ -1323,28 +1322,36 @@ MainWindow::RebuildProviderMenu(const std::map<std::string, haicode::ProviderCon
         bool enabled = type != "chatgpt" || haicode::codex_auth_signed_in();
         BMessage message(MSG_FETCH_MODELS);
         message.AddString("provider_id", id.c_str());
-        entries.push_back({id + (enabled ? "" : " (sign in via Settings)"),
-                           message, enabled, true});
-        if (enabled && id == default_provider_)
-            selected = entries.size() - 1;
+        provider_entries_.push_back({id + (enabled ? "" : " (sign in via Settings)"),
+                                     message, enabled, true});
+    }
+    _RefreshSessionPicker();
+}
+
+void
+MainWindow::_RefreshSessionPicker()
+{
+    auto entries = provider_entries_;
+    int32 selected = -1;
+    int32 first = -1;
+    for (int32 i = 0; i < static_cast<int32>(entries.size()); ++i) {
+        if (!entries[i].enabled) continue;
+        if (first < 0) first = i;
+        if (default_provider_ == entries[i].message.GetString("provider_id", ""))
+            selected = i;
+    }
+    if (selected < 0 && default_model_.empty() && first >= 0) {
+        selected = first;
+        default_provider_ = entries[first].message.GetString("provider_id", "");
     }
     if (selected < 0) {
-        for (size_t i = 0; i < entries.size(); ++i) {
-            if (entries[i].enabled) {
-                selected = i;
-                const char* id = nullptr;
-                entries[i].message.FindString("provider_id", &id);
-                default_provider_ = id;
-                break;
-            }
-        }
-    }
-    if (entries.empty()) {
-        entries.push_back(SnapshotMenu::Placeholder("(none configured)"));
-        selected = 0;
+        selected = entries.size();
+        entries.push_back(SnapshotMenu::Placeholder(entries.empty() ? "(none configured)"
+            : default_provider_ + " (unavailable)"));
     }
     provider_menu_->Publish(std::move(entries), selected, "", BMessenger(this));
     provider_menu_->UpdateLabel(provider_field_);
+    _FetchModels(default_provider_);
 }
 
 void
@@ -1740,30 +1747,12 @@ MainWindow::MessageReceived(BMessage* msg)
             break;
         }
         case MSG_FETCH_MODELS: {
-            // Provider changed (or initial fetch from be_app/HaiCodeApp).
-            // The provider id is carried on the clicked item's message, not
-            // inferred from its label. For messages from outside the menu
-            // (settings save, startup), provider_id may be attached directly.
-            std::string pid = default_provider_;
-            if (provider_menu_->HasRevision(*msg)) {
-                if (!provider_menu_->Accept(*msg, "provider_id", pid))
-                    break;
-            } else {
-                const char* value = nullptr;
-                if (msg->FindString("provider_id", &value) == B_OK)
-                    pid = value;
-            }
-            // Re-mark the provider dropdown too: external fetches (settings
-            // save, startup) don't go through the menu's radio selection, so
-            // without this the label would keep showing the old provider.
-            SelectProvider(pid);
-            // Refresh the context meter now rather than waiting for
-            // MSG_MODELS_LOADED — the provider changed, so the old model's
-            // window is already wrong for the next prompt.
-            _UpdateMaxContext();
-            _ApplyProviderModelToActiveSession();
-            _PersistProviderModel();
-            _FetchModels();
+            std::string pid;
+            if (!provider_menu_->Accept(*msg, "provider_id", pid)) break;
+            // Commit the pair only after this provider supplies a model.
+            provider_menu_->Select("provider_id", pid);
+            provider_menu_->UpdateLabel(provider_field_);
+            _FetchModels(pid);
             break;
         }
         case MSG_MODEL_SELECTED: {
@@ -1822,67 +1811,52 @@ MainWindow::MessageReceived(BMessage* msg)
             // Model dropdown clicked while the last load failed — re-fetch.
             // The flag gate lives here so ModelMenuField stays stateless.
             if (models_load_failed_)
-                _FetchModels();
+                _FetchModels(model_list_provider_);
             break;
         }
         case MSG_MODELS_LOADED: {
-            // Discard results from a provider that is no longer selected.
-            // Without this check, a stale fetch (e.g. Anthropic completing
-            // after the user switched to OpenAI) overwrites default_model_
-            // and patches the active session with the wrong provider's model.
-            {
-                const char* loaded_pid = nullptr;
-                if (msg->FindString("provider_id", &loaded_pid) == B_OK
-                        && loaded_pid && loaded_pid != default_provider_) {
-                    break;
-                }
-            }
+            if (msg->GetInt64("model_request", -1) != model_request_
+                    || active_session_id_ != msg->GetString("session_id", "")
+                    || model_list_provider_ != msg->GetString("provider_id", ""))
+                break;
 
-            // Repopulate model dropdown with server-provided list.
-            // default_model_ is preserved across the repopulation: if the
-            // freshly fetched list still contains it, we re-mark it; otherwise
-            // we fall back to the first available model and update
-            // default_model_ to match.
-            // A completed load (even an empty one) is not a failure — only the
-            // explicit error branch below re-arms the click-to-retry flag.
-            bool restore_selection = false;
-            msg->FindBool("restore_selection", &restore_selection);
-            models_load_failed_ = false;
+            const bool restore_selection = model_list_provider_ == default_provider_
+                && !default_model_.empty();
             std::vector<SnapshotMenu::Entry> entries;
             int32 selected = 0;
             bool model_found = false;
             const char* model = nullptr;
             for (int32 i = 0; msg->FindString("model", i, &model) == B_OK; ++i) {
+                if (!*model) continue;
                 BMessage selection(MSG_MODEL_SELECTED);
                 selection.AddString("model_id", model);
                 entries.push_back({short_model_label(model), selection});
-                if (default_model_ == model) {
+                if (restore_selection && default_model_ == model) {
                     selected = entries.size() - 1;
                     model_found = true;
                 }
             }
-            if (restore_selection && !model_found && !default_model_.empty()) {
+            const bool commit = !restore_selection && !entries.empty();
+            models_load_failed_ = entries.empty() && *msg->GetString("error", "");
+            if (restore_selection && !model_found) {
                 selected = entries.size();
                 entries.push_back(SnapshotMenu::Placeholder(short_model_label(default_model_)));
             }
             if (entries.empty()) {
                 std::string label = "(none available)";
-                const char* error = nullptr;
-                if (msg->FindString("error", &error) == B_OK && error && *error) {
-                    label = std::string("(fetch failed: ") + error + ")";
-                    models_load_failed_ = true;
-                }
+                if (models_load_failed_)
+                    label = std::string("(fetch failed: ") + msg->GetString("error", "") + ")";
                 entries.push_back(SnapshotMenu::Placeholder(label));
-            } else if (!restore_selection) {
-                entries[selected].message.FindString("model_id", &model);
-                default_model_ = model;
+            } else if (commit) {
+                SelectProvider(model_list_provider_);
+                default_model_ = entries[selected].message.GetString("model_id", "");
+                send_btn_->SetEnabled(true);
             }
             model_menu_->Publish(std::move(entries), selected,
-                                 default_provider_, BMessenger(this));
+                                 model_list_provider_, BMessenger(this));
             model_menu_->UpdateLabel(model_field_);
             _UpdateMaxContext();
-            // Restoration is read-only, even if the stored model is no longer listed.
-            if (!restore_selection) {
+            if (commit) {
                 _ApplyProviderModelToActiveSession();
                 _PersistProviderModel();
             }
@@ -2012,6 +1986,7 @@ MainWindow::_NewSession()
     if (sid.empty()) return;
     _SaveActiveDraft();
     active_session_id_ = sid;
+    if (model_request_ != 0) _RefreshSessionPicker();
     if (relay_) relay_->set_active_session(sid);
     stream_step_id_.clear();
     loaded_row_gen_ = 0;
@@ -2085,39 +2060,13 @@ MainWindow::_SelectSession(int idx)
             chat_view_->SetBaseDirectory(project_dir_);
         }
 
-        // Restore provider + model dropdowns
-        std::string prev_provider = default_provider_;
-        std::string provider_id, model_id;
-        try {
-            auto mj = nlohmann::json::parse(si->model_json);
-            provider_id = mj.value("provider_id", "");
-            model_id    = mj.value("id", "");
-        } catch (...) {}
-
-        if (!provider_id.empty())
-            SelectProvider(provider_id);
-
-        if (!model_id.empty()) {
-            default_model_ = model_id;
-            if (model_menu_->Select("model_id", model_id))
-                model_menu_->UpdateLabel(model_field_);
-            else {
-                model_menu_->Publish({SnapshotMenu::Placeholder(short_model_label(model_id))},
-                                     0, default_provider_, BMessenger(this));
-                model_menu_->UpdateLabel(model_field_);
-            }
-        }
-
-        if (!provider_id.empty() && provider_id != prev_provider) {
-            // Cross-provider switch: the model dropdown still holds the
-            // previous provider's list. Refetch so it matches the restored
-            // provider; MSG_MODELS_LOADED re-marks this session's model if
-            // present in the new list (default_model_ is preserved).
-            BMessage fetch(MSG_FETCH_MODELS);
-            fetch.AddString("provider_id", provider_id.c_str());
-            fetch.AddBool("restore_selection", true);
-            be_app->PostMessage(&fetch);
-        }
+        // At startup the provider menu isn't populated until after construction.
+        const auto model = nlohmann::json::parse(si->model_json, nullptr, false);
+        default_provider_ = model.is_object() && model.contains("provider_id")
+            && model["provider_id"].is_string() ? model["provider_id"].get<std::string>() : "anthropic";
+        default_model_ = model.is_object() && model.contains("id") && model["id"].is_string()
+            ? model["id"].get<std::string>() : "";
+        if (model_request_ != 0) _RefreshSessionPicker();
     }
 
     chat_view_->Clear();
@@ -2343,6 +2292,7 @@ MainWindow::_RestoreDraft(const std::string& session_id)
 void
 MainWindow::_SubmitPrompt()
 {
+    if (!send_btn_->IsEnabled()) return;
     if (active_session_id_.empty()) {
         _NewSession();
     }
@@ -4263,22 +4213,20 @@ MainWindow::_ApplyThinkingDisplay()
 }
 
 void
-MainWindow::_FetchModels()
+MainWindow::_FetchModels(const std::string& provider)
 {
-    // A load is now in flight; a dropdown click won't re-trigger it.
     models_load_failed_ = false;
-
-    // Immediately reset the model dropdown so the user isn't shown the
-    // previous provider's models with a stale mark while the fetch is
-    // in flight. default_model_ is preserved so that if the fetch fails
-    // or returns no matches, the next session still uses a sensible
-    // value.
-    model_menu_->Publish({SnapshotMenu::Placeholder("(loading…)")}, 0,
-                         default_provider_, BMessenger(this));
+    model_list_provider_ = provider;
+    send_btn_->SetEnabled(provider == default_provider_ && !default_model_.empty());
+    const auto label = provider == default_provider_ && !default_model_.empty()
+        ? short_model_label(default_model_) : "(loading…)";
+    model_menu_->Publish({SnapshotMenu::Placeholder(label)}, 0, provider, BMessenger(this));
     model_menu_->UpdateLabel(model_field_);
 
     BMessage fwd(MSG_FETCH_MODELS);
-    fwd.AddString("provider_id", default_provider_.c_str());
+    fwd.AddString("provider_id", provider.c_str());
+    fwd.AddString("session_id", active_session_id_.c_str());
+    fwd.AddInt64("model_request", ++model_request_);
     be_app->PostMessage(&fwd);
 }
 

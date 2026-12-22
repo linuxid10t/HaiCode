@@ -290,6 +290,42 @@ int main()
         check(boolean(saved, "robo_buddy_enabled"));
     }
 
+    // A saved model belongs to its provider, even while the new list is pending.
+    for (bool loaded : {false, true}) {
+        SaveSink sink;
+        SettingsWindow window(reviewer_config(), BMessenger(&sink), "/tmp", false);
+        window.Hide();
+        auto* providers = field(&window, "rb_provider_field")->Menu();
+        providers->AddDynamicItem(BMenu::B_INITIAL_ADD);
+        for (int32 i = 0; i < providers->CountItems(); ++i) {
+            auto* msg = providers->ItemAt(i)->Message();
+            if (msg && str(*msg, "provider_id") == "worker") {
+                BMessage pick(*msg);
+                window.MessageReceived(&pick);
+                break;
+            }
+        }
+        BMessage late(MSG_RB_MODELS_LOADED);
+        late.AddString("provider_id", "strong");
+        late.AddString("model", "big-model");
+        window.MessageReceived(&late);
+        if (loaded) {
+            BMessage models(MSG_RB_MODELS_LOADED);
+            models.AddString("provider_id", "worker");
+            models.AddString("model", "worker-model");
+            window.MessageReceived(&models);
+            auto* menu = field(&window, "rb_model_field")->Menu();
+            menu->AddDynamicItem(BMenu::B_INITIAL_ADD);
+            check(menu->CountItems() == 1);
+            check(menu->FindMarked() && menu->FindMarked()->Message());
+            check(str(*menu->FindMarked()->Message(), "model_id") == "worker-model");
+        }
+        BMessage saved = click_save(window, sink);
+        check(str(saved, "robo_buddy_provider") == "worker");
+        check(str(saved, "robo_buddy_model") == (loaded ? "worker-model" : ""));
+        check(boolean(saved, "robo_buddy_enabled") == loaded);
+    }
+
     // Regression 3: the fetch fails outright. The saved model is still the
     // user's choice and must be written back unchanged.
     {

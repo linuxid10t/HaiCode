@@ -93,6 +93,10 @@ target_include_directories(test_provider_setup PRIVATE ${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(test_provider_setup PRIVATE haicode ${BE_LIB} ${ROOT_LIB})
 add_test(NAME provider_setup COMMAND test_provider_setup)
 
+add_executable(test_session_picker tests/test_session_picker.cpp)
+target_link_libraries(test_session_picker PRIVATE haicode-gui-core)
+add_test(NAME session_picker COMMAND test_session_picker)
+
 add_executable(test_snapshot_menu tests/test_snapshot_menu.cpp src/SnapshotMenu.cpp)
 target_include_directories(test_snapshot_menu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(test_snapshot_menu PRIVATE ${BE_LIB} ${ROOT_LIB})
