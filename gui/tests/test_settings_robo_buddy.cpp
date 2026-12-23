@@ -15,6 +15,7 @@
 #include <MenuItem.h>
 #include <MessageQueue.h>
 #include <Messenger.h>
+#include <TextControl.h>
 #include <Window.h>
 #include <kernel/OS.h>
 
@@ -253,7 +254,11 @@ int main()
         SaveSink sink;
         SettingsWindow window(reviewer_config(), BMessenger(&sink), "/tmp", false);
         window.Hide();
+        auto* calls = dynamic_cast<BTextControl*>(window.FindView("rb_calls"));
+        check(calls && calls->IsEnabled() && std::string(calls->Text()) == "5");
+        calls->SetText("9");
         BMessage saved = click_save(window, sink);
+        check(saved.GetInt32("robo_buddy_max_calls_per_turn", 0) == 9);
         check(str(saved, "robo_buddy_provider") == "strong");
         check(str(saved, "robo_buddy_model") == "big-model");
         check(boolean(saved, "robo_buddy_enabled"));

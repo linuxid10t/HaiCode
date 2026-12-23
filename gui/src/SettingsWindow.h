@@ -151,6 +151,7 @@ private:
     // Robo-Buddy reviewer pair: the stronger model that critiques the
     // worker's focused questions. "(none)" provider = feature off.
     BCheckBox*     rb_enabled_check_   = nullptr;
+    BTextControl*  rb_calls_field_     = nullptr;
     SnapshotMenu*  rb_provider_menu_   = nullptr;
     BMenuField*    rb_provider_field_  = nullptr;
     SnapshotMenu*  rb_model_menu_      = nullptr;

@@ -1024,9 +1024,10 @@ HaiCodeApp::MessageReceived(BMessage* msg)
                 g.vision_fallback_model    = fb_model    ? fb_model    : "";
             }
 
-            // Robo-Buddy reviewer pair. The window sends enabled=false unless
-            // a provider and a fetched model are both chosen; limits keep
-            // their stored or default values (not edited in this tab).
+            const int32 calls = msg->GetInt32("robo_buddy_max_calls_per_turn", 0);
+            if (calls >= 1 && calls <= haicode::RoboBuddyConfig::kMaxCalls)
+                g.robo_buddy.max_calls_per_turn = calls;
+            // The window sends enabled=false unless a provider and model are chosen.
             bool rb_enabled = false;
             const char* rb_provider = nullptr;
             const char* rb_model = nullptr;

@@ -365,22 +365,31 @@ static bool budget_and_dedup() {
     fx.run({Fixture::review("same"), Fixture::review("same")});
     TEST_REQUIRE(fx.reviewer->requests.size() == 1, "identical packet reuses the completed review");
     CHECK(fx.results().size() == 2, "both tool calls answered");
-    // A third distinct call in the same turn exceeds the per-turn budget.
-    fx.run({Fixture::review("first"), Fixture::review("second"), Fixture::review("third")});
-    TEST_REQUIRE(fx.reviewer->requests.size() == 3, "two more calls allowed, third refused");
+    fx.run({Fixture::review("first"), Fixture::review("second"), Fixture::review("third"),
+            Fixture::review("fourth"), Fixture::review("fifth"), Fixture::review("sixth")});
+    TEST_REQUIRE(fx.reviewer->requests.size() == 6, "five more calls allowed, sixth refused");
     auto rs = fx.results();
-    auto third = json::parse(rs.back().data_json);
-    CHECK(third["success"] == false
-          && third["output"].get<std::string>().find("budget") != std::string::npos,
-          "over-budget call refused without a reviewer request");
-    // Clarification disabled: only one call per turn.
-    fx.reviewer->requests.clear();
-    fx.config.robo_buddy.allow_clarification = false;
-    Fixture::ids = 0;
-    fx.engine = std::make_unique<SessionEngine>(fx.store, fx.registry, fx.tools,
-                                                fx.permissions, fx.bus, fx.config);
-    fx.run({Fixture::review("a"), Fixture::review("b")});
-    TEST_REQUIRE(fx.reviewer->requests.size() == 1, "clarification off → one call per turn");
+    auto refused = json::parse(rs.back().data_json);
+    CHECK(refused["success"] == false
+          && refused["output"].get<std::string>().find("5 calls") != std::string::npos,
+          "over-budget call reports the limit without a reviewer request");
+    Fixture custom;
+    custom.config.robo_buddy.max_calls_per_turn = 3;
+    custom.start();
+    custom.worker->script = {{Fixture::review("a")}, {Fixture::review("b")},
+                             {Fixture::review("c")}, {Fixture::review("d")}};
+    custom.engine->submit_prompt(custom.sid, "review and follow up");
+    wait_idle(*custom.engine, custom.sid);
+    CHECK(custom.reviewer->requests.size() == 3 && custom.results().size() == 4
+          && custom.worker->last_request.system.find("Limit: 3 review calls") != std::string::npos,
+          "custom limit advertised and enforced across steps");
+    custom.run({Fixture::review("a")});
+    CHECK(custom.reviewer->requests.size() == 4, "new turn resets budget and deduplication");
+    Fixture single;
+    single.config.robo_buddy.max_calls_per_turn = 1;
+    single.start();
+    single.run({Fixture::review("a"), Fixture::review("b")});
+    TEST_REQUIRE(single.reviewer->requests.size() == 1, "one-call limit disables follow-ups");
     std::cout << "[OK] per-turn budget and identical-packet reuse\n";
     return true;
 }
@@ -507,7 +516,7 @@ static bool review_guidance_tracks_availability() {
     }
     {
         Fixture fx;
-        fx.config.robo_buddy.allow_clarification = false;
+        fx.config.robo_buddy.max_calls_per_turn = 1;
         fx.start();
         fx.run({});
         const auto& req = fx.worker->last_request;

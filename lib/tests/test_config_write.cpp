@@ -416,6 +416,10 @@ static bool reviewer_effort_round_trips() {
     CHECK(!nlohmann::json::parse(read_file(path)).contains("robo_buddy"),
           "untouched settings add no reviewer block");
     using Mode = haicode::RoboBuddyConfig::EffortMode;
+    cfg.robo_buddy.max_calls_per_turn = 8;
+    CHECK(haicode::sync_global_scope(cfg, path, err), err);
+    CHECK(haicode::load_layer(path).values.robo_buddy.max_calls_per_turn == 8,
+          "custom reviewer limit persists even when disabled");
     cfg.robo_buddy.effort = "xhigh";
     for (auto mode : {Mode::User, Mode::Default, Mode::Agent, Mode::User}) {
         cfg.robo_buddy.effort_mode = mode;

@@ -37,7 +37,9 @@ struct RoboBuddyConfig {
     // code change.
     int input_tokens = 0;
     int output_tokens = 0;
-    bool allow_clarification = true;
+    static constexpr int kDefaultCalls = 5;
+    static constexpr int kMaxCalls = 100;
+    int max_calls_per_turn = kDefaultCalls;
     // Who picks the reviewer's reasoning effort:
     //   Default — send none; the backend uses its own default for the model.
     //   User    — send `effort` below, mapped by each provider's level table.

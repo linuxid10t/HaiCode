@@ -325,7 +325,9 @@ ConfigLayer load_layer(const std::string& path) {
             if (field("model").is_string()) buddy.model = field("model").get<std::string>();
             buddy.input_tokens = budget("input_tokens", buddy.input_tokens, 16000);
             buddy.output_tokens = budget("output_tokens", buddy.output_tokens, 2000);
-            buddy.allow_clarification = field("allow_clarification") != false;
+            const int legacy = field("allow_clarification") == false ? 1 : RoboBuddyConfig::kDefaultCalls;
+            const int calls = budget("max_calls_per_turn", legacy, RoboBuddyConfig::kMaxCalls);
+            buddy.max_calls_per_turn = calls > 0 ? calls : legacy;
             // "default" | "user" | "agent"; anything else is Default so a
             // typo never reaches the wire as a bad level.
             if (field("effort_mode").is_string()) {
@@ -679,13 +681,13 @@ nlohmann::json global_scope_json(const AppConfig& cfg) {
     const auto& buddy = cfg.robo_buddy;
     if (buddy.enabled || !buddy.provider.empty() || !buddy.model.empty()
             || buddy.input_tokens != 0 || buddy.output_tokens != 0
-            || !buddy.allow_clarification
+            || buddy.max_calls_per_turn != RoboBuddyConfig::kDefaultCalls
             || buddy.effort_mode != RoboBuddyConfig::EffortMode::Default
             || !buddy.effort.empty()) {
         nlohmann::json rb = {{"enabled", buddy.enabled}, {"provider", buddy.provider},
                              {"model", buddy.model}, {"input_tokens", buddy.input_tokens},
                              {"output_tokens", buddy.output_tokens},
-                             {"allow_clarification", buddy.allow_clarification}};
+                             {"max_calls_per_turn", buddy.max_calls_per_turn}};
         if (buddy.effort_mode != RoboBuddyConfig::EffortMode::Default)
             rb["effort_mode"] = buddy.effort_mode == RoboBuddyConfig::EffortMode::User ? "user" : "agent";
         if (!buddy.effort.empty()) rb["effort"] = buddy.effort;

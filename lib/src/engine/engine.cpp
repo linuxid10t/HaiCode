@@ -956,10 +956,8 @@ ToolResult SessionEngine::run_review(const ReviewRequest& req, const ToolContext
     }
     const RoboBuddyConfig& buddy = conf->merged.robo_buddy;
 
-    // Budget: one reviewer call per user turn; a clarification round only
-    // when the user allows it. Counted before the call so a failure cannot
-    // be retried for free.
-    const int max_calls = buddy.allow_clarification ? 2 : 1;
+    // Count attempted calls so failures cannot be retried for free.
+    const int max_calls = buddy.max_calls_per_turn;
     std::string dedup = review_dedup_key(req);
     {
         std::lock_guard<std::mutex> lock(mu_);
@@ -2492,8 +2490,13 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                 || !tools_.get("request_review")) return {};
         std::string block = kRoboBuddyInstructions;
         block += mode == SessionMode::Plan ? kRoboBuddyPlanModeNote : kRoboBuddyBuildModeNote;
-        block += buddy.allow_clarification ? kRoboBuddyClarificationNote
-                                          : "Do not make a second review call this turn.\n";
+        if (buddy.max_calls_per_turn == 1) {
+            block += "Only one review call per user turn. No follow-ups.\n";
+        } else {
+            block += "Limit: " + std::to_string(buddy.max_calls_per_turn)
+                + " review calls per user turn, including the initial review. ";
+            block += kRoboBuddyClarificationNote;
+        }
         if (buddy.effort_mode == RoboBuddyConfig::EffortMode::Agent)
             block += kRoboBuddyAgentEffortNote;
         return block;

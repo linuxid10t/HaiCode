@@ -1,4 +1,4 @@
-1	English	application/x-vnd.haicode	1629901833
+1	English	application/x-vnd.haicode	3098196298
 Export Session…	MainWindow		Export Session…
 Model:	SetupWindow		Model:
 Check free disk space and that the settings directory is writable.	ErrorPresenter		Check free disk space and that the settings directory is writable.
@@ -139,8 +139,10 @@ Check that the settings directory exists and is readable.	ErrorPresenter		Check 
 build ✓	MainWindow		build ✓
 	ModelDatabaseWindow		
 General	SettingsWindow		General
+Enter a Robo-Buddy call limit from 1 to 100.	SettingsWindow		Enter a Robo-Buddy call limit from 1 to 100.
 Move Up	PermissionsCenterWindow		Move Up
 Loaded project configuration	PermissionsCenterWindow		Loaded project configuration
+Includes the initial review and all follow-ups.	SettingsWindow		Includes the initial review and all follow-ups.
 Check the provider settings; the terminal log has details.	ErrorPresenter		Check the provider settings; the terminal log has details.
 OK	ErrorPresenter		OK
 Attach	MainWindow		Attach
@@ -244,6 +246,7 @@ Authentication with the provider failed.	ErrorPresenter		Authentication with the
 Enter an API key first.	SetupWindow		Enter an API key first.
 Skills	MainWindow		Skills
  model found.	SetupWindow		 model found.
+Max calls per turn:	SettingsWindow		Max calls per turn:
 Context window:	ModelDatabaseWindow		Context window:
 An internal error interrupted the turn.	ErrorPresenter		An internal error interrupted the turn.
 Check the model and inference settings for this session.	ErrorPresenter		Check the model and inference settings for this session.

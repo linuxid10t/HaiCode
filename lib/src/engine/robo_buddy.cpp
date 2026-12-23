@@ -217,8 +217,8 @@ std::string format_review_result(const ReviewResult& result,
                          + std::to_string(latency_ms) + " ms). ";
     if (result.status == ReviewStatus::NeedsContext) {
         return header + "Needs context: " + result.question
-            + "\nSend the requested evidence in another request_review call,"
-              " or answer the question yourself if you already know.";
+            + "\nIf review calls remain, send the original question and requested evidence"
+              " in a follow-up request_review call. Otherwise investigate independently.";
     }
     if (result.status == ReviewStatus::NoIssues) {
         return header + "No issues found in the evidence shown. This is not an"

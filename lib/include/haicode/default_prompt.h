@@ -232,7 +232,9 @@ constexpr const char* kRoboBuddyPlanModeNote =
     " source or diff hunks. Stay read-only; do not claim to have run tests.\n";
 
 constexpr const char* kRoboBuddyClarificationNote =
-    "A second call is allowed only if the reviewer requests clarification.\n";
+    "Use follow-ups as needed to supply missing context, challenge findings or verify fixes. "
+    "Each call is independent: include the relevant prior finding and updated evidence. "
+    "Stop when resolved; the limit is not a target.\n";
 
 // Appended after kRoboBuddyInstructions only when the reviewer's effort mode
 // is Agent (RoboBuddyConfig::EffortMode::Agent). In the other two modes the

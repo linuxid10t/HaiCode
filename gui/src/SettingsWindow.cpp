@@ -2,6 +2,7 @@
 #include "Messages.h"
 #include "ModelMenuField.h"
 
+#include <Alert.h>
 #include <Application.h>
 #include <Button.h>
 #include <CheckBox.h>
@@ -488,6 +489,10 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         new BMessage(MSG_RB_ENABLED));
     rb_enabled_check_->SetValue(config_.robo_buddy.enabled ? B_CONTROL_ON : B_CONTROL_OFF);
     rb_was_on_ = config_.robo_buddy.enabled;
+    rb_calls_field_ = new BTextControl("rb_calls", B_TRANSLATE("Max calls per turn:"),
+        std::to_string(config_.robo_buddy.max_calls_per_turn).c_str(), nullptr);
+    rb_calls_field_->SetDivider(label_w);
+    rb_calls_field_->SetToolTip(B_TRANSLATE("Includes the initial review and all follow-ups."));
     rb_provider_menu_ = new SnapshotMenu("rb_provider");
     rb_provider_field_ = new BMenuField("rb_provider_field", B_TRANSLATE("Reviewer provider:") , rb_provider_menu_);
     rb_model_menu_ = new SnapshotMenu("rb_model");
@@ -648,6 +653,7 @@ SettingsWindow::SettingsWindow(const haicode::AppConfig& config,
         .Add(rb_enabled_check_)
         .Add(rb_provider_field_)
         .Add(rb_model_field_)
+        .Add(rb_calls_field_)
         .Add(new BStringView("rb_effort_label", B_TRANSLATE("Reviewer reasoning effort:") ))
         .Add(rb_effort_default_radio_)
         .Add(rb_effort_agent_radio_)
@@ -840,6 +846,7 @@ SettingsWindow::_UpdateRBEnabled()
     // Provider menu stays reachable while on (so "(none)" can be picked);
     // the model picker needs a provider to fetch from.
     rb_provider_field_->SetEnabled(on);
+    rb_calls_field_->SetEnabled(on);
     rb_model_field_->SetEnabled(on && !provider.empty());
     // Ticking the checkbox on with a provider already selected must load its
     // models: nothing else does, and the picker would sit at "(off)".
@@ -1281,6 +1288,17 @@ void
 SettingsWindow::_Save()
 {
     BMessage saved(MSG_SETTINGS_SAVED);
+    const char* text = rb_calls_field_->Text();
+    char* end = nullptr;
+    const long calls = std::strtol(text, &end, 10);
+    if (end != text && *end == '\0' && calls >= 1 && calls <= haicode::RoboBuddyConfig::kMaxCalls) {
+        saved.AddInt32("robo_buddy_max_calls_per_turn", static_cast<int32>(calls));
+    } else if (rb_calls_field_->IsEnabled()) {
+        rb_calls_field_->MakeFocus();
+        (new BAlert("review limit", B_TRANSLATE("Enter a Robo-Buddy call limit from 1 to 100."),
+            B_TRANSLATE("OK")))->Go(nullptr);
+        return;
+    }
     saved.AddString("providers", provider_json(config_.providers).dump().c_str());
 
     // Scalars from the General/Tools tabs.

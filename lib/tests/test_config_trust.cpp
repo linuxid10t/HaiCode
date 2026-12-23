@@ -429,12 +429,20 @@ static bool robo_buddy_is_global_only() {
         CHECK(buddy.ready() && buddy.provider == "review" && buddy.model == "strong",
               "project cannot change or enable reviewer");
         CHECK(buddy.input_tokens == 1200 && buddy.output_tokens == 300
-              && !buddy.allow_clarification, "project cannot change reviewer limits");
+              && buddy.max_calls_per_turn == 1, "legacy opt-out survives project overrides");
         if (!trusted) {
             std::string err;
             CHECK(haicode::store_trust_record(store_path(), proj_dir(), trust.fingerprint, err), err);
         }
     }
+    for (const char* value : {"0", "-1", "101", "1.5", "18446744073709551615"}) {
+        write_file(store_path(), std::string(R"({"robo_buddy":{"max_calls_per_turn":)") + value + "}}");
+        CHECK(haicode::load_layer(store_path()).values.robo_buddy.max_calls_per_turn == 5,
+              "invalid review call budget defaults to five");
+    }
+    write_file(store_path(), R"({"robo_buddy":{"allow_clarification":false,"max_calls_per_turn":7}})");
+    CHECK(haicode::load_layer(store_path()).values.robo_buddy.max_calls_per_turn == 7,
+          "explicit call limit overrides legacy flag");
     const auto off = haicode::load_session_config({}, proj_dir(), store_path());
     CHECK(!off.merged.robo_buddy.ready(), "even a trusted project cannot opt in");
     write_file(store_path(), R"({"robo_buddy":{"enabled":true,"provider":"review","input_tokens":18446744073709551615,"output_tokens":-1}})");
