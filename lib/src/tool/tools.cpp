@@ -1138,8 +1138,8 @@ public:
 
 // ---- ProposePlanTool ----
 //
-// Only meaningful in Plan mode (the engine filters it out of tool_defs in
-// Build mode). Writes the plan markdown to <project_dir>/.haicode/plans/
+// Meaningful in Plan and Build modes (absent in Chat via the mode
+// allowlist). Writes the plan markdown to <project_dir>/.haicode/plans/
 // and returns the path so the engine can surface it in the PlanProposed
 // event. The engine ends the turn after this tool runs.
 
@@ -1147,9 +1147,9 @@ class ProposePlanTool : public Tool {
 public:
     std::string name() const override { return "propose_plan"; }
     std::string description() const override {
-        return "Submit an implementation plan for user approval. Only available "
-               "in Plan mode. After calling this, stop and wait for the user "
-               "to approve before making any changes.";
+        return "Submit an implementation plan for user approval. After calling "
+               "this, stop and wait for the user to approve before making any "
+               "changes.";
     }
     nlohmann::json input_schema() const override {
         return {
