@@ -246,6 +246,14 @@ public:
     // is already running for the session (to avoid DB contention).
     void compact_now(const std::string& session_id);
 
+    bool plan_pending(const std::string& sid, const std::string& call,
+                      const std::string& path);
+    bool decide_plan(const std::string& sid, const std::string& call,
+                     const std::string& path, bool approved);
+    bool ask_pending(const std::string& sid, const std::string& call, uint64_t request);
+    bool answer_question(const std::string& sid, const std::string& call,
+                         uint64_t request, const std::string& answer);
+
     // Supply an answer to a pending ask_user question. Unblocks the agentic
     // loop that called ask_user. Called by the GUI event handler.
     void reply_to_ask(const std::string& session_id,
@@ -547,9 +555,17 @@ private:
     // survives; never persisted as its own message row. Guarded by mu_.
     std::map<std::string, std::string> pending_mode_notice_;
 
-    // Prompts submitted while foreground work is running: rows are persisted
-    // only when the prompt's turn actually starts, so a mid-turn submission
-    // can never land between a tool_use row and its results. Guarded by mu_.
+    struct Proposal {
+        std::string call, path, directory, markdown;
+        bool queued = false;
+    };
+    std::map<std::string, Proposal> pending_plans_;
+    std::map<std::string, Proposal> approved_plans_;
+    std::string approved_path(const std::string& sid, const std::string& directory);
+    std::string retirement_path(const std::string& sid, const std::string& directory);
+    bool start_approval(const std::string& sid, const std::string& path);
+
+    // Persist queued rows only at turn start, never between tool calls and results.
     std::map<std::string, std::deque<std::string>> prompt_queue_;
 
     // Sessions marked for deletion: every spawn path refuses, queued prompts
@@ -598,6 +614,7 @@ private:
     // asking_cv_ after publishing AskUserRequested; reply_to_ask() sets the
     // answer and wakes the cv.
     struct PendingAsk {
+        uint64_t request_id = 0;
         std::string session_id;
         std::string call_id;
         std::string question;

@@ -240,7 +240,13 @@ private:
     int64                   model_request_ = 0;
     std::string             model_list_provider_;
     std::optional<bool>      last_session_chat_;
-    std::string             pending_plan_path_;
+    struct Dialog {
+        BMessenger window;
+        std::string call, path;
+        int64 request = 0;
+    };
+    std::map<std::string, Dialog> reviews_, questions_;
+    void _DismissDialogs(const std::string& sid);
 
     GuiEventRelay*          relay_ = nullptr;
     // The step currently streaming into the transcript, and how many bytes of

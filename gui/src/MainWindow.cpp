@@ -1535,22 +1535,22 @@ MainWindow::MessageReceived(BMessage* msg)
             _HandlePromptStarted(msg);
             break;
         case MSG_PROMPT_QUEUED:
-            _HandlePromptQueued(msg);
+            if (!_FromOtherSession(msg)) _HandlePromptQueued(msg);
             break;
         case MSG_TURN_ENDED:
-            _HandleTurnEnded();
+            if (!_FromOtherSession(msg)) _HandleTurnEnded();
             break;
         case MSG_STEP_ENDED:
-            _HandleStepEnded(msg);
+            if (!_FromOtherSession(msg)) _HandleStepEnded(msg);
             break;
         case MSG_COST_UPDATED:
-            _HandleCostUpdated(msg);
+            if (!_FromOtherSession(msg)) _HandleCostUpdated(msg);
             break;
         case MSG_COST_PROGRESS:
-            _HandleCostProgress(msg);
+            if (!_FromOtherSession(msg)) _HandleCostProgress(msg);
             break;
         case MSG_STEP_FAILED:
-            _HandleStepFailed(msg);
+            if (!_FromOtherSession(msg)) _HandleStepFailed(msg);
             break;
         case MSG_INTERRUPTED:
             _HandleInterrupted(msg);
@@ -1562,7 +1562,7 @@ MainWindow::MessageReceived(BMessage* msg)
             _HandlePlanProposed(msg);
             break;
         case MSG_TODOS_UPDATED:
-            _HandleTodosUpdated(msg);
+            if (!_FromOtherSession(msg)) _HandleTodosUpdated(msg);
             break;
         case MSG_BUILD_HOOK_START:
             _HandleBuildHookStart(msg);
@@ -2355,6 +2355,7 @@ MainWindow::_ApplyDirectory(const BMessage& message)
             }
             // A turn still unwinding keeps the directory and config it started with.
             if (!engine_->update_session_directory(sid, path)) return;
+            _DismissDialogs(sid);
         } catch (const haicode::DbError& e) {
             fprintf(stderr, "haicode: directory change failed: %s\n", e.what());
             show_error_alert("Directory change failed", present_failure("database", "db.error", ""));
@@ -2729,6 +2730,7 @@ MainWindow::_HandlePromptStarted(BMessage* msg)
         names.emplace_back(name);
     if (!_RowAlreadyLoaded(msg))
         chat_view_->AppendUserText(text, names);
+    _RefreshModeButton();
     last_prompt_input_ = 0;
     last_prompt_output_ = 0;
     last_prompt_cache_read_ = 0;
@@ -2874,6 +2876,17 @@ MainWindow::_HandleStepFailed(BMessage* msg)
 void
 MainWindow::_HandleInterrupted(BMessage* msg)
 {
+    const std::string sid = msg->GetString("session_id", "");
+    auto review = reviews_.find(sid);
+    if (review != reviews_.end() && !engine_->plan_pending(sid, review->second.call, review->second.path)) {
+        review->second.window.SendMessage(B_QUIT_REQUESTED);
+        reviews_.erase(review);
+    }
+    auto question = questions_.find(sid);
+    if (question != questions_.end() && !engine_->ask_pending(sid, question->second.call, question->second.request)) {
+        question->second.window.SendMessage(B_QUIT_REQUESTED);
+        questions_.erase(question);
+    }
     if (_FromOtherSession(msg)) return;
     int32 discarded = 0;
     msg->FindInt32("discarded", &discarded);
@@ -3003,6 +3016,7 @@ MainWindow::PostPermissionRequest(const haicode::PermissionRequest& req)
 void
 MainWindow::_ForgetSession(const std::string& sid)
 {
+    _DismissDialogs(sid);
     session_drafts_.erase(sid);
     compaction_progress_.erase(sid);
     pending_perm_queue_.erase(sid);
@@ -3430,63 +3444,50 @@ MainWindow::_RefreshSessionBadges()
 void
 MainWindow::_HandlePlanProposed(BMessage* msg)
 {
-    const char* plan = nullptr;
-    const char* path = nullptr;
-    msg->FindString("plan", &plan);
-    msg->FindString("path", &path);
-
-    pending_plan_path_ = path ? path : "";
-
-    PlanReviewWindow* w = new PlanReviewWindow(
-        plan ? plan : "",
-        path ? path : "",
-        active_session_id_,
-        BMessenger(this)
-    );
+    const std::string sid = msg->GetString("session_id", "");
+    const std::string call = msg->GetString("call_id", "");
+    const std::string path = msg->GetString("path", "");
+    if (!engine_ || sid.empty() || call.empty() || path.empty()
+        || !engine_->plan_pending(sid, call, path)) return;
+    auto si = store_.get(sid);
+    if (!si || si->directory != msg->GetString("directory", "")) return;
+    auto& dialog = reviews_[sid];
+    if (dialog.path == path) return;
+    if (dialog.window.IsValid()) dialog.window.SendMessage(B_QUIT_REQUESTED);
+    auto* w = new PlanReviewWindow(msg->GetString("plan", ""), path, sid, BMessenger(this));
+    w->SetOrigin((si->title.empty() ? sid : si->title) + " — " + si->directory, call, path);
+    dialog = {BMessenger(w), call, path};
     w->Show();
 }
 
 void
 MainWindow::_HandlePlanDecision(BMessage* msg)
 {
-    bool approved = false;
-    msg->FindBool("approved", &approved);
-    const char* sid_c = nullptr;
-    msg->FindString("session_id", &sid_c);
-    std::string sid = sid_c ? sid_c : active_session_id_;
+    const std::string sid = msg->GetString("session_id", "");
+    auto it = reviews_.find(sid);
+    bool approved;
+    if (!engine_ || it == reviews_.end() || it->second.call != msg->GetString("call_id", "")
+        || it->second.path != msg->GetString("path", "")
+        || msg->FindBool("approved", &approved) != B_OK) return;
+    bool accepted = engine_->decide_plan(sid, it->second.call, it->second.path, approved);
+    reviews_.erase(it);
+    if (!accepted) {
+        BString text(B_TRANSLATE("The plan changed or could not be updated."));
+        text << "\n" << msg->GetString("path", "");
+        (new BAlert("plan", text.String(), B_TRANSLATE("OK")))->Go(nullptr);
+    } else if (accepted && !approved && sid == active_session_id_) {
+        chat_view_->AppendSystem(B_TRANSLATE("Plan discarded."));
+    }
+}
 
-    if (!sid.empty() && engine_) {
-        if (approved) {
-            // Seed todos from the plan's ## Tasks section before resuming.
-            if (!pending_plan_path_.empty()) {
-                std::ifstream pf(pending_plan_path_);
-                if (pf) {
-                    std::ostringstream buf;
-                    buf << pf.rdbuf();
-                    auto todos = haicode::parse_plan_tasks(buf.str());
-                    if (!todos.empty())
-                        engine_->seed_todos(sid, todos);
-                }
-                pending_plan_path_.clear();
-            }
-
-            engine_->set_mode(sid, haicode::SessionMode::Build);
-            engine_->inject_message(sid, haicode::kPlanApprovedMessage);
-            if (sid == active_session_id_) {
-                _RefreshModeButton();
-                _UpdateStatusStrip();
-                chat_view_->AppendSystem(B_TRANSLATE("Plan approved \xe2\x80\x94 switching to Build mode."));
-                engine_running_ = true;
-                streaming_state_ = "thinking";
-                current_tool_name_.clear();
-                _UpdateStatusStrip();
-            }
-            engine_->continue_session(sid);
-        } else {
-            if (sid == active_session_id_) {
-                chat_view_->AppendSystem(B_TRANSLATE("Plan discarded \xe2\x80\x94 staying in Plan mode."));
-            }
-        }
+void
+MainWindow::_DismissDialogs(const std::string& sid)
+{
+    for (auto* dialogs : {&reviews_, &questions_}) {
+        auto it = dialogs->find(sid);
+        if (it == dialogs->end()) continue;
+        it->second.window.SendMessage(B_QUIT_REQUESTED);
+        dialogs->erase(it);
     }
 }
 
@@ -4259,7 +4260,15 @@ MainWindow::_HandleAskUserReq(BMessage* msg)
     const char* call_id = nullptr;
     msg->FindString("question", &question);
     msg->FindString("call_id", &call_id);
-    if (!question || !call_id) return;
+    const std::string sid = msg->GetString("session_id", "");
+    int64 request = msg->GetInt64("request_id", 0);
+    if (!engine_ || sid.empty() || !question || !call_id || request <= 0
+        || !engine_->ask_pending(sid, call_id, request)) return;
+    auto si = store_.get(sid);
+    if (!si) return;
+    auto& dialog = questions_[sid];
+    if (dialog.request == request) return;
+    if (dialog.window.IsValid()) dialog.window.SendMessage(B_QUIT_REQUESTED);
 
     // Collect repeated "option" strings into a vector.
     std::vector<BString> options;
@@ -4273,33 +4282,25 @@ MainWindow::_HandleAskUserReq(BMessage* msg)
     AskUserWindow* w = new AskUserWindow(
         BString(question),
         options,
-        BString(active_session_id_.c_str()),
+        BString(sid.c_str()),
         BString(call_id),
         BMessenger(this)
     );
+    w->SetOrigin(((si->title.empty() ? sid : si->title) + " — " + si->directory).c_str(), request);
+    dialog = {BMessenger(w), call_id, {}, request};
     w->Show();
 }
 
 void
 MainWindow::_HandleAskUserReply(BMessage* msg)
 {
-    const char* call_id = nullptr;
-    const char* session_id = nullptr;
-    const char* answer = nullptr;
-    bool cancelled = false;
-
-    msg->FindString("call_id", &call_id);
-    msg->FindString("session_id", &session_id);
-    msg->FindBool("cancelled", &cancelled);
-    if (!cancelled)
-        msg->FindString("answer", &answer);
-
-    if (!call_id || !engine_) return;
-    std::string sid = session_id ? session_id : active_session_id_;
-
-    // Empty answer on cancel so the model sees a clear signal.
-    std::string reply = cancelled ? "(user cancelled the question)"
-                                  : (answer ? answer : "");
-    engine_->reply_to_ask(sid, call_id, reply);
+    const std::string sid = msg->GetString("session_id", "");
+    auto it = questions_.find(sid);
+    if (!engine_ || it == questions_.end() || it->second.call != msg->GetString("call_id", "")
+        || it->second.request != msg->GetInt64("request_id", 0)) return;
+    const char* answer = msg->GetBool("cancelled", false)
+        ? "(user cancelled the question)" : msg->GetString("answer", "");
+    engine_->answer_question(sid, it->second.call, it->second.request, answer);
+    questions_.erase(it);
 }
 

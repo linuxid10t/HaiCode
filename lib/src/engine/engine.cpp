@@ -72,8 +72,17 @@ struct ActivePlan {
     std::string content;
 };
 
-static ActivePlan load_latest_plan(const std::string& project_dir) {
-    std::string plans_dir = project_dir + "/.haicode/plans";
+std::string SessionEngine::approved_path(const std::string& sid, const std::string& directory) {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = approved_plans_.find(sid);
+    if (it == approved_plans_.end() || it->second.directory != directory) return {};
+    return it->second.path;
+}
+
+static ActivePlan load_latest_plan(const std::string& project_dir, const std::string& bound = {}) {
+    std::string base = project_dir;
+    while (!base.empty() && base.back() == '/') base.pop_back();
+    std::string plans_dir = base + "/.haicode/plans";
     DIR* d = opendir(plans_dir.c_str());
     if (!d) return {};
 
@@ -81,6 +90,7 @@ static ActivePlan load_latest_plan(const std::string& project_dir) {
     struct dirent* ent;
     while ((ent = readdir(d)) != nullptr) {
         std::string n = ent->d_name;
+        if (!bound.empty() && plans_dir + "/" + n != bound) continue;
         if (n.size() < 4 || n.substr(n.size() - 3) != ".md") continue;
         if (n <= latest_name) continue;
         // Only consider plans marked active.
@@ -112,6 +122,19 @@ static ActivePlan load_latest_plan(const std::string& project_dir) {
     }
     plan.content = std::move(content);
     return plan;
+}
+
+std::string SessionEngine::retirement_path(const std::string& sid, const std::string& directory) {
+    auto bound = approved_path(sid, directory);
+    if (!bound.empty()) return bound;
+    auto candidate = load_latest_plan(directory).path;
+    if (candidate.empty()) return {};
+    std::lock_guard<std::mutex> lock(mu_);
+    for (const auto& [owner, proposal] : pending_plans_)
+        if (proposal.path == candidate) return {};
+    for (const auto& [owner, proposal] : approved_plans_)
+        if (owner != sid && proposal.path == candidate) return {};
+    return candidate;
 }
 
 // True when a tool_result row in `messages` reports writing `plan_path` —
@@ -1152,6 +1175,8 @@ bool SessionEngine::update_session_directory(const std::string& session_id,
         if (flag == interrupt_flags_.end() || !flag->second->load()) return false;
     }
     store_.update_directory(session_id, dir);
+    pending_plans_.erase(session_id);
+    approved_plans_.erase(session_id);
     // Keep the move, cache refresh and grant revocation atomic with respect
     // to starting another turn. The gate releases its mutex before lookup.
     invalidate_project_config(dir);
@@ -1530,6 +1555,42 @@ void SessionEngine::inject_message(const std::string& session_id,
     }
 }
 
+bool SessionEngine::plan_pending(const std::string& sid, const std::string& call,
+                                 const std::string& path) {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = pending_plans_.find(sid);
+    return !shutting_down_ && !retiring_sessions_.count(sid) && it != pending_plans_.end()
+        && !it->second.queued && it->second.call == call && it->second.path == path;
+}
+
+bool SessionEngine::decide_plan(const std::string& sid, const std::string& call,
+                                const std::string& path, bool approved) {
+    std::thread retired;
+    {
+        std::unique_lock<std::mutex> lock(mu_);
+        auto it = pending_plans_.find(sid);
+        if (shutting_down_ || retiring_sessions_.count(sid) || it == pending_plans_.end()
+            || it->second.queued || it->second.call != call || it->second.path != path)
+            return false;
+        if (!approved) {
+            Proposal proposal = std::move(it->second);
+            pending_plans_.erase(it);
+            lock.unlock();
+            auto plan = load_latest_plan(proposal.directory, proposal.path);
+            if (plan.path == path && plan.content == proposal.markdown)
+                return util::atomic_write_file(path, "<!-- haicode-status: discarded -->\n"
+                                               + proposal.markdown).empty();
+            return false;
+        }
+        it->second.queued = true;
+        auto row = nlohmann::json{{"approval_path", path}}.dump();
+        if (session_running_[sid]) prompt_queue_[sid].push_back(row);
+        else retired = spawn_runner_locked(sid, row);
+    }
+    if (retired.joinable()) retired.join();
+    return true;
+}
+
 void SessionEngine::continue_session(const std::string& session_id) {
     std::thread retired;
     {
@@ -1625,6 +1686,7 @@ void SessionEngine::interrupt(const std::string& session_id) {
         if (running && flag != interrupt_flags_.end() && flag->second->load())
             return;
         ++interrupts_in_progress_[session_id];
+        pending_plans_.erase(session_id);
         if (flag != interrupt_flags_.end()) flag->second->store(true);
 
         if (queued) {
@@ -1887,6 +1949,8 @@ bool SessionEngine::delete_session(const std::string& session_id,
     {
         std::lock_guard<std::mutex> lock(mu_);
         session_running_.erase(session_id);
+        pending_plans_.erase(session_id);
+        approved_plans_.erase(session_id);
         session_modes_.erase(session_id);
         session_providers_.erase(session_id);
         fallback_providers_.erase(session_id);
@@ -2026,12 +2090,42 @@ void SessionEngine::runner_main(const std::string& session_id,
     drain_queue_and_finish(session_id);
 }
 
+bool SessionEngine::start_approval(const std::string& sid, const std::string& path) {
+    std::string markdown;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = pending_plans_.find(sid);
+        if (shutting_down_ || retiring_sessions_.count(sid) || it == pending_plans_.end()
+            || !it->second.queued || it->second.path != path) return false;
+        auto session = store_.get(sid);
+        if (!session || session->directory != it->second.directory) {
+            pending_plans_.erase(it);
+            return false;
+        }
+        store_.update_mode(sid, "build");
+        session_modes_[sid] = SessionMode::Build;
+        pending_mode_notice_.erase(sid);
+        markdown = it->second.markdown;
+        approved_plans_[sid] = std::move(it->second);
+        pending_plans_.erase(it);
+    }
+    seed_todos(sid, parse_plan_tasks(markdown));
+    return true;
+}
+
 void SessionEngine::run_turn_barried(const std::string& session_id,
                                      const std::string& prompt_row) {
     try {
         if (!prompt_row.empty()) {
             auto data = nlohmann::json::parse(prompt_row, nullptr, false);
             if (data.is_discarded() || !data.is_object()) return;
+            if (data.contains("approval_path")) {
+                if (!start_approval(session_id, data.at("approval_path").get<std::string>())) {
+                    publish_failure(session_id, "The proposed plan is no longer pending");
+                    return;
+                }
+                data = {{"role", "user"}, {"text", kPlanApprovedMessage}};
+            }
             if (!store_prompt_row(session_id, data)) return;
         }
         agentic_loop(session_id);
@@ -2597,7 +2691,8 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
             step_status.plan.clear();
             step_status.plan_key.clear();
         } else {
-            ActivePlan plan = load_latest_plan(session.directory);
+            ActivePlan plan = load_latest_plan(session.directory,
+                                               approved_path(session_id, session.directory));
             step_status.plan_key = plan_state_key(plan);
             if (step_status.plan_key.empty())
                 step_status.plan.clear();
@@ -3158,6 +3253,8 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
             ctx.call_id = call.id;
             ctx.tool_name = call.name;
             ctx.working_dir = session.directory;
+            if (call.name == "discard_plan")
+                ctx.approved_plan_path = retirement_path(session_id, session.directory);
             ctx.config = &conf;
             ctx.mode = mode;
             ctx.interrupt = interrupt_flag;
@@ -3257,8 +3354,18 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
 
                 nlohmann::json ev;
                 ev["session_id"] = session_id;
+                ev["call_id"]    = call.id;
+                ev["directory"]  = session.directory;
                 ev["path"]       = plan_path;
                 ev["plan"]       = call.input.value("plan", "");
+                {
+                    std::lock_guard<std::mutex> lock(mu_);
+                    if (!shutting_down_ && !retiring_sessions_.count(session_id)
+                        && !(interrupt_flag && interrupt_flag->load()) && !plan_path.empty()) {
+                        pending_plans_[session_id] = {call.id, plan_path, session.directory,
+                                                       call.input.value("plan", "")};
+                    }
+                }
                 bus_.publish(events::EventType::PlanProposed, ev);
                 any_proposed = true;
                 stopped_reason = "plan proposed";
@@ -3286,11 +3393,14 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                     pa.call_id    = call.id;
                     pa.question   = question;
                     pa.options    = options;
-                    pa.replied    = false;
+                    pa.request_id = result_row_gen;
+                    pa.replied = interrupt_flag && interrupt_flag->load();
+                    if (pa.replied) pa.answer = "(interrupted)";
                     pending_ask_[ask_key(session_id, call.id)] = pa;
                 }
 
                 nlohmann::json ev;
+                ev["request_id"] = result_row_gen;
                 ev["session_id"] = session_id;
                 ev["call_id"]    = call.id;
                 ev["question"]   = question;
@@ -3397,36 +3507,12 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                 if (!todos.empty() &&
                     std::all_of(todos.begin(), todos.end(),
                                 [](const Todo& t){ return t.status == "completed"; })) {
-                    std::string plans_dir = session.directory + "/.haicode/plans";
-                    DIR* pd = opendir(plans_dir.c_str());
-                    if (pd) {
-                        std::string latest;
-                        struct dirent* pe;
-                        while ((pe = readdir(pd)) != nullptr) {
-                            std::string n = pe->d_name;
-                            if (n.size() < 4 || n.substr(n.size() - 3) != ".md") continue;
-                            if (n <= latest) continue;
-                            std::ifstream probe(plans_dir + "/" + n);
-                            std::string first;
-                            if (std::getline(probe, first) &&
-                                first.find("haicode-status: active") != std::string::npos)
-                                latest = n;
-                        }
-                        closedir(pd);
-                        if (!latest.empty()) {
-                            std::string plan_path = plans_dir + "/" + latest;
-                            std::ifstream pf(plan_path);
-                            std::ostringstream pss;
-                            pss << pf.rdbuf();
-                            std::string pcontent = pss.str();
-                            const std::string kOld = "<!-- haicode-status: active -->";
-                            const std::string kNew = "<!-- haicode-status: implemented -->";
-                            auto ppos = pcontent.find(kOld);
-                            if (ppos != std::string::npos)
-                                pcontent.replace(ppos, kOld.size(), kNew);
-                            // Best-effort: ignore write errors (plan still implemented).
-                            (void)util::atomic_write_file(plan_path, pcontent);
-                        }
+                    auto path = retirement_path(session_id, session.directory);
+                    if (!path.empty()) {
+                        auto plan = load_latest_plan(session.directory, path);
+                        if (!plan.path.empty())
+                            (void)util::atomic_write_file(plan.path,
+                                "<!-- haicode-status: implemented -->\n" + plan.content);
                     }
                 }
             }
@@ -3488,16 +3574,29 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
 
 }
 
+bool SessionEngine::ask_pending(const std::string& sid, const std::string& call,
+                                uint64_t request) {
+    std::lock_guard<std::mutex> lock(ask_mu_);
+    auto it = pending_ask_.find(ask_key(sid, call));
+    return it != pending_ask_.end() && !it->second.replied && it->second.request_id == request;
+}
+
 void SessionEngine::reply_to_ask(const std::string& session_id,
                                   const std::string& call_id,
                                   const std::string& answer) {
+    answer_question(session_id, call_id, 0, answer);
+}
+
+bool SessionEngine::answer_question(const std::string& sid, const std::string& call,
+                                    uint64_t request, const std::string& answer) {
     std::lock_guard<std::mutex> lock(ask_mu_);
-    auto it = pending_ask_.find(ask_key(session_id, call_id));
-    if (it != pending_ask_.end()) {
-        it->second.answer = answer;
-        it->second.replied = true;
-        asking_cv_.notify_all();
-    }
+    auto it = pending_ask_.find(ask_key(sid, call));
+    if (it == pending_ask_.end() || it->second.replied
+        || (request && request != it->second.request_id)) return false;
+    it->second.answer = answer;
+    it->second.replied = true;
+    asking_cv_.notify_all();
+    return true;
 }
 
 bool should_compact_with_hysteresis(int prev_total_input,

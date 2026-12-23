@@ -18,6 +18,11 @@ public:
     void set_active_session(const std::string& sid);
 
 private:
+    void _Send(BMessage& msg, const nlohmann::json& data) {
+        if (!msg.HasString("session_id"))
+            msg.AddString("session_id", data.value("session_id", "").c_str());
+        main_window_.SendMessage(&msg);
+    }
     bool is_active_session(const std::string& sid);
     static void _AddStreamPosition(BMessage& msg, const std::string& sid,
                                    const nlohmann::json& data);

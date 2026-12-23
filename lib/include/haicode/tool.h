@@ -2,6 +2,7 @@
 #include "types.h"
 #include "provider.h"
 #include "config.h"
+#include <optional>
 #include <string>
 #include <functional>
 #include <map>
@@ -32,6 +33,8 @@ struct ToolContext {
     // wait resolves, execute_impl re-checks this: an interrupt that landed
     // while the user was deciding must stop the call before it executes.
     const std::atomic<bool>* interrupt = nullptr;
+    // Unset for standalone tools; an empty engine selection forbids project fallback.
+    std::optional<std::string> approved_plan_path;
 };
 
 struct ToolResult {

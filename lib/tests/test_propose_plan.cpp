@@ -9,6 +9,7 @@
 #include <string>
 #include <sys/stat.h>
 #include <dirent.h>
+#include <thread>
 #include <unistd.h>
 #include "test_check.h"
 
@@ -91,6 +92,23 @@ int main() {
         TEST_REQUIRE(count_active_plans(plans_dir) == 0, "no active plan left");
     }
 
+    auto propose = tool("propose_plan");
+    std::string paths[8];
+    std::thread workers[8];
+    for (int i = 0; i < 8; ++i) {
+        workers[i] = std::thread([&, i] {
+            auto result = propose->execute({{"plan", std::to_string(i)}}, ctx);
+            TEST_REQUIRE(result.success, "concurrent proposal");
+            paths[i] = nlohmann::json::parse(result.output).value("path", "");
+        });
+    }
+    for (auto& worker : workers) worker.join();
+    TEST_REQUIRE(count_active_plans(plans_dir) == 8, "all eight files survive");
+    ctx.approved_plan_path = paths[0];
+    auto discard = tool("discard_plan");
+    TEST_REQUIRE(discard->execute({{"reason", "abandoned"}}, ctx).success, "discard bound plan");
+    TEST_REQUIRE(!discard->execute({{"reason", "abandoned"}}, ctx).success, "no sibling fallback");
+    TEST_REQUIRE(count_active_plans(plans_dir) == 7, "siblings remain active");
     std::cout << "test_propose_plan: all checks passed\n";
     return 0;
 }

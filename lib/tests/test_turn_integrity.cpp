@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <fstream>
 #include <iostream>
 #include <mutex>
 #include <set>
@@ -818,8 +819,13 @@ static void test_ask_user_reused_call_id() {
     SessionEngine engine(store, providers, tools, gate, bus, config);
     std::string answer;
     bus.subscribe(events::EventType::AskUserRequested, [&](const json& ev) {
-        engine.reply_to_ask(ev["session_id"].get<std::string>(),
-                            ev["call_id"].get<std::string>(), answer);
+        const auto sid = ev.at("session_id").get<std::string>();
+        const auto call = ev.at("call_id").get<std::string>();
+        const auto request = ev.at("request_id").get<uint64_t>();
+        TEST_REQUIRE(engine.ask_pending(sid, call, request), "live question");
+        TEST_REQUIRE(!engine.answer_question(sid, call, request + 1, "stale"), "reject stale reply");
+        TEST_REQUIRE(engine.answer_question(sid, call, request, answer), "accept matching reply");
+        TEST_REQUIRE(!engine.answer_question(sid, call, request, "duplicate"), "first reply wins");
     });
     auto a = engine.create_session("/tmp", "build", "test", "ask");
     auto b = engine.create_session("/tmp", "build", "test", "ask");
@@ -854,7 +860,94 @@ static void test_ask_user_reused_call_id() {
     std::cout << "[OK] ask_user reply with a reused call id\n";
 }
 
+static void test_plan_handoff() {
+    char dir[] = "/tmp/hc_handoff_XXXXXX";
+    TEST_REQUIRE(mkdtemp(dir), "temporary project");
+    Database db(":memory:");
+    db.migrate();
+    SessionStore store(db);
+    ProviderRegistry providers;
+    auto provider = std::make_shared<BatchProvider>();
+    providers.register_provider(provider);
+    ToolRegistry tools;
+    register_builtin_tools(tools);
+    PermissionGate gate;
+    gate.set_rules({{"*", "*", PermissionEffect::Allow}});
+    SessionEventBus bus;
+    AppConfig config;
+    config.autoname_sessions = false;
+    SessionEngine engine(store, providers, tools, gate, bus, config);
+    auto sid = engine.create_session(dir, "plan", "test", "batch");
+    engine.set_mode(sid, SessionMode::Plan);
+    provider->calls = {{"proposal", "propose_plan", {{"plan", "## Tasks\n- [ ] Reviewed task\n"}}, false, {}},
+                       {"skip", "read", {{"path", "ignored"}}, false, {}}};
+    std::string path;
+    std::vector<SessionMode> modes;
+    bus.subscribe(events::EventType::Prompted, [&](const json&) { modes.push_back(engine.get_mode(sid)); });
+    bus.subscribe(events::EventType::PlanProposed, [&](const json& ev) {
+        path = ev.at("path");
+        TEST_REQUIRE(engine.plan_pending(sid, "proposal", path), "pending before delivery");
+        TEST_REQUIRE(!engine.decide_plan(sid, "wrong", path, true), "wrong call refused");
+        engine.submit_prompt(sid, "queued before approval");
+        TEST_REQUIRE(engine.decide_plan(sid, "proposal", path, true), "approval queued");
+        TEST_REQUIRE(!engine.decide_plan(sid, "proposal", path, true), "duplicate refused");
+        TEST_REQUIRE(engine.get_mode(sid) == SessionMode::Plan, "decision does not change current turn");
+    });
+    engine.submit_prompt(sid, "prepare");
+    wait_idle(engine, sid);
+    TEST_REQUIRE((modes == std::vector<SessionMode>{SessionMode::Plan, SessionMode::Plan,
+                                                   SessionMode::Build}), "FIFO mode transition");
+    auto todos = engine.get_todos(sid);
+    TEST_REQUIRE(todos.size() == 1 && todos[0].content == "Reviewed task", "seed reviewed tasks");
+    TEST_REQUIRE(provider->count == 3, "exactly one continuation");
+    bus.unsubscribe_all();
+    const auto proposal_calls = provider->calls;
+    auto complete = [&](const std::string& id) {
+        provider->count = 0;
+        json task = {{"content", "done"}, {"status", "completed"}, {"activeForm", "finishing"}};
+        provider->calls = {{"complete", "todo_write", {{"todos", json::array({task})}}, false, {}}};
+        engine.submit_prompt(id, "finish");
+        wait_idle(engine, id);
+        provider->calls = proposal_calls;
+    };
+    auto active = [](const std::string& file) {
+        std::ifstream input(file);
+        std::string header;
+        std::getline(input, header);
+        return header == "<!-- haicode-status: active -->";
+    };
+    auto unrelated = engine.create_session(dir, "build", "test", "batch");
+    engine.set_mode(unrelated, SessionMode::Build);
+    complete(unrelated);
+    TEST_REQUIRE(active(path), "unrelated completion must not retire an approved plan");
+    std::vector<std::string> paths{path};
+    bus.subscribe(events::EventType::PlanProposed, [&](const json& ev) {
+        paths.push_back(ev.at("path").get<std::string>());
+    });
+    for (bool deleting : {false, true}) {
+        auto other = engine.create_session(dir, "plan", "test", "batch");
+        engine.set_mode(other, SessionMode::Plan);
+        provider->count = 0;
+        engine.submit_prompt(other, "another proposal");
+        wait_idle(engine, other);
+        TEST_REQUIRE(engine.plan_pending(other, "proposal", paths.back()), "second pending review");
+        std::string error;
+        if (deleting) TEST_REQUIRE(engine.delete_session(other, error), error);
+        else TEST_REQUIRE(engine.update_session_directory(other, "/tmp"), "move project");
+        TEST_REQUIRE(!engine.decide_plan(other, "proposal", paths.back(), true), "obsolete decision refused");
+    }
+    complete(sid);
+    TEST_REQUIRE(!active(path) && active(paths.back()), "owner retires only its reviewed file");
+    bus.unsubscribe_all();
+    engine.shutdown();
+    for (const auto& file : paths) std::remove(file.c_str());
+    std::remove((std::string(dir) + "/.haicode/plans").c_str());
+    std::remove((std::string(dir) + "/.haicode").c_str());
+    std::remove(dir);
+}
+
 int main() {
+    test_plan_handoff();
     test_repair();
     test_stop("permission denied");
     test_stop("plan proposed");

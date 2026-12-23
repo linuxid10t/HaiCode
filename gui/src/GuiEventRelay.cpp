@@ -61,7 +61,7 @@ GuiEventRelay::attach()
         if (data.contains("attachments"))
             for (const auto& name : data["attachments"])
                 msg.AddString("attachment", name.get<std::string>().c_str());
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // TextDelta → MSG_TEXT_DELTA
@@ -73,7 +73,7 @@ GuiEventRelay::attach()
         BMessage msg(MSG_TEXT_DELTA);
         msg.AddString("delta", delta.c_str());
         _AddStreamPosition(msg, sid, data);
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // ReasoningDelta → MSG_REASONING_DELTA (thinking bubble)
@@ -85,7 +85,7 @@ GuiEventRelay::attach()
         BMessage msg(MSG_REASONING_DELTA);
         msg.AddString("delta", delta.c_str());
         _AddStreamPosition(msg, sid, data);
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // TextEnded → MSG_TEXT_DELTA with empty string signals end (use MSG_STEP_ENDED handling)
@@ -107,7 +107,7 @@ GuiEventRelay::attach()
         msg.AddInt64("row_gen", data.value("row_gen", int64_t(0)));
         msg.AddString("tool_name",  tool_name.c_str());
         msg.AddString("input_json", input_json.c_str());
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // ToolSuccess → MSG_TOOL_RESULT (success)
@@ -123,7 +123,7 @@ GuiEventRelay::attach()
         msg.AddBool("success",   true);
         msg.AddString("call_id", data.value("call_id", "").c_str());
         msg.AddBool("replaces_result", data.value("replaces_result", false));
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // ToolFailed → MSG_TOOL_RESULT (failure)
@@ -138,7 +138,7 @@ GuiEventRelay::attach()
         msg.AddString("output",  error.c_str());
         msg.AddBool("success",   false);
         msg.AddString("call_id", data.value("call_id", "").c_str());
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // StepEnded → MSG_STEP_ENDED
@@ -174,7 +174,7 @@ GuiEventRelay::attach()
         if (data.contains("context_tokens"))
             msg.AddInt32("context_tokens", data.value("context_tokens", 0));
         msg.AddDouble("cost_usd",    cost_usd);
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // CostUpdated → MSG_COST_UPDATED (persisted totals after every cost
@@ -189,7 +189,7 @@ GuiEventRelay::attach()
                              + data.value("reasoning", 0));
         msg.AddInt32("cache_read",  data.value("cache_read", 0));
         msg.AddInt32("cache_write", data.value("cache_write", 0));
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // CostProgress → MSG_COST_PROGRESS (throttled in-flight estimate).
@@ -199,7 +199,7 @@ GuiEventRelay::attach()
         BMessage msg(MSG_COST_PROGRESS);
         msg.AddDouble("provisional_cost_usd",
                       data.value("provisional_cost_usd", 0.0));
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // StepStarted → MSG_STEP_STARTED (so the UI can flip the thinking
@@ -211,7 +211,7 @@ GuiEventRelay::attach()
         BMessage msg(MSG_STEP_STARTED);
         msg.AddString("session_id", sid.c_str());
         msg.AddString("step_id", data.value("assistant_message_id", "").c_str());
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // PromptQueued → MSG_PROMPT_QUEUED: submitted while the turn runs; the
@@ -222,7 +222,7 @@ GuiEventRelay::attach()
 
         BMessage msg(MSG_PROMPT_QUEUED);
         msg.AddInt32("queued_count", data.value("queued_count", 1));
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // TurnEnded → MSG_TURN_ENDED: the foreground runner (including any
@@ -233,7 +233,7 @@ GuiEventRelay::attach()
         if (!is_active_session(sid)) return;
 
         BMessage msg(MSG_TURN_ENDED);
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // StepFailed → MSG_STEP_FAILED. The raw "error" text can carry response
@@ -249,20 +249,24 @@ GuiEventRelay::attach()
         msg.AddString("category", data.value("category", "").c_str());
         msg.AddString("reason", data.value("reason", "").c_str());
         msg.AddString("detail", data.value("detail", "").c_str());
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // PlanProposed → MSG_PLAN_PROPOSED
     bus_.subscribe(EventType::PlanProposed, [this](const json& data) {
         std::string sid = data.value("session_id", "");
-        if (!is_active_session(sid)) return;
+        std::string call = data.value("call_id", "");
+        if (sid.empty() || call.empty()) return;
 
         std::string plan = data.value("plan", "");
         std::string path = data.value("path", "");
         BMessage msg(MSG_PLAN_PROPOSED);
+        msg.AddString("session_id", sid.c_str());
+        msg.AddString("call_id", call.c_str());
+        msg.AddString("directory", data.value("directory", "").c_str());
         msg.AddString("plan", plan.c_str());
         msg.AddString("path", path.c_str());
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // TodoUpdated → MSG_TODOS_UPDATED
@@ -279,7 +283,7 @@ GuiEventRelay::attach()
                 msg.AddString("todo_status", t.value("status",     "pending").c_str());
             }
         }
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     bus_.subscribe(EventType::BuildHookStarted, [this](const json& data) {
@@ -288,7 +292,7 @@ GuiEventRelay::attach()
         BMessage msg(MSG_BUILD_HOOK_START);
         msg.AddString("session_id", sid.c_str());
         msg.AddString("call_id", data.value("call_id", "").c_str());
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // BuildHookResult → MSG_BUILD_HOOK
@@ -301,7 +305,7 @@ GuiEventRelay::attach()
         msg.AddString("call_id", data.value("call_id", "").c_str());
         msg.AddBool("success",   data.value("success", false));
         msg.AddInt32("exit_code", data.value("exit_code", -1));
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // Compaction stays live across session switches; MainWindow scopes its effects.
@@ -314,7 +318,7 @@ GuiEventRelay::attach()
         msg.AddString("phase", "start");
         msg.AddInt32("prev_input_tokens", data.value("prev_input_tokens", 0));
         msg.AddInt32("threshold", data.value("threshold", 0));
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
     bus_.subscribe(EventType::CompactionProgress, [this](const json& data) {
         std::string sid = data.value("session_id", "");
@@ -324,7 +328,7 @@ GuiEventRelay::attach()
         msg.AddString("session_id", sid.c_str());
         msg.AddString("phase", "progress");
         msg.AddInt32("percent", data.value("percent", 0));
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
     bus_.subscribe(EventType::CompactionEnded, [this](const json& data) {
         std::string sid = data.value("session_id", "");
@@ -339,30 +343,30 @@ GuiEventRelay::attach()
         msg.AddInt32("messages_before", data.value("messages_before", 0));
         msg.AddInt32("messages_after",  data.value("messages_after",  0));
         msg.AddInt32("context_tokens",  data.value("context_tokens",  0));
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // Interrupted acknowledges cancellation; TurnEnded signals completion.
     bus_.subscribe(EventType::Interrupted, [this](const json& data) {
         std::string sid = data.value("session_id", "");
-        if (!is_active_session(sid)) return;
+        if (sid.empty()) return;
 
         BMessage msg(MSG_INTERRUPTED);
         msg.AddString("session_id", sid.c_str());
         msg.AddInt32("discarded", data.value("discarded", 0));
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // AskUserRequested → MSG_ASK_USER_REQ (question with radio options + custom text)
     bus_.subscribe(EventType::AskUserRequested, [this](const json& data) {
         std::string sid = data.value("session_id", "");
-        if (!is_active_session(sid)) return;
-
         std::string call_id = data.value("call_id", "");
+        if (sid.empty() || call_id.empty()) return;
         std::string question = data.value("question", "");
 
-        // Pack options as repeated string fields
         BMessage msg(MSG_ASK_USER_REQ);
+        msg.AddString("session_id", sid.c_str());
+        msg.AddInt64("request_id", data.value("request_id", int64_t(0)));
         msg.AddString("call_id", call_id.c_str());
         msg.AddString("question", question.c_str());
         if (data.contains("options") && data["options"].is_array()) {
@@ -370,7 +374,7 @@ GuiEventRelay::attach()
                 msg.AddString("option", opt.get<std::string>().c_str());
             }
         }
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 
     // PermissionRequested → published by the engine for activity logging.
@@ -390,6 +394,6 @@ GuiEventRelay::attach()
         std::string title = data.value("title", "");
         BMessage msg(MSG_SESSION_RENAMED);
         msg.AddString("title", title.c_str());
-        main_window_.SendMessage(&msg);
+        _Send(msg, data);
     });
 }

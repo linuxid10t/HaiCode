@@ -103,6 +103,8 @@ PlanReviewWindow::_SendDecision(bool approved)
     BMessage reply(MSG_PLAN_DECISION);
     reply.AddBool("approved", approved);
     reply.AddString("session_id", session_id_.c_str());
+    reply.AddString("call_id", call_id_.c_str());
+    reply.AddString("path", path_.c_str());
     reply_target_.SendMessage(&reply);
 }
 

@@ -162,6 +162,7 @@ AskUserWindow::MessageReceived(BMessage* message)
 
             BMessage reply(MSG_ASK_USER_REPLY);
             reply.AddString("session_id", fSessionID);
+            reply.AddInt64("request_id", fRequest);
             reply.AddString("call_id", fCallID);
             if (!cancelled) {
                 reply.AddString("answer", answer);
@@ -180,6 +181,7 @@ AskUserWindow::MessageReceived(BMessage* message)
                 fAnswered = true;
                 BMessage reply(MSG_ASK_USER_REPLY);
                 reply.AddString("session_id", fSessionID);
+                reply.AddInt64("request_id", fRequest);
                 reply.AddString("call_id", fCallID);
                 reply.AddBool("cancelled", true);
                 fReplyTarget.SendMessage(&reply);
@@ -201,6 +203,7 @@ AskUserWindow::QuitRequested()
         fAnswered = true;
         BMessage reply(MSG_ASK_USER_REPLY);
         reply.AddString("session_id", fSessionID);
+        reply.AddInt64("request_id", fRequest);
         reply.AddString("call_id", fCallID);
         reply.AddBool("cancelled", true);
         fReplyTarget.SendMessage(&reply);

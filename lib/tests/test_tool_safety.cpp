@@ -735,9 +735,15 @@ static bool engine_active_plan_rides_history() {
         prev = provider->last_messages;
 
         // Turn 5: the model proposes a plan in Build mode (turn ends).
+        std::string proposed_path;
+        bus.subscribe(haicode::events::EventType::PlanProposed, [&](const nlohmann::json& ev) {
+            proposed_path = ev.at("path").get<std::string>();
+        });
         provider->propose_next = true;
         engine.submit_prompt(sid, "plan it");
         CHECK(turn(5), "proposing turn completes");
+        std::ofstream(plans_dir + "/plan_99990101_000000_bbbb.md")
+            << "<!-- haicode-status: active -->\nNEWER SIBLING PLAN\n";
         CHECK(provider->last_system == sys1, "proposing request: system stable");
         CHECK(is_prefix(prev, provider->last_messages),
               "proposing request extends the previous one");
@@ -746,8 +752,10 @@ static bool engine_active_plan_rides_history() {
         // Turn 6: the proposed plan is now active. The system prompt and all
         // earlier bytes are unchanged; the update only names the plan (its
         // text is already in context via the propose_plan call).
-        engine.submit_prompt(sid, "go ahead");
+        CHECK(engine.decide_plan(sid, "pp1", proposed_path, true), "approve original plan");
         CHECK(turn(6), "post-proposal turn completes");
+        CHECK(provider->dump().find("NEWER SIBLING PLAN") == std::string::npos,
+              "reviewed plan wins over sibling");
         CHECK(provider->last_system == sys1,
               "proposed plan must not rewrite the system prompt");
         CHECK(provider->last_system.find("MY PLAN BODY") == std::string::npos,

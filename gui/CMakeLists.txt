@@ -67,6 +67,11 @@ target_link_libraries(haicode-gui-core PUBLIC
     $<$<BOOL:${TRACKER_LIB}>:${TRACKER_LIB}>
 )
 
+add_executable(test_session_routing tests/test_session_routing.cpp)
+target_link_libraries(test_session_routing PRIVATE haicode-gui-core)
+add_test(NAME session_routing COMMAND test_session_routing)
+set_tests_properties(session_routing PROPERTIES TIMEOUT 30)
+
 add_executable(test_compaction_status tests/test_compaction_status.cpp)
 target_link_libraries(test_compaction_status PRIVATE haicode-gui-core)
 add_test(NAME compaction_status COMMAND test_compaction_status)

@@ -20,7 +20,15 @@ public:
     virtual void MessageReceived(BMessage* msg);
     virtual bool QuitRequested();
 
+    void SetOrigin(const char* label, int64 request) {
+        BString title(Title());
+        title << " — " << label;
+        SetTitle(title.String());
+        fRequest = request;
+    }
+
 private:
+    int64             fRequest = 0;
     BString           fQuestion;
     BString           fSessionID;
     BString           fCallID;

@@ -1,12 +1,12 @@
-1	English	application/x-vnd.haicode	3189775424
+1	English	application/x-vnd.haicode	1629901833
 Export Session…	MainWindow		Export Session…
 Model:	SetupWindow		Model:
 Check free disk space and that the settings directory is writable.	ErrorPresenter		Check free disk space and that the settings directory is writable.
 +	MainWindow		+
 Compact the context with /compact or start a new session.	ErrorPresenter		Compact the context with /compact or start a new session.
 Send the message again; if it persists, check the provider's status page.	ErrorPresenter		Send the message again; if it persists, check the provider's status page.
-The model ended its turn without a reply.	ErrorPresenter		The model ended its turn without a reply.
 Applying the provider setup	HaiCodeApp		Applying the provider setup
+The model ended its turn without a reply.	ErrorPresenter		The model ended its turn without a reply.
 	PermissionsCenterWindow		
 Question	AskUserWindow		Question
 Review the Policies tab in the Permissions window.	ErrorPresenter		Review the Policies tab in the Permissions window.
@@ -47,11 +47,11 @@ Vision:	SettingsWindow		Vision:
 vLLM	SetupWindow		vLLM
 Project	MainWindow		Project
 Sessions	MainWindow		Sessions
-Plan discarded — staying in Plan mode.	MainWindow		Plan discarded — staying in Plan mode.
 Input $/1M:	ModelDatabaseWindow		Input $/1M:
 Build mode	SettingsWindow		Build mode
 Check the account's credit balance or quota with the provider.	ErrorPresenter		Check the account's credit balance or quota with the provider.
 The settings directory could not be created.	ErrorPresenter		The settings directory could not be created.
+Plan discarded.	MainWindow		Plan discarded.
 Output $/1M:	ModelDatabaseWindow		Output $/1M:
 The provider rate-limited this request.	ErrorPresenter		The provider rate-limited this request.
 Revert	ModelDatabaseWindow		Revert
@@ -107,11 +107,11 @@ Send the message again in a moment.	ErrorPresenter		Send the message again in a 
 Allow reads everywhere	PermissionsCenterWindow		Allow reads everywhere
 Nothing to retry yet.	MainWindow		Nothing to retry yet.
 The turn stopped: the hard step ceiling was reached.	ErrorPresenter		The turn stopped: the hard step ceiling was reached.
-Send the message again. If it keeps happening, set the reasoning effort to Off or start a new session.	ErrorPresenter		Send the message again. If it keeps happening, set the reasoning effort to Off or start a new session.
 The provider reports a billing or quota problem.	ErrorPresenter		The provider reports a billing or quota problem.
 Enable Robo-Buddy reviewer	SettingsWindow		Enable Robo-Buddy reviewer
 Start a new session	SettingsWindow		Start a new session
 Error	HaiCodeApp		Error
+Send the message again. If it keeps happening, set the reasoning effort to Off or start a new session.	ErrorPresenter		Send the message again. If it keeps happening, set the reasoning effort to Off or start a new session.
 The saved permission policy conflicts with the new one.	ErrorPresenter		The saved permission policy conflicts with the new one.
 Cancel	MainWindow		Cancel
 Screenshot captured — image sent to the provider.	MainWindow		Screenshot captured — image sent to the provider.
@@ -205,7 +205,6 @@ The conversation is saved. The terminal log has details.	ErrorPresenter		The con
  models found.	SetupWindow		 models found.
 Connected, but no models were listed. Enter a model ID manually.	SetupWindow		Connected, but no models were listed. Enter a model ID manually.
 Enable	PermissionsCenterWindow		Enable
-Plan approved — switching to Build mode.	MainWindow		Plan approved — switching to Build mode.
 Model ID or prefix:	ModelDatabaseWindow		Model ID or prefix:
 Welcome to HaiCode	SetupWindow		Welcome to HaiCode
 Check that the destination folder is writable and the disk has space.	ErrorPresenter		Check that the destination folder is writable and the disk has space.
@@ -240,6 +239,7 @@ Thinking display:	SettingsWindow		Thinking display:
 Not signed in	SetupWindow		Not signed in
 Max results:	SettingsWindow		Max results:
 Any queued prompts for these sessions will be discarded.	HaiCodeApp		Any queued prompts for these sessions will be discarded.
+OK	MainWindow		OK
 Authentication with the provider failed.	ErrorPresenter		Authentication with the provider failed.
 Enter an API key first.	SetupWindow		Enter an API key first.
 Skills	MainWindow		Skills
@@ -248,6 +248,7 @@ Context window:	ModelDatabaseWindow		Context window:
 An internal error interrupted the turn.	ErrorPresenter		An internal error interrupted the turn.
 Check the model and inference settings for this session.	ErrorPresenter		Check the model and inference settings for this session.
 Quit	MainWindow		Quit
+The plan changed or could not be updated.	MainWindow		The plan changed or could not be updated.
 Action pattern:	PermissionRuleEditWindow		Action pattern:
 Cleanup	MainWindow		Cleanup
 Deny	PermissionWindow		Deny
@@ -288,8 +289,8 @@ OK	PermissionRuleEditWindow		OK
 Apply	MainWindow		Apply
 OK	ModelDatabaseWindow		OK
 Tool:	PermissionsCenterWindow		Tool:
-Max steps:	MainWindow		Max steps:
 Temporary grants last until revoked or HaiCode exits.	PermissionsCenterWindow		Temporary grants last until revoked or HaiCode exits.
+Max steps:	MainWindow		Max steps:
 Session	PermissionsCenterWindow		Session
 Automatically allow writes	PermissionsCenterWindow		Automatically allow writes
 Search:	MainWindow		Search:

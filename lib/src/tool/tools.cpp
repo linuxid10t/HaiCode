@@ -1184,25 +1184,33 @@ public:
         localtime_r(&now_t, &tmv);
         strftime(ts, sizeof(ts), "%Y%m%d_%H%M%S", &tmv);
 
-        // 4 hex chars of randomness to avoid collisions when two plans land
-        // inside the same second.
-        char rand_suffix[8];
-        std::snprintf(rand_suffix, sizeof(rand_suffix), "%04x",
-                      static_cast<unsigned>(util::now_ms() & 0xFFFF));
-
-        std::string path = plans_dir + "/plan_" + ts + "_" + rand_suffix + ".md";
-
-        // Created on demand (only a successful proposal needs it); the GUI
-        // no longer pre-creates the directory at startup.
+        std::string prefix = plans_dir + "/plan_" + ts + "_";
+        std::string path = prefix + "0000.md";
         errno = 0;
         if (!make_parent_dirs(path))
             return {false, "", "propose_plan: cannot create " + plans_dir + ": "
                               + strerror(errno)};
 
+        // Reserve the name before atomic replacement, even across processes.
+        unsigned slot = static_cast<unsigned>(util::now_ms() & 0xFFFF);
+        for (;;) {
+            char suffix[16];
+            std::snprintf(suffix, sizeof(suffix), "%04x.md", slot++);
+            path = prefix + suffix;
+            int fd = open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+            if (fd >= 0) {
+                close(fd);
+                break;
+            }
+            if (errno != EEXIST)
+                return {false, "", "propose_plan: cannot reserve " + path + ": " + strerror(errno)};
+        }
         std::string err = util::atomic_write_file(path,
             "<!-- haicode-status: active -->\n" + plan);
-        if (!err.empty())
+        if (!err.empty()) {
+            unlink(path.c_str());
             return {false, "", err};
+        }
 
         nlohmann::json out = {
             {"path",          path},
@@ -1349,6 +1357,8 @@ public:
         while ((ent = readdir(d)) != nullptr) {
             std::string n = ent->d_name;
             if (n.size() < 4 || n.substr(n.size() - 3) != ".md") continue;
+            if (ctx.approved_plan_path && plans_dir + "/" + n != *ctx.approved_plan_path)
+                continue;
             if (n <= latest_name) continue;
             // Peek at the status header.
             std::string path = plans_dir + "/" + n;
