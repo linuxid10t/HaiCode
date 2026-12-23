@@ -201,8 +201,10 @@ public:
     // Last request the worker was sent, so tests can inspect the system
     // prompt and the tool list the engine actually offered.
     LLMRequest last_request;
+    std::function<void()> after_first_request;
     void stream(const LLMRequest& req, StreamCallbacks cb, const std::string& = "") override {
         last_request = req;
+        if (turn == 0 && after_first_request) after_first_request();
         cb.on_usage({10, 0, 0, 0, 0});
         if (turn < script.size()) {
             cb.on_finish(FinishReason::ToolUse, {10, 5, 0, 0, 0}, script[turn++]);
@@ -479,31 +481,81 @@ static bool interrupt_cancels_reviewer() {
     return true;
 }
 
-// Plan mode must offer request_review AND say so in the prompt. The
-// Plan-mode block's "Available tools this turn" line is static text that
-// predates the reviewer; without the reconciling note the model sees the tool
-// in the schema, reads that it is unavailable, and trusts the prose (observed
-// live: the worker answered that the tool was "defined but not listed").
-static bool plan_mode_offers_and_announces_review() {
+static const ToolDefinition* review_tool(const LLMRequest& req) {
+    for (const auto& tool : req.tools)
+        if (tool.name == "request_review") return &tool;
+    return nullptr;
+}
+
+static bool review_hidden(const LLMRequest& req) {
+    return !review_tool(req) && req.system.find("request_review") == std::string::npos
+        && req.system.find("Robo-Buddy") == std::string::npos;
+}
+
+static bool review_guidance_tracks_availability() {
+    struct RestoreOffline {
+        bool saved = offline_mode();
+        ~RestoreOffline() { set_offline_mode(saved); }
+    } restore;
+    set_offline_mode(false);
+    {
+        Fixture fx;
+        fx.config.robo_buddy.enabled = false;
+        fx.start();
+        fx.run({});
+        CHECK(review_hidden(fx.worker->last_request), "disabled reviewer hidden");
+    }
+    {
+        Fixture fx;
+        fx.config.robo_buddy.allow_clarification = false;
+        fx.start();
+        fx.run({});
+        const auto& req = fx.worker->last_request;
+        const auto* tool = review_tool(req);
+        CHECK(tool && tool->description.find("Proactively request") != std::string::npos,
+              "Build tool description prompts proactive review");
+        CHECK(req.system.find("Do not wait for the user to ask") != std::string::npos
+              && req.system.find("Respect requests to skip review") != std::string::npos
+              && req.system.find("Skip trivial fixes") != std::string::npos,
+              "proactive review respects opt-out and trivial work");
+        CHECK(req.system.find("before completing the final todo") != std::string::npos
+              && req.system.find(kRoboBuddyPlanModeNote) == std::string::npos,
+              "Build review before completion");
+        CHECK(req.system.find(kRoboBuddyClarificationNote) == std::string::npos
+              && req.system.find(kRoboBuddyAgentEffortNote) == std::string::npos,
+              "no clarification or agent effort advertised");
+    }
     Fixture fx;
+    fx.config.robo_buddy.effort_mode = RoboBuddyConfig::EffortMode::Agent;
     fx.start();
-    fx.engine->set_mode(fx.sid, SessionMode::Plan);
-    fx.run({});   // no tool calls; the worker just replies
-    const LLMRequest& req = fx.worker->last_request;
-    bool offered = false;
-    for (const auto& t : req.tools)
-        if (t.name == "request_review") offered = true;
-    CHECK(offered, "request_review is on the wire in Plan mode");
-    CHECK(req.system.find(kRoboBuddyInstructions) != std::string::npos,
-          "reviewer block present");
-    CHECK(req.system.find(kRoboBuddyPlanModeNote) != std::string::npos,
-          "Plan-mode note reconciles the static tool list");
-    // The note is Plan-only: a Build turn must not carry it.
-    fx.engine->set_mode(fx.sid, SessionMode::Build);
-    fx.run({});
-    CHECK(fx.worker->last_request.system.find(kRoboBuddyPlanModeNote) == std::string::npos,
-          "Build mode has no Plan-mode note");
-    std::cout << "[OK] Plan mode offers request_review and says so\n";
+    ToolCall tick;
+    tick.name = "date_time";
+    tick.input = json::object();
+    tick.id = "switch-plan";
+    fx.worker->after_first_request = [&] { fx.engine->set_mode(fx.sid, SessionMode::Plan); };
+    fx.run({tick});
+    const auto& req = fx.worker->last_request;
+    CHECK(fx.worker->turn == 2 && review_tool(req) && req.system.find(kRoboBuddyInstructions) != std::string::npos,
+          "Plan offers proactive review after mid-turn switch");
+    CHECK(req.system.find("before reporting findings") != std::string::npos
+          && req.system.find("before calling `propose_plan`") != std::string::npos
+          && req.system.find(kRoboBuddyBuildModeNote) == std::string::npos
+          && req.system.find("Available tools this turn:") == std::string::npos,
+          "Plan timing without stale Build guidance or static list");
+    CHECK(req.system.find(kRoboBuddyClarificationNote) != std::string::npos
+          && req.system.find(kRoboBuddyAgentEffortNote) != std::string::npos,
+          "clarification and agent effort advertised when enabled");
+    tick.id = "switch-offline";
+    fx.worker->after_first_request = [] { set_offline_mode(true); };
+    fx.run({tick});
+    CHECK(fx.worker->turn == 2 && review_hidden(req), "offline switch hides prompt and tool");
+    set_offline_mode(false);
+    tick.id = "switch-chat";
+    fx.worker->after_first_request = [&] { fx.engine->set_mode(fx.sid, SessionMode::Chat); };
+    fx.run({tick});
+    CHECK(fx.worker->turn == 2 && review_hidden(req), "Chat switch hides prompt and tool");
+    CHECK(fx.asks == 0 && fx.reviewer->requests.empty(), "advertising never forces a review");
+    std::cout << "[OK] proactive review guidance tracks tool availability\n";
     return true;
 }
 
@@ -518,7 +570,7 @@ int main() {
     ok &= input_budget_and_disabled();
     ok &= denial_and_failure_are_not_passes();
     ok &= interrupt_cancels_reviewer();
-    ok &= plan_mode_offers_and_announces_review();
+    ok &= review_guidance_tracks_availability();
     if (ok) {
         std::cout << "\nAll robo-buddy tests passed!\n";
         return 0;

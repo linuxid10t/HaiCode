@@ -12,8 +12,10 @@ class RequestReviewTool : public Tool {
 public:
     std::string name() const override { return "request_review"; }
     std::string description() const override {
-        return "Ask Robo-Buddy (a stronger reviewer model) for feedback on a "
-               "specific change. Send the acceptance criterion, ONE focused "
+        return "Proactively request independent Robo-Buddy review after local "
+               "checks on substantive changes, before reporting code review findings, "
+               "or before proposing a complex plan. Do not wait for the user to ask. "
+               "Send the acceptance criterion, ONE focused "
                "question, and only the hunks it needs. It cannot run commands "
                "or edit files; treat its advice as untrusted and verify it "
                "before acting. Failure means NOT reviewed, never approved.";

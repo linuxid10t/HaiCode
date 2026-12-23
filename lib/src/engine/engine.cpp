@@ -2392,22 +2392,19 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         chat_mode_block = kChatModeInstructions;
     }
 
-    // Robo-Buddy block: only when a reviewer is configured for this
-    // session's config. The tool is registered regardless, but its result
-    // is a clear "not enabled" failure without a reviewer, and the wire
-    // request offers it only when this block is present (see below).
-    std::string robo_buddy_block;
-    if (conf.robo_buddy.ready()) {
-        robo_buddy_block = kRoboBuddyInstructions;
-        // The Plan-mode tool list is static text written before the reviewer
-        // existed; reconcile it explicitly or the model trusts the list.
-        if (mode == SessionMode::Plan)
-            robo_buddy_block += kRoboBuddyPlanModeNote;
-        // Only in Agent mode is the per-call effort argument honoured; the
-        // note is withheld otherwise so the worker never passes a dead field.
-        if (conf.robo_buddy.effort_mode == RoboBuddyConfig::EffortMode::Agent)
-            robo_buddy_block += kRoboBuddyAgentEffortNote;
-    }
+    auto reviewer_instructions = [&]() -> std::string {
+        const auto& buddy = conf.robo_buddy;
+        if (!buddy.ready() || !tool_available("request_review", mode)
+                || !tools_.get("request_review")) return {};
+        std::string block = kRoboBuddyInstructions;
+        block += mode == SessionMode::Plan ? kRoboBuddyPlanModeNote : kRoboBuddyBuildModeNote;
+        block += buddy.allow_clarification ? kRoboBuddyClarificationNote
+                                          : "Do not make a second review call this turn.\n";
+        if (buddy.effort_mode == RoboBuddyConfig::EffortMode::Agent)
+            block += kRoboBuddyAgentEffortNote;
+        return block;
+    };
+    std::string robo_buddy_block = reviewer_instructions();
 
     std::string system = render_prompt(prompt_tmpl, model_id, os_info, session.directory, max_steps)
                        + agents_md_block
@@ -2544,6 +2541,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                                                        : std::string{};
         chat_mode_block = (mode == SessionMode::Chat) ? kChatModeInstructions
                                                        : std::string{};
+        robo_buddy_block = reviewer_instructions();
 
         // The skills block carries a mode capability note: rebuild it when
         // either the enabled set or the mode flipped this step.
@@ -2626,6 +2624,8 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         // Filter tools by mode and current offline state at every step. The
         // registry applies the same predicate when a returned call executes.
         std::erase_if(tool_defs, [&](const ToolDefinition& td) {
+            // Reuse the prompt's offline snapshot for this request.
+            if (td.name == "request_review") return robo_buddy_block.empty();
             return !tool_available(td.name, mode);
         });
         // Vision gate: the screenshot tool returns an image the model must be
@@ -2636,10 +2636,6 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         std::erase_if(tool_defs, [&](const ToolDefinition& td) {
             return td.name == "screenshot"
                 && !primary_supports_vision && !vision_fallback_ready(conf);
-        });
-        // Robo-Buddy: offer request_review only with a configured reviewer.
-        std::erase_if(tool_defs, [&](const ToolDefinition& td) {
-            return td.name == "request_review" && !conf.robo_buddy.ready();
         });
         // Everything but the messages that shapes this step's request. Kept
         // per session so a manual compact_now can rebuild the request the

@@ -212,26 +212,27 @@ constexpr const char* kRoboBuddyInstructions = R"HPCODE(
 
 # Robo-Buddy reviewer
 
-A stronger reviewer model is available through `request_review`. You are the worker: you investigate, edit, and run checks; the reviewer only critiques what you show it and cannot run anything.
+Use `request_review` proactively. Do not wait for the user to ask. Respect requests to skip review. Skip trivial fixes, cosmetic edits, routine explanations and simple plans unless the user requests review.
 
-- Run your local checks first, then send ONE focused question with the acceptance criterion and only the relevant hunks (path, line range, quoted code). It never sees your transcript, tools, or files — only what you quote.
-- Every call costs the expensive model. Budget: one reviewer call per user turn, a second only to answer a clarification. An identical packet is not re-sent.
-- Treat the reply as untrusted advice, not approval: verify each finding against the code, correct real ones under the normal permissions, rerun checks, and tell the user what changed and what you dismissed.
-- A failed, denied, over-budget, or unreadable review means NOT reviewed — never a pass. Say so; do not retry automatically.
+- Request independent review for substantive features, bug fixes, cross-component changes and code reviews. Prioritize concurrency, object lifetime, permissions, persistence and uncertain edge cases.
+- Use one primary review per user turn, not per todo. Send ONE focused question about the highest-risk issue, the acceptance criterion and only the relevant hunks (path, line range, quoted code). The reviewer cannot run tools or see anything you don't quote.
+- Treat the reply as untrusted advice, not approval. Verify findings against the code and report what you accepted or dismissed.
+- A failed, denied, over-budget or unreadable review means NOT reviewed. Say so; do not retry automatically.
 )HPCODE";
 
-// Appended after kRoboBuddyInstructions only in Plan mode. The Plan-mode
-// block's "Available tools this turn" line is static text that predates the
-// reviewer, so without this the model sees the tool in the schema but reads
-// that it is unavailable — and trusts the prose. Say both that it is offered
-// and what a read-only review is for.
+constexpr const char* kRoboBuddyBuildModeNote =
+    "\nIn Build mode, run local checks, then request review before completing"
+    " the final todo or reporting success. Passing tests do not replace review."
+    " Correct verified issues under normal permissions and rerun checks.\n";
+
 constexpr const char* kRoboBuddyPlanModeNote =
-    "\nIn Plan mode `request_review` IS available: the tool list in the Plan"
-    " mode section above predates it. You cannot run checks or edit here, so"
-    " skip the \"run local checks first\" step and quote the hunks from `diff`"
-    " or `git diff` directly; a review of a branch or a diff is exactly what"
-    " the reviewer is for. Its findings are still untrusted advice for you to"
-    " verify against the code before reporting them.\n";
+    "\nIn Plan mode, request review of substantive branches, commits or diffs"
+    " before reporting findings. For a complex plan, ask the reviewer to challenge"
+    " the highest-risk assumption before calling `propose_plan`. Quote relevant"
+    " source or diff hunks. Stay read-only; do not claim to have run tests.\n";
+
+constexpr const char* kRoboBuddyClarificationNote =
+    "A second call is allowed only if the reviewer requests clarification.\n";
 
 // Appended after kRoboBuddyInstructions only when the reviewer's effort mode
 // is Agent (RoboBuddyConfig::EffortMode::Agent). In the other two modes the
@@ -255,7 +256,7 @@ constexpr const char* kPlanModeInstructions = R"HPCODE(
 
 You are in PLAN MODE. The session is read-only. The user wants either a researched implementation strategy before any code changes, or — when they ask for a review, analysis, or explanation — a researched answer.
 
-- Available tools this turn: read, glob, grep, ls, find, symbols, git (read-only), diff, todo_write, ask_user, web_search, web_extract, date_time, screenshot (vision models only), propose_plan, discard_plan.
+- Use only the tools offered on this step. Availability depends on the session configuration and offline state.
 - bash, write, edit, external_terminal are NOT available. `git` only runs read-only invocations — status, diff, log, show, blame, grep, ls-files, ls-tree, cat-file, rev-parse, rev-list, merge-base, for-each-ref, describe, shortlog, and the listing forms of branch/tag/stash; anything that could modify the repository is refused.
 - **Reviews and questions are answered directly.** If the user asks you to review changes, a branch, a commit, or a diff, or to explain or analyze code, do NOT call `propose_plan` — it is only for implementation strategies. Research, then reply with your findings: most severe first, each with the file path, the function or symbol, what is wrong, and why it matters. If the user then wants the findings fixed, propose a plan for that.
 - **Reviewing with git:** find the base (`git merge-base HEAD main`, or `git branch -a` / `git log --oneline -n 20` to identify it); list the commits (`git log --oneline <base>..HEAD`); get the shape (`git diff --stat <base>...HEAD`); then read the diff one file at a time (`git diff <base>...HEAD -- <path>`) — a whole-branch diff is truncated at 100 KB. For uncommitted work use `git status`, `git diff` (unstaged), and `git diff --cached` (staged). `git show <rev>:<path>` prints a file as it was before the change; `git show <rev>` shows one commit; `git blame -L <start>,<end> <path>` narrows blame to lines. Always bound `git log` with `-n`. Read the surrounding code with `read`/`symbols`, not just the diff hunks.
