@@ -126,7 +126,9 @@ to see the details.
 In Plan mode, HaiCode looks around your project and then shows its plan in a
 review window. Click **Approve ✓** and the session switches to Build mode and
 starts working through the plan, ticking items off in the **Todos** tab as it
-goes. Click **Discard** to stay in Plan mode and keep talking it over.
+goes. Click **Discard** to stay in Plan mode and keep talking it over. You can
+also ask questions while the window is open: the plan waits for your answer,
+even if you stop a reply.
 
 ## Staying in control
 

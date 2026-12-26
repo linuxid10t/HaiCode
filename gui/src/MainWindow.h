@@ -86,6 +86,10 @@ public:
     // Refresh the active session's menus without substituting the global defaults.
     void RebuildProviderMenu(const std::map<std::string, haicode::ProviderConfig>& providers);
 
+    // Use the pair chosen in the setup window, for this session and new ones.
+    // The provider must already be in the menu (RebuildProviderMenu).
+    void ApplySetup(const std::string& provider, const std::string& model);
+
 private:
     void _NewSession();
     void _SelectSession(int idx);   // loads session content (no list widget interaction)
@@ -173,6 +177,7 @@ private:
     void _ApplyModeUi();
     void _HandlePlanProposed(BMessage* msg);
     void _HandlePlanDecision(BMessage* msg);
+    void _HandlePlanWithdrawn(BMessage* msg);
     void _HandleAskUserReq(BMessage* msg);
     void _HandleAskUserReply(BMessage* msg);
     void _HandleTodosUpdated(BMessage* msg);
@@ -239,6 +244,9 @@ private:
     std::vector<SnapshotMenu::Entry> provider_entries_;
     int64                   model_request_ = 0;
     std::string             model_list_provider_;
+    // The user picked model_list_provider_ in the menu, so the model it
+    // commits also becomes the global default.
+    bool                    provider_picked_ = false;
     std::optional<bool>      last_session_chat_;
     struct Dialog {
         BMessenger window;

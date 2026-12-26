@@ -464,6 +464,50 @@ static bool denial_and_failure_are_not_passes() {
     return true;
 }
 
+// A review is optional: declining it costs the review, not the turn.
+static bool declined_review_keeps_the_turn() {
+    Fixture fx;
+    fx.permissions.set_ask_callback([&fx](const std::string&, const std::string&,
+                                          const std::string&, const json&) {
+        ++fx.asks;
+        return PermissionEffect::Deny;
+    });
+    std::vector<std::string> failures;
+    fx.bus.subscribe(events::EventType::StepFailed, [&](const json& data) {
+        failures.push_back(data.value("error", ""));
+    });
+    fx.start();
+    ToolCall tick;
+    tick.id = "tick";
+    tick.name = "date_time";
+    tick.input = json::object();
+    fx.run({Fixture::review("first?"), Fixture::review("second?"), tick});
+    CHECK(failures.empty() && fx.worker->turn == 2, "the turn goes on to its reply");
+    CHECK(fx.asks == 1, "a declined review is not asked for again in the same turn");
+    CHECK(fx.reviewer->requests.empty(), "nothing is sent to the reviewer");
+    auto rows = fx.results();
+    TEST_REQUIRE(rows.size() == 3, "every call has a result");
+    for (int i = 0; i < 2; ++i) {
+        auto out = json::parse(rows[i].data_json);
+        CHECK(out["success"] == false
+              && out["output"].get<std::string>().find("NOT reviewed") != std::string::npos,
+              "a declined review never reads as a pass");
+    }
+    CHECK(json::parse(rows[2].data_json)["success"] == true, "later calls in the batch still run");
+    fx.run({Fixture::review("third?")});
+    CHECK(fx.asks == 2, "the next turn may ask again");
+
+    // Declining any other tool still stops the turn.
+    ToolCall write;
+    write.id = "write";
+    write.name = "write";
+    write.input = {{"path", "/tmp/hc_robo_buddy_denied.txt"}, {"content", "x"}};
+    fx.run({write});
+    CHECK(failures.size() == 1 && fx.worker->turn == 1, "a denied write still ends the turn");
+    std::cout << "[OK] a declined review does not stop the turn\n";
+    return true;
+}
+
 static bool interrupt_cancels_reviewer() {
     Fixture fx;
     fx.start();
@@ -534,6 +578,20 @@ static bool review_guidance_tracks_availability() {
               && req.system.find(kRoboBuddyAgentEffortNote) == std::string::npos,
               "no clarification or agent effort advertised");
     }
+    {
+        // Every call would be refused, so the tool isn't offered. A session
+        // choice that overrides the rule (YOLO) brings it back.
+        Fixture fx;
+        PermissionRule deny;
+        deny.action = "request_review"; deny.resource = "*"; deny.effect = PermissionEffect::Deny;
+        fx.permissions.set_rules({deny});
+        fx.start();
+        fx.run({});
+        CHECK(review_hidden(fx.worker->last_request), "Deny rule hides prompt and tool");
+        fx.permissions.set_session_rules(fx.sid, {{"*", "*", PermissionEffect::Allow}});
+        fx.run({});
+        CHECK(review_tool(fx.worker->last_request), "a session bypass offers the tool again");
+    }
     Fixture fx;
     fx.config.robo_buddy.effort_mode = RoboBuddyConfig::EffortMode::Agent;
     fx.start();
@@ -578,6 +636,7 @@ int main() {
     ok &= budget_and_dedup();
     ok &= input_budget_and_disabled();
     ok &= denial_and_failure_are_not_passes();
+    ok &= declined_review_keeps_the_turn();
     ok &= interrupt_cancels_reviewer();
     ok &= review_guidance_tracks_availability();
     if (ok) {

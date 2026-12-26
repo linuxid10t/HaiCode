@@ -137,16 +137,74 @@ std::string SessionEngine::retirement_path(const std::string& sid, const std::st
     return candidate;
 }
 
-// True when a tool_result row in `messages` reports writing `plan_path` —
-// the propose_plan call (and its full plan text) is then already in context.
+std::string SessionEngine::discard_path(const std::string& sid, const std::string& directory) {
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = pending_plans_.find(sid);
+        // A queued approval is the user's decision; the model can't undo it.
+        if (it != pending_plans_.end() && !it->second.queued
+            && it->second.directory == directory) return it->second.path;
+    }
+    return retirement_path(sid, directory);
+}
+
+void SessionEngine::release_plan(const std::string& sid, const std::string& path) {
+    bool withdrawn = false;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        auto approved = approved_plans_.find(sid);
+        if (approved != approved_plans_.end() && approved->second.path == path)
+            approved_plans_.erase(approved);
+        auto pending = pending_plans_.find(sid);
+        if (pending != pending_plans_.end() && pending->second.path == path) {
+            pending_plans_.erase(pending);
+            withdrawn = true;
+        }
+    }
+    if (withdrawn)
+        bus_.publish(events::EventType::PlanWithdrawn,
+                     {{"session_id", sid}, {"path", path}});
+}
+
+void SessionEngine::reopen_review(const std::string& sid, const std::string& path) {
+    nlohmann::json ev;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = pending_plans_.find(sid);
+        if (it == pending_plans_.end() || it->second.path != path) return;
+        it->second.queued = false;
+        if (shutting_down_ || retiring_sessions_.count(sid)) return;
+        ev = {{"session_id", sid}, {"call_id", it->second.call},
+              {"directory", it->second.directory}, {"path", path},
+              {"plan", it->second.markdown}};
+    }
+    // Show what a second approval would accept, edits included.
+    auto plan = load_latest_plan(ev["directory"], path);
+    if (!plan.path.empty()) ev["plan"] = plan.content;
+    bus_.publish(events::EventType::PlanProposed, ev);
+}
+
+// True when the propose_plan call that wrote `plan` is in `messages` with the
+// same text. A plan edited since it was proposed is not "in context": the
+// model has only seen the old version.
 static bool plan_proposed_in_context(const std::vector<SessionMessage>& messages,
-                                     const std::string& plan_path) {
-    for (const auto& m : messages) {
-        if (m.type != "tool_result") continue;
-        auto data = nlohmann::json::parse(m.data_json, nullptr, false);
-        if (!data.is_object() || !data.value("success", false)) continue;
-        auto out = nlohmann::json::parse(data.value("output", ""), nullptr, false);
-        if (out.is_object() && out.value("path", "") == plan_path) return true;
+                                     const ActivePlan& plan) {
+    std::string call_id;
+    for (auto m = messages.rbegin(); m != messages.rend(); ++m) {
+        auto data = nlohmann::json::parse(m->data_json, nullptr, false);
+        if (!data.is_object()) continue;
+        if (call_id.empty()) {
+            if (m->type != "tool_result" || !data.value("success", false)) continue;
+            auto out = nlohmann::json::parse(data.value("output", ""), nullptr, false);
+            if (out.is_object() && out.value("path", "") == plan.path)
+                call_id = data.value("call_id", "");
+        } else if (m->type == "assistant_text" && data.contains("tool_calls")
+                   && data["tool_calls"].is_array()) {
+            for (const auto& call : data["tool_calls"])
+                if (call.value("id", "") == call_id && call.contains("input")
+                    && call["input"].is_object())
+                    return call["input"].value("plan", "") == plan.content;
+        }
     }
     return false;
 }
@@ -1570,17 +1628,25 @@ bool SessionEngine::decide_plan(const std::string& sid, const std::string& call,
         if (shutting_down_ || retiring_sessions_.count(sid) || it == pending_plans_.end()
             || it->second.queued || it->second.call != call || it->second.path != path)
             return false;
-        if (!approved) {
-            Proposal proposal = std::move(it->second);
-            pending_plans_.erase(it);
-            lock.unlock();
-            auto plan = load_latest_plan(proposal.directory, proposal.path);
-            if (plan.path == path && plan.content == proposal.markdown)
-                return util::atomic_write_file(path, "<!-- haicode-status: discarded -->\n"
-                                               + proposal.markdown).empty();
-            return false;
-        }
         it->second.queued = true;
+        if (!approved) {
+            const std::string directory = it->second.directory;
+            lock.unlock();
+            // Retire whatever the file says now: the user may have edited it
+            // since the proposal. A missing or already retired file is done.
+            auto plan = load_latest_plan(directory, path);
+            if (!plan.path.empty()
+                && !util::atomic_write_file(path, "<!-- haicode-status: discarded -->\n"
+                                            + plan.content).empty()) {
+                reopen_review(sid, path);
+                return false;
+            }
+            lock.lock();
+            it = pending_plans_.find(sid);
+            if (it != pending_plans_.end() && it->second.path == path)
+                pending_plans_.erase(it);
+            return true;
+        }
         auto row = nlohmann::json{{"approval_path", path}}.dump();
         if (session_running_[sid]) prompt_queue_[sid].push_back(row);
         else retired = spawn_runner_locked(sid, row);
@@ -1670,6 +1736,7 @@ void SessionEngine::interrupt(const std::string& session_id) {
     std::shared_ptr<Provider> fallback_provider;
     std::string stream_token;
     size_t discarded = 0;
+    std::string unapproved;  // plan whose queued approval is dropped below
     {
         std::lock_guard<std::mutex> lock(mu_);
 
@@ -1684,11 +1751,15 @@ void SessionEngine::interrupt(const std::string& session_id) {
         if (running && flag != interrupt_flags_.end() && flag->second->load())
             return;
         ++interrupts_in_progress_[session_id];
-        pending_plans_.erase(session_id);
         if (flag != interrupt_flags_.end()) flag->second->store(true);
 
         if (queued) {
             discarded = qit->second.size();
+            for (const auto& row : qit->second) {
+                auto data = nlohmann::json::parse(row, nullptr, false);
+                if (data.is_object() && data.contains("approval_path"))
+                    unapproved = data["approval_path"].get<std::string>();
+            }
             prompt_queue_.erase(qit);
         }
 
@@ -1761,6 +1832,11 @@ void SessionEngine::interrupt(const std::string& session_id) {
     ev["session_id"] = session_id;
     ev["discarded"] = discarded;
     bus_.publish(events::EventType::Interrupted, ev);
+
+    // A proposal outlives an interrupt: Stop cancels the running turn, not a
+    // plan that is still waiting for review. An approval that was only queued
+    // never ran, so ask for it again.
+    if (!unapproved.empty()) reopen_review(session_id, unapproved);
 }
 
 bool SessionEngine::is_running(const std::string& session_id) {
@@ -2089,8 +2165,8 @@ void SessionEngine::runner_main(const std::string& session_id,
 }
 
 bool SessionEngine::start_approval(const std::string& sid, const std::string& path) {
-    std::string markdown;
-    {
+    Proposal proposal;
+    try {
         std::lock_guard<std::mutex> lock(mu_);
         auto it = pending_plans_.find(sid);
         if (shutting_down_ || retiring_sessions_.count(sid) || it == pending_plans_.end()
@@ -2103,11 +2179,18 @@ bool SessionEngine::start_approval(const std::string& sid, const std::string& pa
         store_.update_mode(sid, "build");
         session_modes_[sid] = SessionMode::Build;
         pending_mode_notice_.erase(sid);
-        markdown = it->second.markdown;
+        proposal = it->second;
         approved_plans_[sid] = std::move(it->second);
         pending_plans_.erase(it);
+    } catch (const DbError&) {
+        reopen_review(sid, path);
+        throw;
     }
-    seed_todos(sid, parse_plan_tasks(markdown));
+    // The file is what the user approved: they may have edited it during
+    // review. A plan without a task list leaves the current todos alone.
+    auto plan = load_latest_plan(proposal.directory, path);
+    auto todos = parse_plan_tasks(plan.path.empty() ? proposal.markdown : plan.content);
+    if (!todos.empty()) seed_todos(sid, todos);
     return true;
 }
 
@@ -2488,6 +2571,13 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         const auto& buddy = conf.robo_buddy;
         if (!buddy.ready() || !tool_available("request_review", mode)
                 || !tools_.get("request_review")) return {};
+        // A Deny rule would refuse every call, so don't offer the tool.
+        ToolContext review_ctx;
+        review_ctx.session_id = session_id;
+        review_ctx.working_dir = session.directory;
+        review_ctx.mode = mode;
+        if (tools_.evaluate("request_review", nlohmann::json::object(), review_ctx,
+                            permissions_).effect == PermissionEffect::Deny) return {};
         std::string block = kRoboBuddyInstructions;
         block += mode == SessionMode::Plan ? kRoboBuddyPlanModeNote : kRoboBuddyBuildModeNote;
         if (buddy.max_calls_per_turn == 1) {
@@ -2570,6 +2660,16 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
     // session as having used its project directory (chat-only sessions
     // hide it in the sidebar).
     bool project_marked = false;
+    // The user declined a review this turn: later requests are refused
+    // without asking again.
+    bool review_declined = false;
+    // One plan at most is auto-retired per turn. Its session no longer owns a
+    // plan afterwards, so repeating the finished todo list must not retire
+    // somebody else's.
+    bool plan_retired = false;
+    // The previous step gave its answer beside nothing but bookkeeping calls,
+    // so the model may end the turn without more text.
+    bool answered = false;
     while (steps_left > 0 && ceiling_left > 0) {
         if (interrupt_flag && interrupt_flag->load()) break;
 
@@ -2699,7 +2799,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
             step_status.plan_key = plan_state_key(plan);
             if (step_status.plan_key.empty())
                 step_status.plan.clear();
-            else if (plan_proposed_in_context(messages, plan.path))
+            else if (plan_proposed_in_context(messages, plan))
                 step_status.plan = "# Active plan\n\nThe plan proposed above "
                     "via propose_plan (" + plan.path + ") is the active plan.";
             else
@@ -3219,7 +3319,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         // call (reasoning alone doesn't answer the user). Say so instead of
         // going idle in silence. A max_tokens stop has its own notice.
         if (usage_final && full_text.empty() && tool_calls.empty()
-                && finish_reason != FinishReason::MaxTokens
+                && finish_reason != FinishReason::MaxTokens && !answered
                 && !(interrupt_flag && interrupt_flag->load())) {
             fprintf(stderr, "[engine] empty reply (reasoning: %zu bytes)\n",
                     full_reasoning.size());
@@ -3232,6 +3332,13 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         // continue the loop so the model gets another turn to retry.
         if (finish_reason != FinishReason::ToolUse) break;
         if (tool_calls.empty() && !had_parse_failure) break;
+
+        // Text beside any other tool is usually narration ("let me check"),
+        // and an empty step after that is still an unanswered prompt.
+        answered = !full_text.empty() && !tool_calls.empty()
+            && std::all_of(tool_calls.begin(), tool_calls.end(), [](const ToolCall& c) {
+                   return c.name == "todo_write" || c.name == "discard_plan";
+               });
 
         // Execute tool calls
         bool any_denied = false;
@@ -3257,7 +3364,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
             ctx.tool_name = call.name;
             ctx.working_dir = session.directory;
             if (call.name == "discard_plan")
-                ctx.approved_plan_path = retirement_path(session_id, session.directory);
+                ctx.approved_plan_path = discard_path(session_id, session.directory);
             ctx.config = &conf;
             ctx.mode = mode;
             ctx.interrupt = interrupt_flag;
@@ -3265,10 +3372,25 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
             ToolResult result;
             if (stopped_reason.empty() && interrupt_flag && interrupt_flag->load())
                 stopped_reason = "interrupted";
-            if (stopped_reason.empty())
-                result = tools_.execute(call.name, call.input, ctx, permissions_);
-            else
+            if (!stopped_reason.empty())
                 result = {false, "", "not run: " + stopped_reason};
+            else if (call.name == "request_review" && review_declined)
+                result = {false, "", "not run: a review was already declined this turn. "
+                                     "The change is NOT reviewed."};
+            else
+                result = tools_.execute(call.name, call.input, ctx, permissions_);
+
+            // A review is optional advice the model asks for on its own, so
+            // declining it must not cost the user the rest of the turn.
+            if (call.name == "request_review" && result.denied
+                    && !(interrupt_flag && interrupt_flag->load())) {
+                result.denied = false;
+                result.error += ". The change is NOT reviewed. Do not ask again this "
+                                "turn; finish the work and say it was not reviewed.";
+                review_declined = true;
+            }
+            if (call.name == "discard_plan" && result.success)
+                release_plan(session_id, *ctx.approved_plan_path);
 
             // After a successful write or edit, run the configured build command
             // so compile errors reach the model in the same tool result. Both
@@ -3507,15 +3629,19 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
                 }
 
                 // Auto-retire the active plan when every todo is completed.
-                if (!todos.empty() &&
+                if (!plan_retired && !todos.empty() &&
                     std::all_of(todos.begin(), todos.end(),
                                 [](const Todo& t){ return t.status == "completed"; })) {
                     auto path = retirement_path(session_id, session.directory);
                     if (!path.empty()) {
                         auto plan = load_latest_plan(session.directory, path);
-                        if (!plan.path.empty())
-                            (void)util::atomic_write_file(plan.path,
-                                "<!-- haicode-status: implemented -->\n" + plan.content);
+                        if (!plan.path.empty()
+                            && util::atomic_write_file(plan.path,
+                                "<!-- haicode-status: implemented -->\n"
+                                + plan.content).empty()) {
+                            plan_retired = true;
+                            release_plan(session_id, plan.path);
+                        }
                     }
                 }
             }
@@ -3657,7 +3783,8 @@ bool SessionEngine::compact_history(const AppConfig& conf,
     const int recent_budget = cached_request
         ? conf.compaction_recent_context / 2
         : conf.compaction_recent_context;
-    int through_seq = split_history(messages, recent_budget, prev_through_seq);
+    int through_seq = split_history(messages, recent_budget, prev_through_seq,
+                                    provider.replays_reasoning_text(model_id));
     if (through_seq < 0) { clear_guard(); return false; }
 
     std::vector<SessionMessage> older, recent;

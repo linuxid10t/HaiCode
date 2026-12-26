@@ -70,7 +70,10 @@ namespace {
 // Serialized size (bytes) of one message under serialize_history's rules —
 // the same rules used when measuring the retained recent context, so the
 // budget arithmetic matches what actually lands in the request.
-size_t serialized_size(const SessionMessage& m, size_t max_tool_output_bytes) {
+// `count_reasoning`: the provider gets each row's stored reasoning back, so it
+// occupies the request even though the summarizer never sees it.
+size_t serialized_size(const SessionMessage& m, size_t max_tool_output_bytes,
+                       bool count_reasoning) {
     size_t bytes = 64;  // role/label overhead
     auto d = nlohmann::json::parse(m.data_json, nullptr, false);
     if (!d.is_object()) return bytes;
@@ -82,6 +85,8 @@ size_t serialized_size(const SessionMessage& m, size_t max_tool_output_bytes) {
         }
     } else if (m.type == "assistant_text") {
         bytes += d.value("text", "").size();
+        if (count_reasoning && d.contains("reasoning") && d["reasoning"].is_string())
+            bytes += d["reasoning"].get_ref<const std::string&>().size();
         if (d.contains("tool_calls") && d["tool_calls"].is_array()) {
             for (const auto& tc : d["tool_calls"]) {
                 bytes += 48 + tc.value("name", "").size();
@@ -115,7 +120,8 @@ size_t exchange_end(const std::vector<SessionMessage>& msgs, size_t start) {
 
 int split_history(const std::vector<SessionMessage>& msgs,
                   int recent_budget_tokens,
-                  int prev_through_seq) {
+                  int prev_through_seq,
+                  bool count_reasoning) {
     if (msgs.empty()) return -1;
 
     // Skip everything at or below the previous checkpoint boundary at the
@@ -153,7 +159,7 @@ int split_history(const std::vector<SessionMessage>& msgs,
 
         size_t cost = 0;
         for (size_t k = start; k < end; ++k)
-            cost += serialized_size(msgs[k], 64 * 1024);
+            cost += serialized_size(msgs[k], 64 * 1024, count_reasoning);
 
         if (recent_start < msgs.size() && used + cost > budget_bytes)
             break;  // budget spent; this exchange goes to the older slice

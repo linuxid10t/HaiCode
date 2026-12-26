@@ -18,7 +18,8 @@ It is opt-in and off by default.
 2. The permission gate asks the user to approve the outbound packet. The
    permission window renders exactly what will be sent. A configured Deny or
    Ask rule on `request_review` takes effect like any other tool; there is no
-   built-in exemption.
+   built-in exemption. While the gate would deny it, the tool and its prompt
+   block aren't offered at all.
 3. `SessionEngine::run_review` (`lib/src/engine/engine.cpp`) checks the
    budgets, builds the reviewer's request, and streams it under the session's
    run token so interrupt, shutdown, and session deletion all cancel it.
@@ -40,6 +41,10 @@ returns something unreadable is reported to the worker as **not reviewed**.
 The reviewer's output is untrusted advice, never approval, and the worker is
 told so in both the tool result and its prompt block
 (`kRoboBuddyInstructions`).
+
+Denying a review doesn't end the turn, unlike denying any other tool: a review
+is advice the worker asks for on its own. The worker gets the refusal as a
+failed result, and further requests in that turn are refused without asking.
 
 ## Agent-to-agent protocol
 
@@ -66,7 +71,7 @@ without changing the review logic.
 
 | Control | Default | Where |
 |---------|---------|-------|
-| Calls per user turn | 1, plus 1 clarification when `allow_clarification` | `run_review` |
+| Calls per user turn | 5, clarifications included (1 to 100) | `RoboBuddyConfig::max_calls_per_turn` |
 | Reasoning effort | `effort_mode`: `default` (backend default), `user` (fixed `effort`), `agent` (per-call `reasoning_effort` argument) | `resolve_review_effort` |
 | Input per call | no cap (`0`; a positive value is enforced, up to 16,000) | `RoboBuddyConfig::input_tokens` |
 | Output per call | no cap (`0`; a positive value is enforced, up to 2,000) | `RoboBuddyConfig::output_tokens` |
