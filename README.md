@@ -38,11 +38,12 @@ each session as you go.
 
 ## Installing
 
-Download the HaiCode package (`haicode-1.0.0-1-x86_64.hpkg`) from
-<https://github.com/linuxid10t/HaiCode/releases> and install it from Terminal:
+Download the HaiCode package (`haicode-1.0.1-1-x86_64.hpkg`) from
+<https://github.com/linuxid10t/HaiCode/releases>. Then open Terminal in the
+folder where you saved it and run:
 
 ```
-pkgman install ~/Downloads/haicode-1.0.0-1-x86_64.hpkg
+pkgman install haicode-1.0.1-1-x86_64.hpkg
 ```
 
 HaiCode then appears in the Deskbar menu under **Applications**. To build it
