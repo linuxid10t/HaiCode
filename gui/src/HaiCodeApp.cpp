@@ -732,6 +732,10 @@ HaiCodeApp::MessageReceived(BMessage* msg)
                     show_error_alert("Config save failed", present_config_error(err));
             }
             _RefreshProviders(signed_in);
+            if (model && *model && main_window_ && main_window_->Lock()) {
+                main_window_->ApplySetup(pid, model);
+                main_window_->Unlock();
+            }
             reply_config_apply(*msg, true);
             if (main_window_)
                 main_window_->PostMessage(new BMessage(MSG_SETTINGS_SAVED));

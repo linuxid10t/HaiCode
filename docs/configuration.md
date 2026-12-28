@@ -290,12 +290,15 @@ Using it:
   local checks said.
 - **Every request is shown for approval first.** The permission window shows
   exactly what the reviewer will receive, so nothing leaves your machine
-  unseen. A Deny rule on `request_review` in **Settings → Permissions** blocks
-  it entirely.
-- The worker gets **one review per turn**, plus a second if the reviewer asks
-  for more context. An identical packet isn't sent twice.
+  unseen. With a Deny rule on `request_review` in **Settings → Permissions**,
+  the worker isn't offered reviews at all.
+- The worker gets up to **five reviews per turn**, counting the ones that
+  answer a reviewer's question. Change that with **Max calls per turn** (1 to
+  100). An identical packet isn't sent twice.
 - A review that fails, is denied, runs over budget, or can't be read is
   reported as **not reviewed**. It is never treated as a pass.
+- Denying a review doesn't stop HaiCode. It carries on without one and won't
+  ask again until your next message.
 - The reviewer's tokens and cost are added to the session total and shown
   separately from your main model's context meter.
 
@@ -310,7 +313,7 @@ it elsewhere):
     "model": "claude-opus-4-6",
     "input_tokens": 0,
     "output_tokens": 0,
-    "allow_clarification": true
+    "max_calls_per_turn": 5
   }
 }
 ```
@@ -321,7 +324,9 @@ trimmed, and the worker is asked to narrow it. `output_tokens` caps the reply
 (default `0` = no cap, so the provider's own default applies; a positive value
 is enforced, up to 2,000). On a reasoning model the output cap covers thinking
 as well as the reply, so a low value can make the reviewer fail to answer at all.
-`allow_clarification: false` limits the worker to a single call per turn.
+`max_calls_per_turn` is the number of reviews allowed per turn, from 1 to 100
+(default `5`). Older files may have `allow_clarification` instead: `false`
+there means one review per turn, unless `max_calls_per_turn` is also set.
 
 `effort_mode` picks who chooses the reviewer's reasoning effort:
 `"default"` (send nothing; the backend's own default), `"user"` (always the

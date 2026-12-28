@@ -38,6 +38,9 @@ enum class EventType {
     PermissionRequested,
     PermissionGranted,
     PlanProposed,
+    // The session's proposal was retired without a user decision (the model
+    // called discard_plan), so an open review is stale. {session_id, path}
+    PlanWithdrawn,
     TodoUpdated,
     BuildHookStarted,
     BuildHookResult,

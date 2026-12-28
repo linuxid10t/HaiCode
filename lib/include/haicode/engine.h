@@ -563,6 +563,15 @@ private:
     std::map<std::string, Proposal> approved_plans_;
     std::string approved_path(const std::string& sid, const std::string& directory);
     std::string retirement_path(const std::string& sid, const std::string& directory);
+    // discard_plan's target: this session's own unapproved proposal first,
+    // else retirement_path().
+    std::string discard_path(const std::string& sid, const std::string& directory);
+    // `path` was retired: drop this session's claim on it, so the session sees
+    // the project's other active plans again and an open review closes.
+    void release_plan(const std::string& sid, const std::string& path);
+    // A decision on `path` did not take effect: accept a new one and publish
+    // PlanProposed again, because the frontend closed its review window.
+    void reopen_review(const std::string& sid, const std::string& path);
     bool start_approval(const std::string& sid, const std::string& path);
 
     // Persist queued rows only at turn start, never between tool calls and results.

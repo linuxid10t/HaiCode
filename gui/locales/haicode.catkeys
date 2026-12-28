@@ -1,5 +1,7 @@
-1	English	application/x-vnd.haicode	3098196298
+1	English	application/x-vnd.haicode	1567743280
 Export Session…	MainWindow		Export Session…
+No models could be loaded from %provider%. This session keeps using %model% (%current%).	MainWindow		No models could be loaded from %provider%. This session keeps using %model% (%current%).
+Not sent: choose a model first. If the model list is still loading, try again in a moment.	MainWindow		Not sent: choose a model first. If the model list is still loading, try again in a moment.
 Model:	SetupWindow		Model:
 Check free disk space and that the settings directory is writable.	ErrorPresenter		Check free disk space and that the settings directory is writable.
 +	MainWindow		+

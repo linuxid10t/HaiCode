@@ -24,10 +24,13 @@ int usable_input_tokens(int window, int output_allowance, int buffer,
 // summarized and are skipped without spending budget. When the whole history
 // fits the budget but two or more exchanges exist, the oldest exchange is
 // still kept for summarization (the trigger fired for a reason). An exchange
-// that alone exceeds the budget is never split.
+// that alone exceeds the budget is never split. count_reasoning charges each
+// assistant row's stored reasoning to the budget; pass
+// Provider::replays_reasoning_text(), since those providers receive it back.
 int split_history(const std::vector<SessionMessage>& msgs,
                   int recent_budget_tokens,
-                  int prev_through_seq);
+                  int prev_through_seq,
+                  bool count_reasoning = false);
 
 // Serialize stored messages into readable text for the summarizer and for the
 // retained-recent-context measurement. Preserves roles, tool names, arguments,

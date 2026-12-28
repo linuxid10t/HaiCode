@@ -269,6 +269,18 @@ GuiEventRelay::attach()
         _Send(msg, data);
     });
 
+    // PlanWithdrawn → MSG_PLAN_WITHDRAWN. Like PlanProposed, not gated on the
+    // active session: any session can have a review window open.
+    bus_.subscribe(EventType::PlanWithdrawn, [this](const json& data) {
+        std::string sid = data.value("session_id", "");
+        if (sid.empty()) return;
+
+        BMessage msg(MSG_PLAN_WITHDRAWN);
+        msg.AddString("session_id", sid.c_str());
+        msg.AddString("path", data.value("path", "").c_str());
+        _Send(msg, data);
+    });
+
     // TodoUpdated → MSG_TODOS_UPDATED
     // Pack the list as parallel repeated-string fields; MainWindow rebuilds.
     bus_.subscribe(EventType::TodoUpdated, [this](const json& data) {

@@ -165,6 +165,11 @@ target_link_libraries(test_web_tools haicode network)
 add_executable(test_propose_plan tests/test_propose_plan.cpp)
 target_link_libraries(test_propose_plan haicode)
 
+# Plan review lifecycle in the engine: Stop, approve, discard, failed writes,
+# discard_plan, and the session's claim on its plan.
+add_executable(test_plan_review tests/test_plan_review.cpp)
+target_link_libraries(test_plan_review haicode)
+
 # Markdown -> styled text (GUI transcript + plan review): block/inline subset,
 # GFM tables sized to the column budget, streaming frozen+tail == render.
 add_executable(test_markdown tests/test_markdown.cpp)
@@ -231,6 +236,6 @@ foreach(t test_date_time test_db test_diff test_git_find test_process test_file_
          test_markdown test_project_used test_glob test_project_tools
          test_session_groups test_error_report test_session_export
          test_session_config test_provider_swap test_tool_output
-         test_robo_buddy)
+         test_robo_buddy test_plan_review)
     add_test(NAME ${t} COMMAND ${t})
 endforeach()

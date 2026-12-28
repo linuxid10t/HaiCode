@@ -1,5 +1,6 @@
 #include <haicode/compaction.h>
 #include <haicode/engine.h>
+#include <haicode/haicode.h>
 #include <haicode/model_context_parse.h>
 #include <haicode/util.h>
 #include "test_check.h"
@@ -8,6 +9,7 @@
 #include <cstdio>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <unistd.h>
 #include <fcntl.h>
 
@@ -98,6 +100,11 @@ public:
             return;
         }
         if (cb.on_reasoning_delta) cb.on_reasoning_delta("thinking it over");
+        if (!first_calls.empty()) {
+            if (!first_text.empty()) cb.on_text_delta("t", first_text);
+            cb.on_finish(FinishReason::ToolUse, {}, std::exchange(first_calls, {}));
+            return;
+        }
         if (!empty_reply) cb.on_text_delta("t", "done");
         cb.on_finish(max_tokens_stop ? FinishReason::MaxTokens
                                      : FinishReason::EndTurn, {}, {});
@@ -107,6 +114,9 @@ public:
     bool max_tokens_stop = false;
     bool replay_reasoning = false;
     bool empty_reply = false;  // finish with reasoning only
+    // One step of tool calls, beside first_text, before the usual reply.
+    std::vector<ToolCall> first_calls;
+    std::string first_text;
     // When set, every primary request fails with this on_error payload.
     std::optional<std::string> fail_with;
     int summaries = 0, descriptions = 0;
@@ -470,6 +480,39 @@ static void test_empty_reply_reported() {
     }
 }
 
+// Models often give their final answer beside the closing todo_write and end
+// the next step empty: that prompt was answered. Text beside any other tool,
+// or no text at all, still leaves it unanswered.
+static void test_empty_step_after_answer() {
+    const json done = {{"todos", json::array({{{"content", "x"}, {"activeForm", "x"},
+                                               {"status", "completed"}}})}};
+    struct Case { const char* text; const char* tool; json input; bool reported; };
+    for (const auto& c : {Case{"All done: fixed the bug.", "todo_write", done, false},
+                          Case{"", "todo_write", done, true},
+                          Case{"Let me check the time.", "date_time", json::object(), true}}) {
+        Fixture fx;
+        register_builtin_tools(fx.tools);
+        ToolCall call;
+        call.id = "c1";
+        call.name = c.tool;
+        call.input = c.input;
+        fx.primary->first_calls = {call};
+        fx.primary->first_text = c.text;
+        fx.primary->empty_reply = true;
+        fx.start();
+        std::vector<std::string> reasons;
+        fx.bus.subscribe(events::EventType::StepFailed, [&](const json& data) {
+            reasons.push_back(data.value("reason", ""));
+        });
+        fx.engine->submit_prompt(fx.sid, "fix it");
+        wait_idle(*fx.engine, fx.sid);
+        TEST_REQUIRE(fx.primary->requests.size() == 2, "tool step, then the empty step");
+        TEST_REQUIRE(reasons == (c.reported ? std::vector<std::string>{"provider.empty_reply"}
+                                            : std::vector<std::string>{}),
+                     "an empty step is reported only when the prompt went unanswered");
+    }
+}
+
 int main() {
     test_rebuild(false);
     test_rebuild(true);
@@ -484,5 +527,6 @@ int main() {
     test_max_tokens_finish_reason();
     test_reasoning_text_replay();
     test_empty_reply_reported();
+    test_empty_step_after_answer();
     std::puts("engine correctness tests passed");
 }

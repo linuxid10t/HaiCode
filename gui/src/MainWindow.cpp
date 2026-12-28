@@ -54,6 +54,7 @@
 #include <Alert.h>
 
 #include <haicode/engine.h>
+#include <haicode/error_report.h>
 #include <haicode/db.h>
 #include <haicode/default_prompt.h>
 #include <haicode/model_info.h>
@@ -1351,7 +1352,18 @@ MainWindow::_RefreshSessionPicker()
     }
     provider_menu_->Publish(std::move(entries), selected, "", BMessenger(this));
     provider_menu_->UpdateLabel(provider_field_);
+    provider_picked_ = false;
     _FetchModels(default_provider_);
+}
+
+void
+MainWindow::ApplySetup(const std::string& provider, const std::string& model)
+{
+    default_provider_ = provider;
+    default_model_ = model;
+    _ApplyProviderModelToActiveSession();
+    _RefreshSessionPicker();
+    _UpdateMaxContext();
 }
 
 void
@@ -1561,6 +1573,9 @@ MainWindow::MessageReceived(BMessage* msg)
         case MSG_PLAN_PROPOSED:
             _HandlePlanProposed(msg);
             break;
+        case MSG_PLAN_WITHDRAWN:
+            _HandlePlanWithdrawn(msg);
+            break;
         case MSG_TODOS_UPDATED:
             if (!_FromOtherSession(msg)) _HandleTodosUpdated(msg);
             break;
@@ -1752,6 +1767,7 @@ MainWindow::MessageReceived(BMessage* msg)
             // Commit the pair only after this provider supplies a model.
             provider_menu_->Select("provider_id", pid);
             provider_menu_->UpdateLabel(provider_field_);
+            provider_picked_ = true;
             _FetchModels(pid);
             break;
         }
@@ -1836,6 +1852,23 @@ MainWindow::MessageReceived(BMessage* msg)
                     model_found = true;
                 }
             }
+            if (!restore_selection && entries.empty() && !default_model_.empty()) {
+                // Nothing to commit: go back to the pair the session still
+                // uses instead of leaving Send disabled.
+                BString text(B_TRANSLATE("No models could be loaded from %provider%. This session keeps using %model% (%current%)."));
+                text.ReplaceAll("%provider%", model_list_provider_.c_str());
+                text.ReplaceAll("%model%", default_model_.c_str());
+                text.ReplaceAll("%current%", default_provider_.c_str());
+                const std::string error = msg->GetString("error", "");
+                if (!error.empty()) {
+                    const auto r = haicode::classify_failure(error, haicode::ErrorCategory::Provider);
+                    text << "\n" << present_failure(haicode::error_category_name(r.category),
+                                                    r.reason, r.detail).text().c_str();
+                }
+                chat_view_->AppendSystem(text.String());
+                _RefreshSessionPicker();
+                break;
+            }
             const bool commit = !restore_selection && !entries.empty();
             models_load_failed_ = entries.empty() && *msg->GetString("error", "");
             if (restore_selection && !model_found) {
@@ -1858,7 +1891,10 @@ MainWindow::MessageReceived(BMessage* msg)
             _UpdateMaxContext();
             if (commit) {
                 _ApplyProviderModelToActiveSession();
-                _PersistProviderModel();
+                // A session that merely had no model stored must not replace
+                // the user's global default with the first listed one.
+                if (provider_picked_) _PersistProviderModel();
+                provider_picked_ = false;
             }
             break;
         }
@@ -2292,15 +2328,19 @@ MainWindow::_RestoreDraft(const std::string& session_id)
 void
 MainWindow::_SubmitPrompt()
 {
-    if (!send_btn_->IsEnabled()) return;
-    if (active_session_id_.empty()) {
-        _NewSession();
-    }
-
     // Get text from input
     BString input_text = input_view_->Text();
     input_text.Trim();
     if (input_text.Length() == 0 && pending_attachments_.empty()) return;
+
+    if (!send_btn_->IsEnabled()) {
+        // Enter reaches here too, where nothing shows that Send is disabled.
+        chat_view_->AppendSystem(B_TRANSLATE("Not sent: choose a model first. If the model list is still loading, try again in a moment."));
+        return;
+    }
+    if (active_session_id_.empty()) {
+        _NewSession();
+    }
 
     std::string text(input_text.String());
 
@@ -3478,6 +3518,15 @@ MainWindow::_HandlePlanDecision(BMessage* msg)
     } else if (accepted && !approved && sid == active_session_id_) {
         chat_view_->AppendSystem(B_TRANSLATE("Plan discarded."));
     }
+}
+
+void
+MainWindow::_HandlePlanWithdrawn(BMessage* msg)
+{
+    auto it = reviews_.find(msg->GetString("session_id", ""));
+    if (it == reviews_.end() || it->second.path != msg->GetString("path", "")) return;
+    it->second.window.SendMessage(B_QUIT_REQUESTED);
+    reviews_.erase(it);
 }
 
 void
