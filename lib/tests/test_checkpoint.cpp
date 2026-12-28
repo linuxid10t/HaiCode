@@ -94,6 +94,27 @@ static bool test_split_history_oversized_exchange() {
     return true;
 }
 
+// Providers that get stored reasoning back carry it in every request, so it
+// counts against the retained tail.
+static bool test_split_history_reasoning() {
+    std::vector<SessionMessage> msgs{umsg(1, "go")};
+    for (int i = 0; i < 20; ++i) {
+        auto step = amsg(2 + 2 * i, "", true);
+        auto data = nlohmann::json::parse(step.data_json);
+        data["reasoning"] = std::string(9000, 'r');
+        step.data_json = data.dump();
+        msgs.push_back(step);
+        msgs.push_back(tmsg(3 + 2 * i, "call-" + std::to_string(2 + 2 * i), "ok"));
+    }
+    CHECK(haicode::split_history(msgs, 10240, 0) == 1,
+          "reasoning that is never replayed costs nothing");
+    int through = haicode::split_history(msgs, 10240, 0, true);
+    CHECK(through == 33, "10240 tokens hold four 9 KB steps (got "
+          + std::to_string(through) + ")");
+    std::cout << "[OK] split_history counts replayed reasoning\n";
+    return true;
+}
+
 static bool test_serialize_history() {
     std::vector<SessionMessage> msgs;
     msgs.push_back(umsg(1, "always use tabs"));
@@ -215,6 +236,7 @@ int main() {
     ok &= test_usable_input_tokens();
     ok &= test_split_history_basic();
     ok &= test_split_history_oversized_exchange();
+    ok &= test_split_history_reasoning();
     ok &= test_serialize_history();
     ok &= test_prompt_and_validation();
     ok &= test_block_not_duplicated();

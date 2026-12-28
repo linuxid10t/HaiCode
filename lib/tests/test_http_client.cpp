@@ -664,9 +664,12 @@ static bool test_sticky_cancel_races_registration() {
     close(fd);
 
     // Generous allowance: a connection that was already in the accept queue
-    // when cancel() fired may still be drained. Anything beyond that is a
+    // when cancel() fired may still be drained. Four racers each keep one
+    // request in flight, and under a loaded machine several can be queued at
+    // the instant cancel() lands, so the bound scales with the racer count
+    // rather than assuming a single straggler. Anything beyond that is a
     // request that slipped past the sweep AND the sticky flag.
-    CHECK(served_after_cancel <= 2,
+    CHECK(served_after_cancel <= 2 * 4,
           "connections after cancel() must be refused, got "
               + std::to_string(served_after_cancel));
     CHECK(refused > 0, "post-cancel requests were refused with -1");

@@ -2278,6 +2278,9 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
     // session as having used its project directory (chat-only sessions
     // hide it in the sidebar).
     bool project_marked = false;
+    // The previous step gave its answer beside nothing but bookkeeping calls,
+    // so the model may end the turn without more text.
+    bool answered = false;
     while (steps_left > 0 && ceiling_left > 0) {
         if (interrupt_flag && interrupt_flag->load()) break;
 
@@ -2917,7 +2920,7 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         // call (reasoning alone doesn't answer the user). Say so instead of
         // going idle in silence. A max_tokens stop has its own notice.
         if (usage_final && full_text.empty() && tool_calls.empty()
-                && finish_reason != FinishReason::MaxTokens
+                && finish_reason != FinishReason::MaxTokens && !answered
                 && !(interrupt_flag && interrupt_flag->load())) {
             fprintf(stderr, "[engine] empty reply (reasoning: %zu bytes)\n",
                     full_reasoning.size());
@@ -2930,6 +2933,13 @@ void SessionEngine::agentic_loop(const std::string& session_id) {
         // continue the loop so the model gets another turn to retry.
         if (finish_reason != FinishReason::ToolUse) break;
         if (tool_calls.empty() && !had_parse_failure) break;
+
+        // Text beside any other tool is usually narration ("let me check"),
+        // and an empty step after that is still an unanswered prompt.
+        answered = !full_text.empty() && !tool_calls.empty()
+            && std::all_of(tool_calls.begin(), tool_calls.end(), [](const ToolCall& c) {
+                   return c.name == "todo_write" || c.name == "discard_plan";
+               });
 
         // Execute tool calls
         bool any_denied = false;
@@ -3351,7 +3361,8 @@ bool SessionEngine::compact_history(const AppConfig& conf,
     const int recent_budget = cached_request
         ? conf.compaction_recent_context / 2
         : conf.compaction_recent_context;
-    int through_seq = split_history(messages, recent_budget, prev_through_seq);
+    int through_seq = split_history(messages, recent_budget, prev_through_seq,
+                                    provider.replays_reasoning_text(model_id));
     if (through_seq < 0) { clear_guard(); return false; }
 
     std::vector<SessionMessage> older, recent;
