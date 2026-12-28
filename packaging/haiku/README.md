@@ -13,7 +13,7 @@ are build dependencies only; see `docs/development.md`.
 
 For HaikuPorts, verify the tag URL in `haicode.recipe.in` and supply the exact
 downloaded release archive to CMake as
-`-DHAICODE_SOURCE_ARCHIVE=/absolute/path/to/v1.0.0.tar.gz`. The generated
+`-DHAICODE_SOURCE_ARCHIVE=/absolute/path/to/v1.0.1.tar.gz`. The generated
 recipe in the build directory uses the CMake version and that archive's SHA-256.
 Validate with HaikuPorter before publication: `pkgman install haikuporter`,
 clone `https://github.com/haikuports/haikuports` (and `haikuporter` beside it)
